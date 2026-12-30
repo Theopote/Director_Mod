@@ -35,6 +35,17 @@ public final class ActorRouteClip extends EntityClip {
     private boolean smoothTravel;
     public boolean isSmoothTravel() { return smoothTravel; }
     public void setSmoothTravel(boolean value) { smoothTravel = value; samplingChanged(); }
+    private float entryYaw,entryTurnSeconds;
+    public float getEntryYaw() { return entryYaw; }
+    public float getEntryTurnSeconds() { return entryTurnSeconds; }
+    public void setEntryTurn(float yaw,float seconds) {
+        if (!Float.isFinite(yaw) || !Float.isFinite(seconds) || seconds<0)
+            throw new IllegalArgumentException("无效的路径起始朝向");
+        entryYaw=yaw;
+        entryTurnSeconds=seconds;
+        samplingChanged();
+    }
+
     private float endpointTurnDuration;
     public float getEndpointTurnDuration() { return endpointTurnDuration; }
     public void setEndpointTurnDuration(float value) {

@@ -2,6 +2,9 @@ package com.director.ui.actor.pose;
 
 import com.director.actor.*;
 import com.director.actor.animation.ActorPerformance;
+import com.director.actor.path.ActorGroundTerrain;
+import com.director.actor.path.ActorCollisionDimensions;
+import net.minecraft.util.math.Box;
 import com.director.actor.animation.ActorPerformance.Step;
 import com.director.actor.animation.ActorPerformance.Destination;
 import com.director.timeline.playback.entity.EntityClipSampler;
@@ -236,5 +239,137 @@ class SoloStagingTest {
             assertTrue(history.redo());
             assertEquals(4,first.getClips().size());
         } finally { global.remove(asset.id()); }
+    }
+
+    @Test void pickedWorldPointPreservesTimingAndCannotConfirmTwice() {
+        var picker=com.director.ui.camera.path.CameraLookAtTargetPicker.getInstance();
+        picker.cancel();
+        var old=Step.move(new Destination(true,1,2,3,true,.6f),1.5f,.4f);
+        var result=new java.util.concurrent.atomic.AtomicReference<>(old);
+        try {
+            var point=new net.minecraft.util.math.Vec3d(2.25,64,9.5);
+            assertTrue(picker.beginDraftPick("step",()->false,p->result.set(SoloSequenceEditor.atPoint(old,p))));
+            assertFalse(picker.confirmPoint(point));
+            assertSame(old,result.get());
+            assertFalse(picker.isPicking());
+            assertTrue(picker.beginDraftPick("step",()->true,p->result.set(SoloSequenceEditor.atPoint(old,p))));
+            assertTrue(picker.confirmPoint(point));
+            assertFalse(picker.confirmPoint(point));
+            assertEquals(Step.move(new Destination(false,2.25f,64,9.5f,true,.6f),1.5f,.4f),result.get());
+        } finally { picker.cancel(); }
+    }
+
+    private static void heading(float expected,float actual) {
+        assertEquals(0,Math.IEEEremainder(actual-expected,360),.001);
+    }
+
+    @Test void entryTurnUsesPreviousHeadingAndScaledLocalTimeOnSeek() {
+        var payload=first.getActorTrackPayload();
+        payload.findSpawnClipAt(0).setYawDeg(0);
+        var recipe=new ActorPerformance.Recipe(ActorPerformance.GREETING,1,1,false,0,0,0,List.of(
+                Step.move(new Destination(true,4,0,0,true,1),2,.2f),
+                Step.move(new Destination(true,0,0,4,true,1),2,.2f),new Step("wave")));
+        var asset=recipe.bake("project:turn","Turn",motion.rig());
+        ActorMotionDrop.insertPerformance(model,first,1,library,asset,2);
+        var sampler=new EntityClipSampler(payload);
+        heading(0,sampler.sampleSnapshot(1).rotation.x);
+        heading(-45,sampler.sampleSnapshot(1.25f).rotation.x);
+        heading(-90,sampler.sampleSnapshot(1.5f).rotation.x);
+        heading(-90,sampler.sampleSnapshot(2.1f).rotation.x);
+        heading(-45,sampler.sampleSnapshot(2.35f).rotation.x);
+        heading(0,sampler.sampleSnapshot(2.7f).rotation.x);
+        heading(-45,sampler.sampleSnapshot(1.25f).rotation.x);
+        var route=payload.findRouteClipAt(2.35f);
+        var copy=(ActorRouteClip)TimelineModelPersistence.entityClipFromDTO(TimelineModelPersistence.entityClipToDTO(route));
+        assertEquals(.5f,copy.getEntryTurnSeconds());
+        heading(-90,copy.getEntryYaw());
+    }
+
+    @Test void turnWrapsAcrossSouthAndZeroIsInstant() {
+        var payload=first.getActorTrackPayload();
+        var route=route(1,3);
+        route.setWaypoints(List.of(new Vector3f(),new Vector3f(1,0,-1)));
+        route.setEntryTurn(135,1);
+        var sampler=new EntityClipSampler(payload);
+        heading(180,sampler.sampleSnapshot(1.5f).rotation.x);
+        heading(-135,sampler.sampleSnapshot(2).rotation.x);
+        route.setEntryTurn(135,0);
+        heading(-135,sampler.sampleSnapshot(1).rotation.x);
+    }
+
+    private SequenceTerrain terrain(double height, Box... blocks) {
+        var world=new ActorGroundTerrain.CollisionWorld() {
+            public boolean loaded(Box bounds) { return true; }
+            public Iterable<Box> collisions(Box bounds) {
+                return java.util.Arrays.stream(blocks).filter(bounds::intersects).toList();
+            }
+        };
+        return new SequenceTerrain(new ActorGroundTerrain(world,new ActorCollisionDimensions(.6,height)));
+    }
+
+    private ActorPerformance.Recipe groundWalk() {
+        return new ActorPerformance.Recipe(ActorPerformance.GREETING,1,1,false,0,0,0,List.of(
+                Step.move(new Destination(true,4,99,0,true,.4f,true),2,.2f),new Step("wave"),
+                Step.move(new Destination(true,0,0,2,true),1,.2f)));
+    }
+
+    private List<SequenceRoutes.Segment> projectWalk(SequenceTerrain ground) {
+        var track=first.getActorTrackPayload();
+        track.findSpawnClipAt(0).setPosition(0,64,0);
+        var recipe=groundWalk();
+        return SequenceRoutes.build(track,SoloStaging.plan(track,1,recipe.duration(),1,PLAYHEAD),recipe,ground);
+    }
+
+    @Test void halfSlabChangesBakedHeightAndNextOriginWithoutChangingTiming() {
+        var routes=projectWalk(terrain(1.8,new Box(-2,63,-2,8,64,4),new Box(2,64,-2,8,64.5,4)));
+        var step=routes.getFirst();
+        assertEquals(2,routes.size());
+        assertTrue(step.points().size()>2);
+        assertEquals(64,step.from().y);
+        assertEquals(64.5f,step.to().y);
+        assertEquals(step.to(),routes.getLast().from());
+        assertEquals(64.5f,routes.getLast().to().y);
+        assertEquals(3,step.end());
+        var route=step.clip(1);
+        var copy=(ActorRouteClip)TimelineModelPersistence.entityClipFromDTO(TimelineModelPersistence.entityClipToDTO(route));
+        assertEquals(step.points(),copy.getWaypoints());
+        assertEquals(.4f,copy.getEntryTurnSeconds());
+        assertEquals(1,first.getClips().size());
+    }
+
+    @Test void blockedWalkShowsOnlyReachablePrefixAndFailureLine() {
+        var blocked=assertThrows(SequenceTerrain.Blocked.class,
+                ()->projectWalk(terrain(1.8,new Box(-2,63,-2,2,64,4))));
+        assertTrue(blocked.reachable.getLast().x<2.4f);
+        assertTrue(blocked.completed.isEmpty());
+        try {
+            SequenceRoutePreview.show(model,blocked.completed,blocked);
+            var lines=SequenceRoutePreview.lines(model);
+            assertTrue(lines.getLast().blocked());
+            assertEquals(4,lines.getLast().points().getLast().x);
+            assertTrue(SequenceRoutePreview.lines(new TimelineModel(new TimelineViewportState())).isEmpty());
+        } finally { SequenceRoutePreview.clear(); }
+        assertTrue(SequenceRoutePreview.lines(model).isEmpty());
+        assertEquals(1,first.getClips().size());
+    }
+
+    @Test void ceilingChecksDependOnActorHeightAndNoFloorBlocksStart() {
+        var floor=new Box(-2,63,-2,8,64,4);
+        var roof=new Box(2,65.5,-2,8,67,4);
+        assertThrows(SequenceTerrain.Blocked.class,()->projectWalk(terrain(1.8,floor,roof)));
+        assertEquals(2,projectWalk(terrain(1.3,floor,roof)).size());
+        assertThrows(SequenceTerrain.Blocked.class,()->projectWalk(terrain(1.8)));
+    }
+
+    @Test void groundSettingSurvivesPickingAndPackRoundTrip(@org.junit.jupiter.api.io.TempDir java.nio.file.Path root)
+            throws Exception {
+        var recipe=groundWalk();
+        var picked=SoloSequenceEditor.atPoint(recipe.sequence().getFirst(),new net.minecraft.util.math.Vec3d(4,68,0));
+        assertTrue(picked.destination().ground());
+        var asset=recipe.bake("project:ground","Ground",motion.rig());
+        var file=root.resolve("ground.dirpack");
+        AnimationPackIO.exportPack(file,"test:ground","Ground","Author","1","","",List.of(),List.of(asset),List.of());
+        AnimationPackIO.importPack(file,library,AnimationPackIO.ConflictPolicy.RENAME);
+        assertEquals(recipe,library.find(asset.id()).orElseThrow().recipe());
     }
 }

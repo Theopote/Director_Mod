@@ -813,6 +813,11 @@ public class EntityClipSampler {
                 && localTime % (2f * duration) >= duration) direction.negate();
         if (active.isAlignRotationToRoute() && curveLength > 1.0e-6f && direction.lengthSquared() > 1.0e-6f) {
             applyRouteFacing(result, direction);
+            float turn=Math.min(active.getEntryTurnSeconds(),sourceLength);
+            if (turn>0 && localTime<turn) {
+                float t=Math.clamp(localTime/turn,0f,1f);
+                result.rotation.x=EntitySample.lerpAngle(active.getEntryYaw(),result.rotation.x,t*t*(3-2*t));
+            }
         }
     }
 

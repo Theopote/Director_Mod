@@ -404,6 +404,7 @@ public class TimelineModelPersistence {
         public Boolean routeClosed;
         public String routeLoopMode;
         public Boolean routeSmoothTravel;
+        public Float routeEntryYaw,routeEntryTurnSeconds;
         public Float routeEndpointTurnDuration;
         public String routeSourcePathId;
         public Float routeSpeed;
@@ -2189,6 +2190,10 @@ public class TimelineModelPersistence {
                 cdto.routeLoopMode = rc.getLoopMode() != null ? rc.getLoopMode().name() : null;
                 cdto.routeSourcePathId = rc.getSourcePathId() == null ? null : rc.getSourcePathId().toString();
                 cdto.routeSmoothTravel = rc.isSmoothTravel();
+                if (rc.getEntryTurnSeconds()>0) {
+                    cdto.routeEntryYaw=rc.getEntryYaw();
+                    cdto.routeEntryTurnSeconds=rc.getEntryTurnSeconds();
+                }
                 cdto.routeEndpointTurnDuration=rc.getEndpointTurnDuration();
                 cdto.routeSpeed = rc.getSpeed();
                 cdto.routeAlignRotation = rc.isAlignRotationToRoute();
@@ -2538,6 +2543,10 @@ public class TimelineModelPersistence {
                     catch (IllegalArgumentException invalid) { /* Keep old geometry fallback. */ }
                 }
                 if (cdto.routeSmoothTravel != null) rc.setSmoothTravel(cdto.routeSmoothTravel);
+                if (cdto.routeEntryYaw!=null && cdto.routeEntryTurnSeconds!=null
+                        && Float.isFinite(cdto.routeEntryYaw) && Float.isFinite(cdto.routeEntryTurnSeconds)
+                        && cdto.routeEntryTurnSeconds>0)
+                    rc.setEntryTurn(cdto.routeEntryYaw,cdto.routeEntryTurnSeconds);
                 if(cdto.routeEndpointTurnDuration!=null) {
                     float turn=cdto.routeEndpointTurnDuration;
                     if(Float.isFinite(turn) && turn>=0 && turn<=2) rc.setEndpointTurnDuration(turn);

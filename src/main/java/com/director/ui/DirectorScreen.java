@@ -274,6 +274,7 @@ public class DirectorScreen extends Screen {
             if (uiManager != null) {
                 InputFocusManager.getInstance().beginFrame();
                 try (DirectorStyleScope scope = DirectorStyleScope.enter()) {
+                    com.director.ui.actor.pose.SequenceRoutePreview.clear();
                     com.director.ui.properties.adapters.VoxelAnimationPreview.beginPanelPass();
                     try { uiManager.render(); panelsRendered = true; }
                     finally {
@@ -288,11 +289,13 @@ public class DirectorScreen extends Screen {
             InputFocusManager.getInstance().update();
             com.director.ui.actor.placement.ActorWorldDragPlacer.getInstance().updateFromUi();
             com.director.ui.actor.placement.ActorPlacementController.getInstance().update();
-            com.director.ui.camera.path.CameraLookAtTargetPicker.getInstance().update();
+            var pointPicker=com.director.ui.camera.path.CameraLookAtTargetPicker.getInstance();
+            boolean wasPicking=pointPicker.isPicking();
+            pointPicker.update();
             com.director.ui.lighting.PointLightController.get().update();
             if (!com.director.export.video.VideoExportManager.getInstance().isExporting()
                     && !com.director.ui.actor.placement.ActorWorldDragPlacer.getInstance().isDragging()
-                    && !com.director.ui.camera.path.CameraLookAtTargetPicker.getInstance().isPicking()) {
+                    && !wasPicking && !pointPicker.isPicking()) {
                 if (!com.director.ui.lighting.PointLightController.get().isActive())
                     com.director.client.gizmo.VoxelGizmo.update();
                 com.director.client.gizmo.GizmoRenderEvents.frameInteraction();
@@ -533,6 +536,7 @@ public class DirectorScreen extends Screen {
         com.director.client.gizmo.VoxelGizmo.stop();
         com.director.ui.lighting.PointLightController.get().stop();
         com.director.ui.actor.placement.ActorWorldDragPlacer.getInstance().cancel();
+        com.director.ui.actor.pose.SequenceRoutePreview.clear();
         com.director.ui.camera.path.CameraLookAtTargetPicker.getInstance().cancel();
         if (!recordingWorldChanged) persistWorkspaceBeforeShutdown();
 

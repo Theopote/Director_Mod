@@ -5,6 +5,9 @@ import com.director.actor.animation.ActorPerformance.Step;
 import com.director.actor.animation.SequenceMotion;
 import com.director.actor.animation.asset.AnimationAssetLibrary;
 import imgui.ImGui;
+import com.director.ui.camera.path.CameraLookAtTargetPicker;
+import com.director.client.gizmo.GizmoManager;
+import net.minecraft.util.math.Vec3d;
 import imgui.flag.ImGuiSliderFlags;
 import imgui.type.ImInt;
 import imgui.type.ImString;
@@ -20,6 +23,42 @@ final class SoloSequenceEditor {
     private final ImString title=new ImString(256);
     private static final String DROP="DIRECTOR_SOLO_STEP";
     private Integer dragging;
+    private static final String PICK="soloMovePoint";
+    private int moveFrame=-1;
+
+    static Step atPoint(Step old,Vec3d point) {
+        var d=old.destination();
+        return Step.move(new ActorPerformance.Destination(false,(float)point.x,(float)point.y,(float)point.z,
+                d.faceTravel(),d.turnSeconds(),d.ground()),old.hold(),old.transition());
+    }
+
+    void cancelPick() {
+        var picker=CameraLookAtTargetPicker.getInstance();
+        if (picker.isDraftPick(PICK)) picker.cancel();
+    }
+
+    private void pickControls(Step step) {
+        moveFrame=ImGui.getFrameCount();
+        var picker=CameraLookAtTargetPicker.getInstance();
+        if (picker.isDraftPick(PICK)) {
+            if (ImGui.smallButton(text("cancel_pick"))) picker.cancel();
+            ImGui.textWrapped(text("pick_hint"));
+            return;
+        }
+        if (button("pick",picker.isPicking())) {
+            int index=current;
+            picker.beginDraftPick(PICK,()->active && current==index && index<steps.size()
+                    && step.equals(steps.get(index)) && moveFrame==ImGui.getFrameCount(),point->{
+                var before=new SequenceHistory.State(steps,index);
+                steps.set(index,atPoint(step,point));
+                history.record(before,steps,false);
+            });
+        }
+        var gizmo=GizmoManager.get();
+        var pivot=gizmo.isVisible() && !gizmo.isDraggingHandle()?gizmo.getPivot():null;
+        ImGui.sameLine();
+        if (button("pivot",pivot==null)) steps.set(current,atPoint(step,pivot));
+    }
     private int current;
     private final SequenceHistory history=new SequenceHistory();
     private String issue="";
@@ -43,6 +82,7 @@ final class SoloSequenceEditor {
     List<Step> snapshot() { return List.copyOf(steps); }
     String name() { return title.get().strip(); }
     void clear() {
+        cancelPick();
         dragging=null;
         history.reset();
         strip.reset();
@@ -216,11 +256,16 @@ final class SoloSequenceEditor {
             ImGui.setNextItemWidth(-1);
             ImGui.dragFloat3("##movePoint",xyz,.05f,-30000000f,30000000f,"%.3f");
             sliding|=ImGui.isItemActive();
+            var ground=new imgui.type.ImBoolean(d.ground());
+            ImGui.checkbox(text("ground"),ground);
+            if (ground.get()) ImGui.textWrapped(text("ground_hint"));
             ImGui.checkbox(text("face"),facing);
+            float turn=facing.get()?slider("turn",d.turnSeconds(),0,2,"%.2f s"):d.turnSeconds();
             float seconds=slider("travel_time",old.hold(),.2f,10,"%.2f s");
             if (java.util.Arrays.stream(new double[]{xyz[0],xyz[1],xyz[2]}).allMatch(v->Math.abs(v)<=30000000))
                 steps.set(current,Step.move(new ActorPerformance.Destination(relative.get(),xyz[0],xyz[1],xyz[2],
-                        facing.get()),seconds,transition));
+                        facing.get(),turn,ground.get()),seconds,transition));
+            pickControls(steps.get(current));
             return;
         }
         if (old.waiting()) {

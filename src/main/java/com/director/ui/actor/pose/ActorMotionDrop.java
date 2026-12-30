@@ -14,6 +14,7 @@ import java.util.Objects;
 
 /** A drag captures the originating project and asset, never the destination actor. */
 public record ActorMotionDrop(TimelineModel owner,String id,Object source,float rate) {
+    private static final SequenceTerrain DROP_PREVIEW=new SequenceTerrain();
     public static final String TYPE="DIRECTOR_ACTOR_MOTION";
 
     static ActorMotionDrop capture(TimelineModel model,String id,float rate) {
@@ -84,16 +85,16 @@ public record ActorMotionDrop(TimelineModel owner,String id,Object source,float 
         if (purpose==AnimationData.Purpose.STATIC_POSE) throw new IllegalArgumentException("请使用姿态应用入口");
         float end=start+span();
         validateTarget(model,track,payload,actorId,start,end);
-        dropRoutes(payload,start,end);
+        dropRoutes(payload,start,end,DROP_PREVIEW);
         return end;
     }
 
-    private List<SequenceRoutes.Segment> dropRoutes(ActorTrack payload,float start,float end) {
+    private List<SequenceRoutes.Segment> dropRoutes(ActorTrack payload,float start,float end,SequenceTerrain terrain) {
         if (!(source instanceof AnimationAsset asset) || asset.recipe()==null || !asset.recipe().hasMoves())
             return List.of();
         if (Math.abs(asset.recipe().duration()-asset.duration())>.0001f)
             throw new IllegalArgumentException("动作长度已变化，请重新编排移动步骤");
-        return SequenceRoutes.build(payload,new SoloStaging.Plan(start,end,rate,null,0,0),asset.recipe());
+        return SequenceRoutes.build(payload,new SoloStaging.Plan(start,end,rate,null,0,0),asset.recipe(),terrain);
     }
 
     public float span() { return Math.max(.05f,duration()/rate); }
@@ -128,13 +129,13 @@ public record ActorMotionDrop(TimelineModel owner,String id,Object source,float 
         clip.setSpeed(rate);
         clip.setLoop(false);
         clip.setSource(builtin ? EntityAnimationClip.AnimationSource.BUILT_IN : EntityAnimationClip.AnimationSource.CUSTOM);
-        var routes=dropRoutes(payload,start,end);
+        var routes=dropRoutes(payload,start,end,new SequenceTerrain());
         if (routes.isEmpty()) {
             commit(model,track,payload,clip,()->validateTarget(model,track,payload,actorId,start,end),null);
         } else {
             commitStaged(model,track,clip,()->{
                 validateTarget(model,track,payload,actorId,start,end);
-                if (!routes.equals(dropRoutes(payload,start,end)))
+                if (!routes.equals(dropRoutes(payload,start,end,new SequenceTerrain())))
                     throw new IllegalArgumentException("移动路径已变化，请重新插入");
             },null,routes,null,List.of());
         }
@@ -184,8 +185,8 @@ public record ActorMotionDrop(TimelineModel owner,String id,Object source,float 
         Runnable check=()->{
             plan.validate(payload);
             validateTrack(model,track,payload,actorId,start,end,target);
-            if (!routes.isEmpty() && !SequenceRoutes.origin(payload,plan).equals(routes.getFirst().from()))
-                throw new IllegalArgumentException("演员移动起点已变化，请重新插入");
+            if (!routes.isEmpty() && !routes.equals(SequenceRoutes.build(payload,plan,asset.recipe())))
+                throw new IllegalArgumentException("演员起点或地形已变化，请重新插入");
             if (SoloStaging.pairedLook(model,track,target)!=paired)
                 throw new IllegalArgumentException("关联注视已变化");
             if (gaze!=null) {

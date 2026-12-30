@@ -47,8 +47,15 @@ public enum ActorPerformance {
     public List<Step> defaultSteps() { return steps.stream().map(Step::new).toList(); }
 
     /** Hold extends the last pose. Transition leads into the following step. */
-    public record Destination(boolean relative,float x,float y,float z,boolean faceTravel) {
+    public record Destination(boolean relative,float x,float y,float z,boolean faceTravel,float turnSeconds,boolean ground) {
+        public Destination(boolean relative,float x,float y,float z,boolean faceTravel,float turnSeconds) {
+            this(relative,x,y,z,faceTravel,turnSeconds,false);
+        }
+        public Destination(boolean relative,float x,float y,float z,boolean faceTravel) {
+            this(relative,x,y,z,faceTravel,.35f);
+        }
         public Destination {
+            if (!(turnSeconds>=0 && turnSeconds<=2)) throw new IllegalArgumentException("转身时长无效");
             if (!(Math.abs(x)<=30000000 && Math.abs(y)<=30000000 && Math.abs(z)<=30000000))
                 throw new IllegalArgumentException("移动坐标无效");
         }

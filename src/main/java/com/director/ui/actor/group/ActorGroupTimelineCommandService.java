@@ -946,6 +946,7 @@ public final class ActorGroupTimelineCommandService {
         copy.setLoopMode(source.getLoopMode());
         copy.setSmoothTravel(source.isSmoothTravel());
         copy.setEndpointTurnDuration(source.getEndpointTurnDuration());
+        copy.setEntryTurn(source.getEntryYaw(),source.getEntryTurnSeconds());
         copy.setAlignRotationToRoute(source.isAlignRotationToRoute());
         copy.setJumpStart(source.getJumpStart());
         copy.setJumpDuration(source.getJumpDuration());

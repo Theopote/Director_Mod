@@ -20,23 +20,25 @@ final class SequenceRoutes {
         }
     }
 
-    static Vector3f origin(ActorTrack track,SoloStaging.Plan plan) {
+    private static com.director.timeline.playback.entity.EntitySample origin(ActorTrack track,SoloStaging.Plan plan) {
         check(track.getClips(),plan);
         for (var group:ActorGroupClipInheritance.findOwningGroups(null,track.getActorId()))
             check(group.getGroupClips(),plan);
         var sample=new EntityClipSampler(track).sampleSnapshot(plan.start());
-        if (!sample.active || !sample.position.isFinite())
+        if (!sample.active || !sample.position.isFinite() || !Float.isFinite(sample.rotation.x))
             throw new IllegalArgumentException("无法确定移动起点，请检查演员登场位置");
-        return new Vector3f(sample.position);
+        return sample;
     }
 
-    record Segment(Vector3f from,Vector3f to,float start,float end,boolean facing) {
+    record Segment(Vector3f from,Vector3f to,float start,float end,boolean facing,float entryYaw,float turn,
+                   List<Vector3f> points,float length) {
         ActorRouteClip clip(int number) {
             var route=new ActorRouteClip("Move "+number,start,end);
-            route.setWaypoints(List.of(new Vector3f(from),new Vector3f(to)));
+            route.setWaypoints(points);
             route.setLoopMode(ActorRouteClip.LoopMode.ONCE);
             route.setAlignRotationToRoute(facing);
-            route.setSpeed(from.distance(to)/(end-start));
+            route.setEntryTurn(entryYaw,turn);
+            route.setSpeed(length/(end-start));
             return route;
         }
     }
@@ -56,22 +58,50 @@ final class SequenceRoutes {
     }
 
     static List<Segment> build(ActorTrack track,SoloStaging.Plan plan,ActorPerformance.Recipe recipe) {
+        return build(track,plan,recipe,new SequenceTerrain());
+    }
+
+    static List<Segment> build(ActorTrack track,SoloStaging.Plan plan,ActorPerformance.Recipe recipe,SequenceTerrain terrain) {
         if (recipe==null || !recipe.hasMoves()) return List.of();
-        var position=origin(track,plan);
+        var initial=origin(track,plan);
+        var position=new Vector3f(initial.position);
         var routes=new ArrayList<Segment>();
+        double[] budget={1024};
         recipe.forEachMove((step,time)->{
             var d=step.destination();
             var end=new Vector3f(d.x(),d.y(),d.z());
             if (d.relative()) end.add(position);
+            if (d.ground()) end.y=position.y;
             if (!end.isFinite() || Math.abs(end.x)>30000000 || Math.abs(end.z)>30000000 || Math.abs(end.y)>30000000)
                 throw new IllegalArgumentException("移动终点超出范围");
             float start=plan.start()+time/plan.speed();
             float stop=plan.start()+step.endAt(time)/plan.speed();
             if (!(stop>start && stop<=plan.end())) throw new IllegalArgumentException("移动时间无效");
-            float speed=position.distance(end)/(stop-start);
+            List<Vector3f> points=List.of(new Vector3f(position),new Vector3f(end));
+            float length=position.distance(end);
+            if (d.ground()) {
+                double horizontal=Math.hypot(end.x-position.x,end.z-position.z);
+                if (horizontal<.001 || horizontal>20*(stop-start)+.001 || (budget[0]-=horizontal)<0)
+                    throw new IllegalArgumentException("贴地路径需有水平位移，速度不超过 20 格/秒，累计不超过 1024 格");
+                var result=terrain.project(track.getActorId(),initial.scale,position,end);
+                if (!result.valid() || result.truncated() || !result.warning().isEmpty())
+                    throw new SequenceTerrain.Blocked(routes,result.waypoints().isEmpty()
+                            ?List.of(new Vector3f(position)):result.waypoints(),end,result.warning());
+                points=result.waypoints();
+                end.set(points.getLast());
+                length=0;
+                for (int i=1;i<points.size();i++) length+=points.get(i-1).distance(points.get(i));
+            }
+            float speed=length/(stop-start);
             if (!(speed>=.05f && speed<=20))
                 throw new IllegalArgumentException("移动 "+(routes.size()+1)+" 需要 0.05～20 格/秒，请调整距离或时长");
-            routes.add(new Segment(new Vector3f(position),end,start,stop,d.faceTravel()));
+            float yaw=initial.rotation.x;
+            if (!routes.isEmpty() && routes.getLast().facing()) {
+                var previous=routes.getLast();
+                yaw=(float)Math.toDegrees(Math.atan2(previous.from.x-previous.to.x,previous.to.z-previous.from.z));
+            }
+            float turn=d.faceTravel()?Math.min(stop-start,d.turnSeconds()/plan.speed()):0;
+            routes.add(new Segment(points.getFirst(),end,start,stop,d.faceTravel(),yaw,turn,points,length));
             position.set(end);
         });
         return List.copyOf(routes);

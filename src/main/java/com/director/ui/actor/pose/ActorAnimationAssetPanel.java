@@ -692,6 +692,7 @@ public final class ActorAnimationAssetPanel {
             rateOwner=null;
             pendingToggle=null;
             ownerActor = actorId;
+            sequence.cancelPick();
             staging.clear();
             ActorAnimationTryOnSession.getInstance().onContextChanged(model, actorId);
             actorFilterStates.clear();
@@ -713,6 +714,7 @@ public final class ActorAnimationAssetPanel {
             rateOwner=null;
             pendingToggle=null;
             ownerActor = actorId;
+            sequence.cancelPick();
             staging.clear();
             ActorAnimationTryOnSession.getInstance().onContextChanged(model, actorId);
             selected = null;

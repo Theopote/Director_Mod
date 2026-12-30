@@ -18,6 +18,8 @@ final class SoloStagingPanel {
     private final imgui.type.ImBoolean atStops=new imgui.type.ImBoolean(false);
     boolean atStops() { return atStops.get(); }
     private String error;
+    private final SequenceTerrain terrain=new SequenceTerrain();
+    private final imgui.type.ImBoolean showRoutes=new imgui.type.ImBoolean(true);
 
     void clear() {
         timing.set(0);
@@ -64,6 +66,7 @@ final class SoloStagingPanel {
             ImGui.sliderFloat(text("crowd_strength")+"##solo",strength,.05f,1,"%.2f",ImGuiSliderFlags.AlwaysClamp);
             strength[0]=Float.isFinite(strength[0])?Math.clamp(strength[0],.05f,1):1;
         }
+        if (recipe.hasMoves()) ImGui.checkbox(text("solo_show_routes"),showRoutes);
         error=null;
         float resolvedSpeed=speed;
         try {
@@ -74,8 +77,9 @@ final class SoloStagingPanel {
             resolvedSpeed=plan.speed();
             var payload=track.getActorTrackPayload();
             ActorMotionDrop.validateTrack(model,track,payload,actorId,plan.start(),plan.end(),null);
-            var routes=SequenceRoutes.build(payload,plan,recipe);
+            var routes=SequenceRoutes.build(payload,plan,recipe,terrain);
             if (!routes.isEmpty()) {
+                if (showRoutes.get()) SequenceRoutePreview.show(model,routes,null);
                 var first=routes.getFirst().from();
                 var last=routes.getLast().to();
                 ImGui.textWrapped(String.format(Locale.ROOT,text("solo_routes"),routes.size(),
@@ -90,6 +94,8 @@ final class SoloStagingPanel {
             }
             return resolvedSpeed;
         } catch (IllegalArgumentException invalid) {
+            if (showRoutes.get() && invalid instanceof SequenceTerrain.Blocked failure)
+                SequenceRoutePreview.show(model,failure.completed,failure);
             error=invalid.getMessage();
             ImGui.textWrapped(error);
             return resolvedSpeed;

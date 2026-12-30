@@ -28,6 +28,26 @@ public final class CameraLookAtTargetPicker {
     private static final CameraLookAtTargetPicker INSTANCE = new CameraLookAtTargetPicker();
 
     private boolean picking = false;
+    private java.util.function.BooleanSupplier draftValid;
+
+    /** Use the same modal input owner for a transient, non-camera world point. */
+    public boolean beginDraftPick(String tag,java.util.function.BooleanSupplier valid,Consumer<Vec3d> confirm) {
+        if (picking || tag==null || valid==null || confirm==null) return false;
+        draftValid=valid;
+        pickTag=tag;
+        onConfirm=confirm;
+        picking=true;
+        lastLeftMouseDown=true;
+        return true;
+    }
+
+    public boolean isDraftPick(String tag) {
+        return picking && draftValid!=null && Objects.equals(tag,pickTag);
+    }
+
+    private boolean validOwner() {
+        return draftValid==null ? targetClip!=null : draftValid.getAsBoolean();
+    }
     private CameraPathClip targetClip = null;
     private String pickTag = null;
     private TimelineTrack ownerTrack = null;
@@ -52,6 +72,7 @@ public final class CameraLookAtTargetPicker {
         if (track != null && track.isLocked()) {
             return false;
         }
+        this.draftValid=null;
         this.targetClip = clip;
         this.pickTag = tag != null ? tag : "default";
         this.ownerTrack = track;
@@ -84,6 +105,7 @@ public final class CameraLookAtTargetPicker {
 
     public void cancel() {
         picking = false;
+        draftValid=null;
         targetClip = null;
         pickTag = null;
         ownerTrack = null;
@@ -96,7 +118,7 @@ public final class CameraLookAtTargetPicker {
         if (!picking) {
             return;
         }
-        if (targetClip == null
+        if (!validOwner()
                 || (ownerTrack != null && ownerTrack.isLocked())
                 || VideoExportManager.getInstance().isExporting()) {
             cancel();
@@ -124,8 +146,8 @@ public final class CameraLookAtTargetPicker {
             return;
         }
 
-        BlockHitResult hit = DirectorInputSystem.raycastFromImGui();
-        if (hit == null && client.crosshairTarget instanceof BlockHitResult crosshair
+        BlockHitResult hit = draftValid!=null?com.director.ui.actor.pick.ActorViewportRay.blockHit():DirectorInputSystem.raycastFromImGui();
+        if (draftValid==null && hit == null && client.crosshairTarget instanceof BlockHitResult crosshair
                 && crosshair.getType() == HitResult.Type.BLOCK) {
             hit = crosshair;
         }
@@ -147,7 +169,8 @@ public final class CameraLookAtTargetPicker {
 
     /** Headless-testable confirmation entry matching production left-click confirm. */
     public boolean confirmPoint(Vec3d point) {
-        if (!picking || targetClip == null || onConfirm == null
+        if (picking && !validOwner()) { cancel(); return false; }
+        if (!picking || onConfirm == null
                 || point == null || !Double.isFinite(point.x) || !Double.isFinite(point.y) || !Double.isFinite(point.z)) {
             return false;
         }

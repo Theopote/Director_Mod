@@ -366,6 +366,7 @@ public final class ActorGroupClipInheritance {
         shifted.setLoopMode(route.getLoopMode());
         shifted.setSmoothTravel(route.isSmoothTravel());
         shifted.setEndpointTurnDuration(route.getEndpointTurnDuration());
+        shifted.setEntryTurn(route.getEntryYaw(),route.getEntryTurnSeconds());
         shifted.setAlignRotationToRoute(route.isAlignRotationToRoute());
         shifted.setJumpStart(route.getJumpStart());
         shifted.setJumpDuration(route.getJumpDuration());

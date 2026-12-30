@@ -86,6 +86,29 @@ public final class ActorPathRenderer {
         ActorPathController controller = ActorPathController.getInstance();
         UUID editingId = controller.getEditingLibraryPathId();
         var model = com.director.core.DirectorServices.get().containerTimeline().getTimelineModel();
+        for (var preview:com.director.ui.actor.pose.SequenceRoutePreview.lines(model)) {
+            var points=preview.points();
+            float r=preview.blocked()?1f:.12f, g=preview.blocked()?.18f:.94f, b=preview.blocked()?.12f:.82f;
+            renderPathLine(consumers,matrix,cameraPos,points,r,g,b,1);
+            var from=points.getFirst();
+            var to=points.getLast();
+            double span=from.distanceTo(to);
+            if (preview.blocked()) {
+                var lines=consumers.getBuffer(RenderLayer.getLines());
+                lineWorld(lines,matrix,cameraPos,from,from.add(0,1.5,0),r,g,b,1);
+                lineWorld(lines,matrix,cameraPos,from.add(-.25,1,0),from.add(.25,1.5,0),r,g,b,1);
+                lineWorld(lines,matrix,cameraPos,from.add(.25,1,0),from.add(-.25,1.5,0),r,g,b,1);
+            } else if (span>=ARROW_SPACING && span<256) {
+                renderDirectionArrows(consumers,matrix,cameraPos,points,r,g,b,1);
+            } else if (span>.5) {
+                int mid=points.size()/2;
+                var p=points.get(mid-1);
+                var q=points.get(mid);
+                drawArrow(consumers,matrix,cameraPos,p.lerp(q,.5),q.subtract(p).normalize(),r,g,b,1);
+            }
+            renderAnchorBox(consumers,matrix,cameraPos,points.getFirst(),true,r,g,b,1,true);
+            renderAnchorBox(consumers,matrix,cameraPos,points.getLast(),true,r,g,b,1,true);
+        }
         UUID selectedPath = com.director.ui.actor.path.ActorPathLibraryPanel.selectedPathFor(model);
         UUID actorPath = com.director.ui.actor.path.ActorPathVisibility.boundPath(model);
 
