@@ -13,6 +13,8 @@ import net.minecraft.util.math.Vec3d;
 import java.util.*;
 
 final class CrowdStagePanel {
+    private static final PerformanceCards cards=new PerformanceCards();
+    static void clearCards() { cards.clear(); }
     private static final ImInt shape=new ImInt();
     private static final ImBoolean useActor=new ImBoolean(false);
     private static final int[] count={8},seed={42};
@@ -57,9 +59,15 @@ final class CrowdStagePanel {
     }
 
     private static CrowdScene sceneControls() {
-        ImGui.setNextItemWidth(-1);
-        if (ImGui.combo("##sceneTheme",theme,new String[]{text("only"),text("market"),text("festivity"),
-                text("audience"),text("worksite")})) {
+        if (cards.draw("sceneCards",theme,new String[]{text("only"),text("market"),text("festivity"),
+                text("audience"),text("worksite")},index->{
+            if (index==0) return null;
+            var preset=CrowdScene.Theme.values()[index-1];
+            boolean selected=theme.get()==index;
+            var demo=new CrowdScene(preset,CrowdScene.Focus.NONE,actionSeed[0],
+                    selected?speed[0]:1,selected?delay[0]:1,selected?repeats[0]:2);
+            return PerformanceCards.scene(demo,count[0],(selected?wardrobe.gear():preset.gear)==CrowdWardrobe.Gear.NONE);
+        })) {
             reset();
             if (theme.get()!=0) {
                 var preset=CrowdScene.Theme.values()[theme.get()-1];
@@ -90,8 +98,9 @@ final class CrowdStagePanel {
     }
 
     private static void wardrobeControls() {
-        PerformancePackPanel.reveal("wardrobe");
+        boolean scroll=PerformancePackPanel.revealWardrobe();
         if (!ImGui.treeNode(text("wardrobe")+"##wardrobe")) return;
+        if (scroll) ImGui.setScrollHereY(.1f);
         try {
             ImGui.setNextItemWidth(-1);
             ImGui.combo("##types",cast,new String[]{text("players"),text("undead"),text("mixed")});

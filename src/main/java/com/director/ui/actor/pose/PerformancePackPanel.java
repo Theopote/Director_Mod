@@ -22,6 +22,7 @@ final class PerformancePackPanel {
         version.set("1.0.0");
         reveal=null;
     }
+    static int draftSize() { return draft.size(); }
     static List<PerformanceTemplate> selection() { return List.copyOf(draft); }
     static void open(List<PerformanceTemplate> templates) { opened=List.copyOf(templates); }
 
@@ -48,15 +49,16 @@ final class PerformancePackPanel {
             case CROWD -> CrowdStagePanel.load(CrowdScene.Template.decode(t.code()));
         }
         reveal=t.kind();
+        ActorAnimationAssetPanel.showTemplate(reveal);
     }
 
-    static void reveal(String section) {
-        if (reveal==null) return;
-        boolean duet=reveal==PerformanceTemplate.Kind.DUET;
-        if (duet!=section.equals("duet")) return;
-        ImGui.setNextItemOpen(true,imgui.flag.ImGuiCond.Always);
-        if (duet || section.equals("wardrobe") || section.equals("stage") && reveal==PerformanceTemplate.Kind.CROWD)
+    static boolean revealWardrobe() {
+        if (reveal==PerformanceTemplate.Kind.WARDROBE) {
+            ImGui.setNextItemOpen(true,imgui.flag.ImGuiCond.Always);
             reveal=null;
+            return true;
+        }
+        return false;
     }
 
     static void list(List<PerformanceTemplate> templates,boolean editing) {

@@ -75,20 +75,27 @@ final class ActorCrowd {
             var rig=ActorRigCompatibility.resolveRig(actor).orElse(null);
             if (rig!=HumanoidRig.DEFINITION && rig!=ArticulatedPlayerRig.DEFINITION)
                 throw new IllegalArgumentException(actor.getName()+" 需要标准人形或关节玩家骨骼");
-            var rng=new SplittableRandom(id.getMostSignificantBits() ^ Long.rotateLeft(id.getLeastSignificantBits(),23)
-                    ^ Integer.toUnsignedLong(settings.seed));
-            var variants=settings.scene.variants;
-            int pick=rng.nextInt(variants.size());
-            boolean mirror=rng.nextBoolean();
-            float delay=rng.nextFloat()*settings.delay;
-            float amplitude=1+(2*rng.nextFloat()-1)*settings.variation;
-            var recipe=new Recipe(variants.get(settings.mix ? pick : 0),amplitude,settings.repeats,
-                    settings.mix && mirror,0,.2f,.2f);
-            float from=start+delay;
+            var assignment=assignment(id,settings);
+            var recipe=assignment.recipe();
+            float from=start+assignment.delay();
             parts.add(new Part(track,payload,id,actor.getName(),rig,recipe,from,from+recipe.duration()/settings.speed,settings.speed));
         }
         parts.sort(Comparator.comparingDouble(Part::start).thenComparing(Part::actor));
         return List.copyOf(parts);
+    }
+
+    record Assignment(Recipe recipe,float delay) {}
+    static Assignment assignment(UUID id,Settings settings) {
+        var rng=new SplittableRandom(id.getMostSignificantBits() ^ Long.rotateLeft(id.getLeastSignificantBits(),23)
+                ^ Integer.toUnsignedLong(settings.seed));
+        var variants=settings.scene.variants;
+        int pick=rng.nextInt(variants.size());
+        boolean mirror=rng.nextBoolean();
+        float delay=rng.nextFloat()*settings.delay;
+        float amplitude=1+(2*rng.nextFloat()-1)*settings.variation;
+        var recipe=new Recipe(variants.get(settings.mix ? pick : 0),amplitude,settings.repeats,
+                settings.mix && mirror,0,.2f,.2f);
+        return new Assignment(recipe,delay);
     }
 
     record Gaze(UUID target,float strength) {

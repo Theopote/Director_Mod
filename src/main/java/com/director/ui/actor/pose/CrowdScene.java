@@ -52,17 +52,22 @@ record CrowdScene(Theme theme,Focus focus,int seed,float speed,float delay,int r
     }
 
     List<Cue> schedule(CrowdStage.Plan stage) {
+        return schedule(stage.spots().size(),stage.start(),stage.layout().duration(),
+                index->stage.spots().get(index).look().prop()==null);
+    }
+
+    List<Cue> schedule(int count,float base,float duration,java.util.function.IntPredicate unarmed) {
         var cues=new ArrayList<Cue>();
         var bag=new ArrayList<>(theme.actions);
         var shuffle=new Random(seed*1000003L);
         var random=new SplittableRandom(seed);
-        for (int i=0;i<stage.spots().size();i++) {
+        for (int i=0;i<count;i++) {
             if (i%bag.size()==0) Collections.shuffle(bag,shuffle);
             var recipe=new Recipe(bag.get(i%bag.size()),.8f+.35f*random.nextFloat(),repeats,
-                    stage.spots().get(i).look().prop()==null && random.nextBoolean(),0,.2f,.2f);
-            float start=stage.start()+delay*random.nextFloat();
+                    unarmed.test(i) && random.nextBoolean(),0,.2f,.2f);
+            float start=base+delay*random.nextFloat();
             float end=start+recipe.duration()/speed;
-            if (!(end>start && end<=stage.start()+stage.layout().duration()))
+            if (!(end>start && end<=base+duration))
                 throw new IllegalArgumentException("登场时长不足，请延长登场或减少表演次数");
             cues.add(new Cue(recipe,start,end));
         }

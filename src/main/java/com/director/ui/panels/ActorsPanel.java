@@ -61,6 +61,7 @@ public final class ActorsPanel extends AbstractPanel implements ICommandsAware {
      * Ensures the panel is visible when the UI command facade is available.
      */
     public static void requestAnimationTab() {
+        com.director.ui.actor.pose.ActorAnimationAssetPanel.showLibrary();
         preferAnimationTab = true;
         if (commands != null) {
             try {
