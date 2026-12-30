@@ -24,8 +24,9 @@ public final class ActorSelectionOutline {
 
     public static void capture(Entity entity,EntityRenderState state) {
         SELECTIONS.remove(state);
-        // Editor chrome must never enter export frames (Iris shadow + outline BufferBuilder overflow).
+        // Editor chrome must never enter export frames or Iris shadow passes (unflushed Outline BufferBuilder overflow).
         if(com.director.export.video.VideoExportManager.getInstance().isExporting()) return;
+        if(com.director.core.animation.IrisTerrainCompat.isRenderingShadowPass()) return;
         if(!DirectorClientController.getInstance().isDirectorModeActive() || entity.isInvisible()) return;
         var custom=com.director.actor.model.CustomModelPreviewRenderer.getInstance().selectionTarget(entity);
         UUID actor=custom==null ? ActorPreviewManager.getInstance().getActorId(entity):custom.actorId();
@@ -52,6 +53,7 @@ public final class ActorSelectionOutline {
     }
     public static void render(Model<?> model,Object state,MatrixStack matrices,VertexConsumer vertices,int light,int overlay,int color) {
         if(com.director.export.video.VideoExportManager.getInstance().isExporting()) return;
+        if(com.director.core.animation.IrisTerrainCompat.isRenderingShadowPass()) return;
         renderSelected(model,state instanceof PlayerEntityRenderState player ? PlayerActorRenderPoses.get(player):null,
                 SELECTIONS.get(state),matrices,vertices,light,overlay,color);
     }

@@ -212,6 +212,22 @@ public final class IrisTerrainCompat {
     }
 
     /**
+     * Returns {@code true} when Iris is currently executing its shadow-map render pass.
+     * Used to prevent editor-only outline chrome from writing into Minecraft's unflushed
+     * {@code OutlineVertexConsumerProvider} during Iris shadow passes (which otherwise
+     * overflows {@code BufferBuilder} past 16,777,215 vertices).
+     */
+    public static boolean isRenderingShadowPass() {
+        Bridge bridge = BRIDGE;
+        if (bridge == null) return false;
+        try {
+            return bridge.renderingShadowPass();
+        } catch (ReflectiveOperationException | LinkageError | RuntimeException e) {
+            return false;
+        }
+    }
+
+    /**
      * DIR-063-R01: Called on verified renderer lifecycle events (F3+R resource reload or world
      * switch) to allow bounded recovery from a transient Iris query failure. Sets
      * {@code recoveryPending} so diagnostics never falsely report {@code SHADER_ACTIVE} before
@@ -308,6 +324,7 @@ public final class IrisTerrainCompat {
     static final class Bridge {
         private final Object api;
         private final Method shaderPackInUse;
+        private final Method renderingShadowPass;
         private final Method copyPipeline;
 
         Bridge(Class<?> apiClass, Class<?> pipelinesClass) throws ReflectiveOperationException {
@@ -316,6 +333,16 @@ public final class IrisTerrainCompat {
                 throw new NoSuchMethodException("Iris getInstance must be static");
             api = java.util.Objects.requireNonNull(factory.invoke(null), "Iris API unavailable");
             shaderPackInUse = apiClass.getMethod("isShaderPackInUse");
+            Method shadowMethod = null;
+            try {
+                Method candidate = apiClass.getMethod("isRenderingShadowPass");
+                if (candidate.getReturnType() == boolean.class) {
+                    shadowMethod = candidate;
+                }
+            } catch (NoSuchMethodException ignored) {
+                // Optional in older Iris versions or minimal test stubs
+            }
+            renderingShadowPass = shadowMethod;
             copyPipeline = pipelinesClass.getMethod("copyPipeline", RenderPipeline.class, RenderPipeline.class);
             if (!java.lang.reflect.Modifier.isStatic(copyPipeline.getModifiers())
                     || shaderPackInUse.getReturnType() != boolean.class)
@@ -324,6 +351,10 @@ public final class IrisTerrainCompat {
 
         boolean shaderPackInUse() throws ReflectiveOperationException {
             return (boolean) shaderPackInUse.invoke(api);
+        }
+
+        boolean renderingShadowPass() throws ReflectiveOperationException {
+            return renderingShadowPass != null && (boolean) renderingShadowPass.invoke(api);
         }
 
         void copy(RenderPipeline source, RenderPipeline target) throws ReflectiveOperationException {
