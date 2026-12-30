@@ -259,8 +259,10 @@ public final class ActorAnimationAssetPanel {
                 var groupId=CrowdStagePanel.draw(model,ownerActor,readOnly);
                 if (groupId!=null) {
                     crowdGroup=groupId;
-                    setStatus(com.director.ui.feedback.InlineNotice.Level.INFO,label("stage_ready"));
+                    setStatus(com.director.ui.feedback.InlineNotice.Level.INFO,
+                            label(CrowdStagePanel.includesActions()?"stage_scene_ready":"stage_ready"));
                 }
+                if (CrowdStagePanel.includesActions()) return;
             } finally { ImGui.treePop(); }
         }
         var groups=com.director.actor.ActorRegistryManager.getInstance().getAllGroups();

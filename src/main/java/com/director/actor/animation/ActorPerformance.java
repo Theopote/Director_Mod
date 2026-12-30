@@ -13,7 +13,9 @@ public enum ActorPerformance {
     APPLAUSE("cheer","cheer"),
     WATCH("nod","nod"),
     REACT("nod","point"),
-    FESTIVAL("wave","cheer");
+    FESTIVAL("wave","cheer"),
+    LABOR("attack","attack","nod"),
+    DIG("attack","attack","attack");
 
     private static final AnimationLibrary BUILTINS=new AnimationLibrary(true);
     private static final float TRANSITION=.2f;

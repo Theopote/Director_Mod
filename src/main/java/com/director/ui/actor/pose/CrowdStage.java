@@ -1,6 +1,7 @@
 package com.director.ui.actor.pose;
 
 import com.director.actor.*;
+import com.director.actor.animation.asset.*;
 import com.director.actor.path.ActorGroundTerrain;
 import com.director.actor.query.ActorUsageQuery;
 import com.director.timeline.model.*;
@@ -19,10 +20,17 @@ final class CrowdStage {
                 throw new IllegalArgumentException("群演站位参数无效");
         }
     }
-    record Spot(float x,float y,float z,float yaw) {}
+    record Spot(float x,float y,float z,float yaw,CrowdWardrobe.Look look) {}
     record Plan(Layout layout,Vec3d center,float yaw,float start,List<Spot> spots) {}
 
     static Plan preview(Layout layout,Vec3d center,float yaw,float start,ActorGroundTerrain terrain,List<Vec3d> occupied) {
+        return preview(layout,center,yaw,start,CrowdWardrobe.DEFAULT.assign(layout.count,List.of()),look->terrain,occupied);
+    }
+
+    static Plan preview(Layout layout,Vec3d center,float yaw,float start,List<CrowdWardrobe.Look> looks,
+                        java.util.function.Function<CrowdWardrobe.Look,ActorGroundTerrain> ground,List<Vec3d> occupied) {
+        if (looks.size()!=layout.count) throw new IllegalArgumentException("外观数量与人数不一致");
+        var terrains=looks.stream().map(ground).toList();
         if (!(start>=0 && Float.isFinite(start+layout.duration) && start+layout.duration>start) ||
                 !Double.isFinite(center.x+center.y+center.z) || !Float.isFinite(yaw))
             throw new IllegalArgumentException("站位中心或播放头无效");
@@ -32,7 +40,10 @@ final class CrowdStage {
         double angle=Math.toRadians(yaw),sin=Math.sin(angle),cos=Math.cos(angle);
         // Spawn coordinates are floats, even when the terrain query uses doubles.
         double pad=4*Math.ulp((float)(Math.max(Math.abs(center.x),Math.abs(center.z))+100));
-        double step=layout.spacing+pad, hole=layout.clearance+pad;
+        double maxSize=looks.stream().mapToDouble(CrowdWardrobe.Look::scale).max().orElse(1);
+        // Reserve the hitbox diagonal even on rotated grids.
+        double separation=Math.max(layout.spacing,.6*maxSize*Math.sqrt(2));
+        double step=separation+pad, hole=layout.clearance+pad;
         double radius=Math.max(hole,step/(2*Math.sin(Math.PI/layout.count)));
         int attempts=layout.shape==Shape.SCATTER ? layout.count*48 : layout.count;
         for (int i=0;i<attempts && spots.size()<layout.count;i++) {
@@ -51,14 +62,16 @@ final class CrowdStage {
             }
             float x=(float)(center.x+side*cos-front*sin),z=(float)(center.z+side*sin+front*cos);
             if (Math.hypot(x-center.x,z-center.z)+1e-5<layout.clearance ||
-                    spots.stream().anyMatch(p->Math.hypot(x-p.x,z-p.z)+1e-5<layout.spacing)) continue;
+                    spots.stream().anyMatch(p->Math.hypot(x-p.x,z-p.z)+1e-5<separation)) continue;
+            var look=looks.get(spots.size());
+            var terrain=terrains.get(spots.size());
             var floor=terrain.floor(x,z,center.y,2,8);
             if (floor.isEmpty()) continue;
             float y=(float)floor.getAsDouble();
             if (!terrain.clear(new Vec3d(x,y,z)) || occupied.stream().anyMatch(p->
-                    Math.abs(p.y-y)<1.9 && Math.hypot(p.x-x,p.z-z)<1)) continue;
+                    Math.abs(p.y-y)<Math.max(1.9,2*look.scale()) && Math.hypot(p.x-x,p.z-z)<1)) continue;
             float facing=(float)Math.toDegrees(Math.atan2(x-center.x,center.z-z));
-            spots.add(new Spot(x,y,z,facing));
+            spots.add(new Spot(x,y,z,facing,look));
         }
         if (spots.size()!=layout.count)
             throw new IllegalArgumentException("可用站位 "+spots.size()+" / "+layout.count+"，请调整间距、中心或人数");
@@ -66,7 +79,16 @@ final class CrowdStage {
     }
 
     static ActorGroup create(TimelineModel model,ActorRegistry registry,Plan plan,String base) {
+        return create(model,registry,plan,base,null,null);
+    }
+
+    static ActorGroup create(TimelineModel model,ActorRegistry registry,Plan plan,String base,CrowdScene scene,UUID anchor) {
         ActorMotionDrop.requireEditable(model);
+        var library=AnimationAssetLibrary.getInstance();
+        var batch=UUID.randomUUID();
+        var assets=new ArrayList<AnimationAsset>();
+        var parts=new ArrayList<ActorCrowd.Part>();
+        var cues=scene==null ? List.<CrowdScene.Cue>of() : scene.schedule(plan);
         String name=base;
         for (int n=2;registry.hasGroupWithName(name);n++) name=base+" "+n;
         var group=new ActorGroup(name);
@@ -78,11 +100,16 @@ final class CrowdStage {
         group.setFormationSpacing(plan.layout.spacing);
         group.setRandomSeed(plan.layout.seed);
         var cast=new LinkedHashMap<Actor,TimelineTrack>();
+        var prepared=new HashMap<TimelineTrack,List<TimelineClip>>();
         int index=1;
         for (var p:plan.spots) {
             String label;
             do { label=name+" #"+index++; } while (registry.hasActorWithName(label));
-            var actor=new Actor(label,ActorType.PLAYER);
+            var actor=new Actor(label,p.look.type());
+            if (p.look.skin()!=null) {
+                actor.setSkinFileName(p.look.skin().path());
+                actor.setPlayerModel(p.look.skin().model());
+            }
             actor.setShowNameTag(false);
             group.addActor(actor.getActorId());
             var track=new TimelineTrack(label,TrackType.ACTOR);
@@ -92,17 +119,34 @@ final class CrowdStage {
             var spawn=new EntitySpawnClip("Spawn",plan.start,plan.start+plan.layout.duration);
             spawn.setPosition(p.x,p.y,p.z);
             spawn.setYawDeg(p.yaw);
+            spawn.setScale(p.look.scale(),p.look.scale(),p.look.scale());
             payload.addClip(spawn);
             if (!track.addClip(new EntityTimelineClip(spawn,payload.getColorRgba())))
                 throw new IllegalArgumentException("无法准备演员轨道");
+            if (p.look.prop()!=null) {
+                var attach=new EntityActionClip(p.look.prop(),plan.start,plan.start+.1f);
+                attach.setActionType(EntityActionClip.ActionType.ATTACH_PROP);
+                attach.setParams(Map.of("slot","MAIN_HAND","propId",p.look.prop()));
+                payload.addClip(attach);
+                if (!track.addClip(new EntityTimelineClip(attach,payload.getColorRgba())))
+                    throw new IllegalArgumentException("无法准备群演道具");
+            }
+            if (scene!=null) parts.add(scene.prepare(plan,cues.get(parts.size()),actor,track,anchor,batch,assets));
+            prepared.put(track,List.copyOf(track.getClips()));
             cast.put(actor,track);
         }
         Runnable editable=()->{
             ActorMotionDrop.requireEditable(model);
+            if (scene!=null && (library!=AnimationAssetLibrary.getInstance() || library.isReadOnlySnapshot()))
+                throw new IllegalArgumentException("工程动画库已切换或只读");
             if (registry!=ActorRegistryManager.getInstance()) throw new IllegalArgumentException("工程已切换");
         };
         Runnable check=()->{
             editable.run();
+            if (scene!=null && scene.focus()==CrowdScene.Focus.CENTER && anchor!=null)
+                new ActorCrowd.Gaze(anchor,.75f).validateTarget(model,parts);
+            if (assets.stream().anyMatch(asset->library.contains(asset.id())))
+                throw new IllegalArgumentException("场景动作 ID 已存在");
             if (registry.containsGroup(group.getGroupId()) || registry.hasGroupWithName(group.getName()))
                 throw new IllegalArgumentException("演员组已存在");
             cast.forEach((actor,track)->{
@@ -113,6 +157,11 @@ final class CrowdStage {
         };
         var changes=new ArrayList<ActorAnimationAssetCommand.Change>();
         changes.add(new ActorAnimationAssetCommand.Change(ActorRegistryManager::scheduleSave,()->{}));
+        for (var asset:assets) changes.add(new ActorAnimationAssetCommand.Change(()->{
+            if (library.find(asset.id()).orElse(null)==asset) ActorAnimationAssetEditing.removeOwned(model,library,asset);
+        },()->{
+            if (!library.addIfAbsent(asset)) throw new IllegalArgumentException("场景动作 ID 冲突");
+        }));
         for (var actor:cast.keySet()) changes.add(new ActorAnimationAssetCommand.Change(()->{
             if (registry.getActor(actor.getActorId()).orElse(null)==actor) registry.removeActor(actor.getActorId());
         },()->{
@@ -130,13 +179,16 @@ final class CrowdStage {
         },()->model.addTrack(track)));
         changes.add(new ActorAnimationAssetCommand.Change(()->{
             editable.run();
+            for (var asset:assets) if (library.find(asset.id()).orElse(null)!=asset ||
+                    ActorAnimationAssetEditing.referenceCount(model,asset.id())!=1)
+                throw new IllegalArgumentException("场景动作已被替换或另有引用");
             if (registry.getGroup(group.getGroupId()).orElse(null)!=group || group.size()!=cast.size())
                 throw new IllegalArgumentException("演员组已变化");
             cast.forEach((actor,track)->{
                 var id=actor.getActorId();
                 if (registry.getActor(id).orElse(null)!=actor || !group.containsActor(id) ||
                         !model.getAllTracks().contains(track) || track.getActorTrackPayload()==null || !id.equals(track.getActorTrackPayload().getActorId()) ||
-                        track.isLocked() || track.getClips().size()!=1 ||
+                        track.isLocked() || !prepared.get(track).equals(track.getClips()) ||
                         registry.getAllGroups().stream().anyMatch(g->g!=group && g.containsActor(id)) ||
                         ActorUsageQuery.findTimelineTracksUsingActor(model,id).stream().anyMatch(t->t!=track))
                     throw new IllegalArgumentException("群演已被修改或引用，无法撤销");
