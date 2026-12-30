@@ -4,6 +4,7 @@ import com.director.actor.ActorRegistryManager;
 import com.director.actor.animation.AnimationData;
 import com.director.actor.animation.AnimationLibrary;
 import com.director.actor.animation.asset.AnimationAssetLibrary;
+import com.director.actor.animation.asset.AnimationAsset;
 import com.director.actor.rig.ActorRigCompatibility;
 import com.director.timeline.model.*;
 import com.director.timeline.model.entity.*;
@@ -28,10 +29,14 @@ public record ActorMotionDrop(TimelineModel owner,String id,Object source,float 
     }
 
     static void validateRange(ActorTrack payload,float start,float end) {
+        validateRange(payload,start,end,null);
+    }
+
+    private static void validateRange(ActorTrack payload,float start,float end,EntityAnimationClip ignored) {
         if (!(start>=0 && end>start && Float.isFinite(end))) throw new IllegalArgumentException("请选择有效的时间范围");
         boolean covered=false;
         for (var item:payload.getClips()) {
-            if (item.isMuted() || item.getStartTime()>=end || item.getEndTime()<=start) continue;
+            if (item==ignored || item.isMuted() || item.getStartTime()>=end || item.getEndTime()<=start) continue;
             if (item instanceof EntityAnimationClip animation && animation.hasAnimation())
                 throw new IllegalArgumentException("此处已有动画，请移至空闲时段");
             if (item instanceof EntityDespawnClip) throw new IllegalArgumentException("动作跨越了演员退场时刻");
@@ -55,9 +60,17 @@ public record ActorMotionDrop(TimelineModel owner,String id,Object source,float 
     public float previewEnd(TimelineModel model,TimelineTrack track,float start) {
         if (model!=owner || track==null || track.getType()!=TrackType.ACTOR || track.getActorTrackPayload()==null)
             throw new IllegalArgumentException("请拖到当前工程的演员轨道");
+        requireEditable(model);
+        return previewAsset(model,track,start);
+    }
+
+    private static void requireEditable(TimelineModel model) {
         if (model.isPlaying() || model.isScrubbing() || ActorBoneGizmoController.getInstance().isDragging()
                 || ActorBonePropertiesPanel.hasNumericDraft() || com.director.export.video.VideoExportManager.getInstance().isExporting())
             throw new IllegalArgumentException("请先暂停并结束当前编辑或导出");
+    }
+
+    private float previewAsset(TimelineModel model,TimelineTrack track,float start) {
         var payload=track.getActorTrackPayload();
         var actorId=payload.getActorId();
         if (source==null || actorId==null || !(rate>=.01f && rate<=4) || !(duration()>0))
@@ -75,13 +88,17 @@ public record ActorMotionDrop(TimelineModel owner,String id,Object source,float 
     public float span() { return Math.max(.05f,duration()/rate); }
 
     private void validateTarget(TimelineModel model,TimelineTrack track,ActorTrack payload,java.util.UUID actorId,float start,float end) {
-        if (!model.getAllTracks().contains(track) || track.getActorTrackPayload()!=payload ||
-                !Objects.equals(actorId,payload.getActorId()) || track.isLocked() || track.isMuted())
-            throw new IllegalArgumentException("演员轨道已锁定、静音或绑定已变化");
+        validateTrack(model,track,payload,actorId,start,end,null);
         var actor=ActorRegistryManager.getInstance().getActor(actorId).orElse(null);
         if (actor==null || capture(model,id,rate).source()!=source || !ActorRigCompatibility.acceptsAnimationForPlayback(actor,id))
             throw new IllegalArgumentException("动作已变化或与目标演员不兼容");
-        validateRange(payload,start,end);
+    }
+
+    private static void validateTrack(TimelineModel model,TimelineTrack track,ActorTrack payload,java.util.UUID actorId,float start,float end,EntityAnimationClip ignored) {
+        if (!model.getAllTracks().contains(track) || track.getActorTrackPayload()!=payload ||
+                !Objects.equals(actorId,payload.getActorId()) || track.isLocked() || track.isMuted())
+            throw new IllegalArgumentException("演员轨道已锁定、静音或绑定已变化");
+        validateRange(payload,start,end,ignored);
     }
 
     void apply(TimelineModel model,TimelineTrack track,float start) {
@@ -95,16 +112,84 @@ public record ActorMotionDrop(TimelineModel owner,String id,Object source,float 
         clip.setSpeed(rate);
         clip.setLoop(false);
         clip.setSource(builtin ? EntityAnimationClip.AnimationSource.BUILT_IN : EntityAnimationClip.AnimationSource.CUSTOM);
+        commit(model,track,payload,clip,()->validateTarget(model,track,payload,actorId,start,end),null);
+    }
+
+    static void insertPerformance(TimelineModel model,TimelineTrack track,float start,AnimationAssetLibrary library,
+                                  AnimationAsset asset,float speed) {
+        savePerformance(model,track,start,library,asset,speed,null);
+    }
+
+    static void savePerformance(TimelineModel model,TimelineTrack track,float start,AnimationAssetLibrary library,
+                                AnimationAsset asset,float speed,EntityAnimationClip target) {
+        requireEditable(model);
+        if (track==null || track.getActorTrackPayload()==null || !(speed>=.25f && speed<=4))
+            throw new IllegalArgumentException("请选择有效演员轨道和速度");
+        var payload=track.getActorTrackPayload();
+        var actorId=payload.getActorId();
+        float end=start+asset.duration()/speed;
+        var clip=new EntityAnimationClip(asset.name(),start,end);
+        clip.setAnimationId(asset.id());
+        clip.setSource(EntityAnimationClip.AnimationSource.CUSTOM);
+        clip.setSpeed(speed);
+        clip.setLoop(false);
+        var original=target==null ? null : library.find(target.getAnimationId()).orElse(null);
+        Runnable check=()->{
+            validateTrack(model,track,payload,actorId,start,end,target);
+            if (target!=null && (original==null || original.recipe()==null ||
+                    library.find(target.getAnimationId()).orElse(null)!=original ||
+                    !payload.getClips().contains(target) || !track.getClips().contains(target.getTimelineClip()) ||
+                    target.isMuted() || target.getStartTime()!=start || target.getSourceOffset()!=0 ||
+                    target.getStoredSourceLength()!=null || target.hasEvents() || !target.getKeyframes().isEmpty() ||
+                    target.isLoop() || target.getSource()!=EntityAnimationClip.AnimationSource.CUSTOM))
+                throw new IllegalArgumentException("请选择未裁剪、无事件和片段关键帧的单次表演");
+            var actor=actorId==null ? null : ActorRegistryManager.getInstance().getActor(actorId).orElse(null);
+            if (actor==null || !ActorRigCompatibility.acceptsForPlayback(actor,asset.rig()))
+                throw new IllegalArgumentException("表演与目标演员不兼容");
+            if (library.isReadOnlySnapshot() || library.contains(asset.id()) || AnimationLibrary.getInstance().get(asset.id()).isPresent())
+                throw new IllegalArgumentException("动作库只读或表演 ID 已被占用");
+        };
+        var creation=new ActorAnimationAssetCommand.Change(()->{
+            if (library.find(asset.id()).orElse(null)==asset)
+                ActorAnimationAssetEditing.removeOwned(model,library,asset);
+        },()->{
+            if (!library.addIfAbsent(asset)) throw new IllegalArgumentException("表演 ID 已存在");
+        });
+        if (target==null) {
+            commit(model,track,payload,clip,check,creation);
+            return;
+        }
+        float oldEnd=target.getEndTime(),oldSpeed=target.getSpeed();
+        String oldId=target.getAnimationId(),oldName=target.getName();
+        var change=new ActorAnimationAssetCommand.Change(()->{
+            target.setAnimationId(oldId);
+            target.setSpeed(oldSpeed);
+            target.setName(oldName);
+            target.setTimeRange(start,oldEnd);
+        },()->{
+            target.setAnimationId(asset.id());
+            target.setSpeed(speed);
+            if (oldName.equals(original.name())) target.setName(asset.name());
+            target.setTimeRange(start,end);
+        });
+        var command=new ActorAnimationAssetCommand(model,"更新演员表演",check,List.of(creation,change));
+        if (TimelineCommandBridge.execute(command)!=TimelineCommand.Result.APPLIED)
+            throw new IllegalArgumentException("无法更新表演，请检查片段状态和时间范围");
+    }
+
+    private static void commit(TimelineModel model,TimelineTrack track,ActorTrack payload,EntityAnimationClip clip,
+                               Runnable check,ActorAnimationAssetCommand.Change creation) {
         var wrapper=new EntityTimelineClip(clip,payload.getColorRgba());
-        var command=new ActorAnimationAssetCommand(model,"插入演员动作",()->{
-            validateTarget(model,track,payload,actorId,start,end);
-        },List.of(new ActorAnimationAssetCommand.Change(()->payload.removeClip(clip.getId()),()->payload.addClip(clip)),
+        var changes=new java.util.ArrayList<ActorAnimationAssetCommand.Change>();
+        if (creation!=null) changes.add(creation);
+        changes.addAll(List.of(new ActorAnimationAssetCommand.Change(()->payload.removeClip(clip.getId()),()->payload.addClip(clip)),
                 new ActorAnimationAssetCommand.Change(()->{
                     track.removeClip(wrapper);
                     if (model.isSelected(wrapper)) model.selectItem(track,false);
                 },()->{
                     if (!track.addClip(wrapper)) throw new IllegalArgumentException("轨道无法接收动作");
                 })));
+        var command=new ActorAnimationAssetCommand(model,"插入演员动作",check,changes);
         if (TimelineCommandBridge.execute(command)!=TimelineCommand.Result.APPLIED)
             throw new IllegalArgumentException("未插入动作，请检查轨道和时间范围");
         model.selectItem(wrapper,false);

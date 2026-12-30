@@ -185,6 +185,7 @@ public final class ActorAnimationAssetEditing {
         copy.setAuthor(source.author());
         copy.setDescription(source.description());
         copy.setTags(source.tags());
+        copy.setRecipe(source.recipe());
         source.boneTracks().forEach((bone, track) -> {
             if (rig.findBoneIndex(bone) < 0) return;
             BoneTrack target = copy.getOrCreateBoneTrack(bone);
@@ -459,7 +460,7 @@ public final class ActorAnimationAssetEditing {
         if (library.find(asset.id()).orElse(null) != asset) throw new IllegalArgumentException("动画资产已被替换或删除");
     }
 
-    private static void removeOwned(TimelineModel model, AnimationAssetLibrary library, AnimationAsset asset) {
+    static void removeOwned(TimelineModel model, AnimationAssetLibrary library, AnimationAsset asset) {
         requireIdentity(library, asset);
         if (referenceCount(model, asset.id()) > 0) throw new IllegalArgumentException("动画仍被时间线引用，请先清除片段中的引用");
         library.remove(asset.id());

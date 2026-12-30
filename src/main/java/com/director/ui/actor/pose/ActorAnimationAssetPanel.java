@@ -35,6 +35,94 @@ public final class ActorAnimationAssetPanel {
     private static final ImString packVersion=new ImString("1.0.0",48);
     private static ActorAssetShelf shelf;
 
+    private static final imgui.type.ImInt performanceChoice=new imgui.type.ImInt();
+    private static final float[] magnitude={1}, tempo={1};
+    private static final int[] cycles={1};
+    private static ActorPackPreview performancePreview;
+    private static String performanceKey;
+    private static final int[] seed={0};
+    private static final float[] fadeIn={.2f},fadeOut={.2f};
+    private static final imgui.type.ImBoolean mirror=new imgui.type.ImBoolean(false);
+
+    private static EntityAnimationClip selectedPerformance(TimelineModel model,UUID actorId,AnimationAssetLibrary library) {
+        if (actorId==null || model.getSelectedItems().size()!=1) return null;
+        var item=model.getSelectedItems().iterator().next();
+        if (!(item instanceof com.director.timeline.model.entity.EntityTimelineClip wrapper)
+                || !(wrapper.getEntityClip() instanceof EntityAnimationClip clip)
+                || wrapper.getParentTrack()==null || wrapper.getParentTrack().getActorTrackPayload()==null
+                || !actorId.equals(wrapper.getParentTrack().getActorTrackPayload().getActorId())) return null;
+        return library.find(clip.getAnimationId()).map(AnimationAsset::recipe).isPresent() ? clip : null;
+    }
+
+    private static void loadRecipe(AnimationAsset motion,float speed) {
+        var recipe=motion.recipe();
+        performanceChoice.set(recipe.preset().ordinal());
+        tempo[0]=Math.clamp(speed,.25f,4);
+        magnitude[0]=recipe.amplitude();
+        cycles[0]=recipe.repeats();
+        seed[0]=recipe.seed();
+        fadeIn[0]=recipe.fadeIn();
+        fadeOut[0]=recipe.fadeOut();
+        mirror.set(recipe.mirror());
+    }
+
+    private static void performanceControls(TimelineModel model,AnimationAssetLibrary library,UUID actorId,
+                                            com.director.actor.rig.skeleton.RigDefinition rig,boolean readOnly) {
+        var presets=com.director.actor.animation.ActorPerformance.values();
+        var names=java.util.Arrays.stream(presets).map(p->label("performance_"+p.name().toLowerCase(java.util.Locale.ROOT)))
+                .toArray(String[]::new);
+        var target=selectedPerformance(model,actorId,library);
+        if (target!=null && ImGui.button(label("load_clip"),-1,0))
+            loadRecipe(library.find(target.getAnimationId()).orElseThrow(),target.getSpeed());
+        if (selected!=null && selected.recipe()!=null && ImGui.button(label("load_asset"),-1,0))
+            loadRecipe(selected,1);
+        ImGui.setNextItemWidth(-1);
+        ImGui.combo("##performanceChoice",performanceChoice,names);
+        int i=performanceChoice.get();
+        var preset=presets[i];
+        ImGui.sliderFloat(label("rate")+"##performance",tempo,.25f,4,"%.2fx",imgui.flag.ImGuiSliderFlags.AlwaysClamp);
+        ImGui.sliderFloat(label("magnitude"),magnitude,.1f,1.5f,"%.2fx",imgui.flag.ImGuiSliderFlags.AlwaysClamp);
+        ImGui.sliderInt(label("cycles"),cycles,1,8);
+        cycles[0]=Math.clamp(cycles[0],1,8);
+        ImGui.checkbox(label("mirror"),mirror);
+        ImGui.sliderInt(label("variant_seed"),seed,0,9999);
+        seed[0]=Math.clamp(seed[0],0,9999);
+        ImGui.sliderFloat(label("fade_in"),fadeIn,0,2,"%.2f s",imgui.flag.ImGuiSliderFlags.AlwaysClamp);
+        ImGui.sliderFloat(label("fade_out"),fadeOut,0,2,"%.2f s",imgui.flag.ImGuiSliderFlags.AlwaysClamp);
+        if (!Float.isFinite(magnitude[0])) magnitude[0]=1;
+        if (!Float.isFinite(tempo[0])) tempo[0]=1;
+        if (!Float.isFinite(fadeIn[0])) fadeIn[0]=.2f;
+        if (!Float.isFinite(fadeOut[0])) fadeOut[0]=.2f;
+        var recipe=new com.director.actor.animation.ActorPerformance.Recipe(preset,magnitude[0],cycles[0],
+                mirror.get(),seed[0],fadeIn[0],fadeOut[0]);
+        if (rig!=com.director.actor.rig.skeleton.ArticulatedPlayerRig.DEFINITION &&
+                rig!=com.director.actor.rig.skeleton.HumanoidRig.DEFINITION) {
+            ImGui.textWrapped(label("performance_rig"));
+            return;
+        }
+        String key=names[i]+":"+rig.id()+":"+recipe+":"+tempo[0];
+        if (!key.equals(performanceKey)) {
+            var demo=recipe.bake("preview:performance",names[i],rig);
+            performancePreview=new ActorPackPreview(List.of(demo));
+            performanceKey=key;
+        }
+        performancePreview.draw(tempo[0],false);
+        ImGui.beginDisabled(readOnly || library.isReadOnlySnapshot());
+        boolean add=ImGui.button(label("performance_add"),-1,0);
+        if (target!=null) ImGui.textWrapped(label("update_hint")+" · "+target.getName());
+        boolean update=target!=null && ImGui.button(label("update_clip"),-1,0);
+        ImGui.endDisabled();
+        if (add || update) run(()->{
+            var track=ActorAnimationAssetEditing.resolveActorTrack(model,actorId);
+            String id=ActorAnimationAssetEditing.uniqueId(library,"project:"+preset.name().toLowerCase(java.util.Locale.ROOT));
+            var motion=recipe.bake(id,names[i],rig);
+            if (update) ActorMotionDrop.savePerformance(model,track,target.getStartTime(),library,motion,tempo[0],target);
+            else ActorMotionDrop.insertPerformance(model,track,model.getCurrentTime(),library,motion,tempo[0]);
+            selectAsset(motion,library);
+            remember(id);
+        });
+    }
+
     private static String label(String key) { return I18n.translate("gui.director.actor.assets."+key); }
     private static ActorAssetShelf shelf() {
         if (shelf==null) shelf=new ActorAssetShelf(net.minecraft.client.MinecraftClient.getInstance().runDirectory
@@ -383,6 +471,10 @@ public final class ActorAnimationAssetPanel {
                 || ActorBonePropertiesPanel.hasNumericDraft();
         float btnH = com.director.ui.theme.UITheme.Spacing.BUTTON_HEIGHT;
 
+        if (ImGui.treeNode(label("performance")+"##performance")) {
+            try { performanceControls(model,library,actorId,rig,readOnly); }
+            finally { ImGui.treePop(); }
+        }
         var catalog = catalogCache.entries(library, com.director.actor.animation.AnimationLibrary.getInstance(), actor);
         var filterPurposes = com.director.actor.animation.AnimationData.Purpose.values();
         var source = sourceFilter.get() == 1 ? ActorAnimationCatalog.Source.PROJECT

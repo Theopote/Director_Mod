@@ -200,6 +200,13 @@ public final class AnimationAsset {
     public Map<String, BoneTrack> boneTracks() { return Collections.unmodifiableMap(boneTracks); }
     public List<AnimationMarker> markers() { return Collections.unmodifiableList(markers); }
 
+    private com.director.actor.animation.ActorPerformance.Recipe recipe;
+    public com.director.actor.animation.ActorPerformance.Recipe recipe() { return recipe; }
+    public void setRecipe(com.director.actor.animation.ActorPerformance.Recipe value) {
+        recipe=value;
+        metadataChanged();
+    }
+
     public String category() { return category; }
     public void setCategory(String category) {
         String next = category == null ? "" : category.trim();

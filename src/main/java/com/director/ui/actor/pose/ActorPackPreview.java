@@ -20,10 +20,14 @@ final class ActorPackPreview {
         names=motions.stream().map(m -> m.name()+" · "+m.id()).toArray(String[]::new);
     }
 
-    void draw() {
+    void draw() { draw(1,true); }
+
+    void draw(float speed,boolean selector) {
         if (motions.isEmpty()) return;
-        ImGui.setNextItemWidth(-1);
-        ImGui.combo("##packMotion",choice,names);
+        if (selector) {
+            ImGui.setNextItemWidth(-1);
+            ImGui.combo("##packMotion",choice,names);
+        }
         var motion=motions.get(choice.get());
         double now=ImGui.getTime();
         if (selected!=choice.get()) {
@@ -39,13 +43,13 @@ final class ActorPackPreview {
         if (tick!=next) {
             tick=next;
             try {
-                frame=ActorMotionThumbnail.project(motion.sampleScaled(tick/12f,1,AnimationLoopMode.LOOP));
+                frame=ActorMotionThumbnail.project(motion.sampleScaled(tick/12f,speed,AnimationLoopMode.LOOP));
             } catch (RuntimeException invalid) {
                 frame=ActorMotionThumbnail.project(null);
             }
         }
         ActorMotionThumbnail.drawFrame(frame,x,y,size);
         ImGui.sameLine();
-        ImGui.textWrapped(motion.rigId()+" · "+motion.duration()+" s");
+        ImGui.textWrapped(motion.rigId()+" · "+String.format(java.util.Locale.ROOT,"%.2f s",motion.duration()/speed));
     }
 }

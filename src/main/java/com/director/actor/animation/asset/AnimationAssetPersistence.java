@@ -245,6 +245,7 @@ public final class AnimationAssetPersistence {
         out.addProperty("purpose", asset.purpose().name());
         if (!asset.category().isEmpty()) out.addProperty("category", asset.category());
         if (!asset.author().isEmpty()) out.addProperty("author", asset.author());
+        if (asset.recipe()!=null) out.add("performanceRecipe",GSON.toJsonTree(asset.recipe()));
         if (!asset.description().isEmpty()) out.addProperty("description", asset.description());
         if (!asset.tags().isEmpty()) {
             JsonArray tags = new JsonArray();
@@ -316,6 +317,13 @@ public final class AnimationAssetPersistence {
                 if (frame.time() > asset.duration() || !scale.isFinite()
                         || scale.x <= 0 || scale.y <= 0 || scale.z <= 0)
                     throw new IllegalArgumentException("Invalid scale keyframe");
+            }
+        }
+        if (in.has("performanceRecipe")) {
+            try {
+                asset.setRecipe(GSON.fromJson(in.get("performanceRecipe"),com.director.actor.animation.ActorPerformance.Recipe.class));
+            } catch (RuntimeException unknownRecipe) {
+                // The baked tracks remain playable even if the generator is unavailable.
             }
         }
         if (in.has("category") && in.get("category").isJsonPrimitive()) asset.setCategory(in.get("category").getAsString());

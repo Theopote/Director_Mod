@@ -39,6 +39,108 @@ class ActorAnimationAssetEditingTest {
     ActorAnimationAssetEditingTest() { TimelineCommandBridge.bind(history); }
     @AfterEach void cleanup() { TimelineCommandBridge.bind(null); }
 
+    @Test void performancePackRetainsBakedRotationAndTiming(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir)
+            throws java.io.IOException {
+        var file=dir.resolve("greeting.dirpack");
+        var original=com.director.actor.animation.ActorPerformance.GREETING.bake("project:greeting","问候",
+                com.director.actor.rig.skeleton.ArticulatedPlayerRig.DEFINITION,1.25f,3);
+        com.director.actor.animation.pack.AnimationPackIO.exportPack(file,"demo","Demo","Author","1",
+                "","",java.util.List.of(),java.util.List.of(original));
+        var inspected=com.director.actor.animation.pack.AnimationPackIO.inspectPack(file);
+        assertTrue(inspected.warnings().isEmpty());
+        var restored=inspected.assets().getFirst();
+        assertEquals(original.duration(),restored.duration());
+        assertEquals(original.purpose(),restored.purpose());
+        assertEquals(original.recipe(),restored.recipe());
+        for (float t=0;t<original.duration();t+=.17f)
+            for (String bone:original.boneTracks().keySet())
+                assertEquals(1,Math.abs(original.sample(t).localTransform(bone).rotation()
+                        .dot(restored.sample(t).localTransform(bone).rotation())),.0001);
+    }
+
+    @Test void mirrorSeedAndFadesSurviveRegeneration() {
+        var preset=com.director.actor.animation.ActorPerformance.FAREWELL;
+        var recipe=new com.director.actor.animation.ActorPerformance.Recipe(preset,1,2,true,41,.5f,1);
+        var motion=recipe.bake("demo:wave","Demo",HumanoidRig.DEFINITION);
+        var saved=AnimationAssetPersistence.copy(motion);
+        assertEquals(recipe,saved.recipe());
+        var repeat=saved.recipe().bake("demo:copy","Demo",HumanoidRig.DEFINITION);
+        assertEquals(2*(.5+1.2+.2+1.4+1),motion.duration(),.0001);
+        float angle=motion.sample(.5f).localTransform("left_arm").rotation().angle();
+        assertTrue(angle>0 && angle<1.2f);
+        assertEquals(0,motion.sample(.5f).localTransform("right_arm").rotation().angle(),.001);
+        assertEquals(angle,repeat.sample(.5f).localTransform("left_arm").rotation().angle());
+        var instant=new com.director.actor.animation.ActorPerformance.Recipe(preset,1,2,false,0,0,0);
+        assertEquals(1.2f,instant.bake("demo:instant","Instant",HumanoidRig.DEFINITION)
+                .sample(0).localTransform("right_arm").rotation().angle(),.001);
+    }
+
+    @Test void performancesHaveFiniteEditableKeysAndReturnToRest() {
+        for (var preset:com.director.actor.animation.ActorPerformance.values()) {
+            var motion=preset.bake("local:test","Demo",HumanoidRig.DEFINITION,1,1);
+            var twice=preset.bake("local:two","Demo",HumanoidRig.DEFINITION,.5f,2);
+            assertEquals(motion.duration()*2,twice.duration(),.0001);
+            assertEquals(motion.duration(),motion.latestAuthoredTime(),.0001);
+            assertFalse(motion.boneTracks().containsKey("left_leg"));
+            for (var bone:motion.boneTracks().keySet()) {
+                assertEquals(0,motion.sample(motion.duration()).localTransform(bone).rotation().angle(),.001);
+                assertTrue(motion.findBoneTrack(bone).orElseThrow().rotation().size()>3);
+            }
+        }
+        var farewell=com.director.actor.animation.ActorPerformance.FAREWELL;
+        var half=farewell.bake("local:half","Half",HumanoidRig.DEFINITION,.5f,1);
+        assertEquals(.6f,half.sample(.2f).localTransform("right_arm").rotation().angle(),.001);
+        assertThrows(IllegalArgumentException.class,()->farewell.bake("a","A",HumanoidRig.DEFINITION,Float.NaN,1));
+        assertThrows(IllegalArgumentException.class,()->farewell.bake("a","A",HumanoidRig.DEFINITION,1,0));
+    }
+
+    @Test void performanceAndProjectAssetUndoTogether() {
+        var registry=new com.director.actor.ActorRegistry();
+        com.director.actor.ActorRegistryManager.setRegistry(registry);
+        try {
+            var actor=registry.createActor("A",com.director.actor.ActorType.PLAYER);
+            var track=new TimelineTrack("Actor",TrackType.ACTOR);
+            var payload=track.getOrCreateActorTrackPayload();
+            payload.setActorRef(com.director.actor.ActorRef.of(actor));
+            model.addTrack(track);
+            var spawn=new com.director.timeline.model.entity.EntitySpawnClip("spawn",0,10);
+            payload.addClip(spawn);
+            track.addClip(new com.director.timeline.model.entity.EntityTimelineClip(spawn,0));
+            var motion=com.director.actor.animation.ActorPerformance.GREETING.bake("local:demo","Greet",
+                    com.director.actor.rig.skeleton.ArticulatedPlayerRig.DEFINITION,1,2);
+            assertThrows(IllegalArgumentException.class,()->ActorMotionDrop.insertPerformance(model,track,9,library,motion,2));
+            assertFalse(library.contains(motion.id()));
+            ActorMotionDrop.insertPerformance(model,track,1,library,motion,2);
+            var clip=payload.getClips().stream().filter(c->c instanceof com.director.timeline.model.entity.EntityAnimationClip)
+                    .map(com.director.timeline.model.entity.EntityAnimationClip.class::cast).findFirst().orElseThrow();
+            assertEquals(2,clip.getSpeed());
+            assertEquals(1+motion.duration()/2,clip.getEndTime(),.0001);
+            assertTrue(library.contains(motion.id()));
+            assertEquals(2,track.getClips().size());
+            assertEquals(1,ActorAnimationAssetEditing.referenceCount(model,motion.id()));
+            assertTrue(history.undo());
+            assertFalse(library.contains(motion.id()));
+            assertEquals(1,payload.getClips().size());
+            assertTrue(history.redo());
+            assertSame(motion,library.find(motion.id()).orElseThrow());
+            assertEquals(2,track.getClips().size());
+            var changed=com.director.actor.animation.ActorPerformance.FAREWELL.bake("local:next","New",motion.rig(),1,1);
+            assertThrows(IllegalArgumentException.class,()->ActorMotionDrop.savePerformance(model,track,1,library,changed,.25f,clip));
+            assertFalse(library.contains(changed.id()));
+            assertEquals(motion.id(),clip.getAnimationId());
+            ActorMotionDrop.savePerformance(model,track,1,library,changed,1,clip);
+            assertTrue(library.contains(motion.id()));
+            assertEquals(changed.id(),clip.getAnimationId());
+            assertEquals(1+changed.duration(),clip.getTimelineClip().getEndTime(),.0001);
+            assertTrue(history.undo());
+            assertFalse(library.contains(changed.id()));
+            assertEquals(motion.id(),clip.getAnimationId());
+            assertEquals(2,clip.getSpeed());
+            assertTrue(history.redo());
+            assertEquals(changed.id(),clip.getAnimationId());
+        } finally { com.director.actor.ActorRegistryManager.setRegistry(null); }
+    }
+
     @Test void dragCreatesOneTimedMotionAndUndoesBothRepresentations() {
         var registry=new com.director.actor.ActorRegistry();
         com.director.actor.ActorRegistryManager.setRegistry(registry);
