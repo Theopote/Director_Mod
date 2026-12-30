@@ -468,31 +468,62 @@ final class CameraInspectorSupport {
     }
 
     /**
-     * Computes focus distance from the active game camera to the crosshair/raycast target.
-     * Returns Float.NaN if unavailable.
+     * Computes focus distance from the active game camera's center crosshair ray
+     * (covering both blocks and visible entities/actors up to {@code maxDistance}).
+     * Returns Float.NaN if the center ray hits nothing (e.g. open sky).
      */
     static float pickFocusDistanceFromCrosshair(float minDistance, float maxDistance) {
         MinecraftClient client = MinecraftClient.getInstance();
-        if (client == null || client.gameRenderer == null || client.gameRenderer.getCamera() == null) {
+        if (client == null || client.world == null || client.gameRenderer == null
+                || client.gameRenderer.getCamera() == null) {
             return Float.NaN;
         }
-        Vec3d camPos = client.gameRenderer.getCamera().getPos();
-        HitResult hit = null;
-        try {
-            hit = com.director.client.input.DirectorInputSystem.getCurrentRay();
-        } catch (Exception ignored) {
+        var camera = client.gameRenderer.getCamera();
+        Vec3d camPos = camera.getPos();
+        Vec3d camDir = Vec3d.fromPolar(camera.getPitch(), camera.getYaw()).normalize();
+        double maxReach = Math.min(Math.max(16.0, maxDistance), 512.0);
+        Vec3d rayEnd = camPos.add(camDir.multiply(maxReach));
+
+        double bestDist = Double.POSITIVE_INFINITY;
+
+        // 1. Block raycast along active camera center ray (works for both player and timeline cameras)
+        var shapeEntity = client.getCameraEntity() != null ? client.getCameraEntity() : client.player;
+        if (shapeEntity != null) {
+            var blockHit = client.world.raycast(new net.minecraft.world.RaycastContext(
+                    camPos, rayEnd,
+                    net.minecraft.world.RaycastContext.ShapeType.VISUAL,
+                    net.minecraft.world.RaycastContext.FluidHandling.NONE,
+                    shapeEntity));
+            if (blockHit != null && blockHit.getType() != HitResult.Type.MISS && blockHit.getPos() != null) {
+                double d = camPos.distanceTo(blockHit.getPos());
+                if (Double.isFinite(d) && d < bestDist) {
+                    bestDist = d;
+                }
+            }
         }
-        if ((hit == null || hit.getType() == HitResult.Type.MISS) && client.crosshairTarget != null) {
-            hit = client.crosshairTarget;
+
+        // 2. Entity / Actor preview raycast along the same center ray (capped to block hit distance)
+        double entityReach = Double.isFinite(bestDist) ? bestDist : maxReach;
+        Vec3d entityEnd = camPos.add(camDir.multiply(entityReach));
+        var searchBox = new net.minecraft.util.math.Box(camPos, entityEnd).expand(1.0);
+        var entityHit = net.minecraft.entity.projectile.ProjectileUtil.raycast(
+                shapeEntity,
+                camPos,
+                entityEnd,
+                searchBox,
+                e -> e != null && e != shapeEntity && !e.isSpectator() && !e.isInvisible(),
+                entityReach * entityReach);
+        if (entityHit != null && entityHit.getPos() != null) {
+            double d = camPos.distanceTo(entityHit.getPos());
+            if (Double.isFinite(d) && d < bestDist) {
+                bestDist = d;
+            }
         }
-        if (hit == null || hit.getType() == HitResult.Type.MISS || hit.getPos() == null) {
+
+        if (!Double.isFinite(bestDist)) {
             return Float.NaN;
         }
-        double dist = camPos.distanceTo(hit.getPos());
-        if (!Double.isFinite(dist)) {
-            return Float.NaN;
-        }
-        return Math.clamp((float) dist, minDistance, maxDistance);
+        return Math.clamp((float) bestDist, minDistance, maxDistance);
     }
 
     /**
