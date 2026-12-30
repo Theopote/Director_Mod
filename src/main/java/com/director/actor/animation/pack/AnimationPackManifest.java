@@ -20,16 +20,17 @@ public record AnimationPackManifest(
         String category,
         String description,
         List<String> tags,
-        List<Entry> entries
+        List<Entry> entries,
+        List<PerformanceTemplate> templates
 ) {
     public static final String FORMAT_ID = "director:animation_pack";
-    public static final int CURRENT_SCHEMA_VERSION = 1;
+    public static final int CURRENT_SCHEMA_VERSION = 2;
 
     public AnimationPackManifest {
         if (!FORMAT_ID.equals(format)) {
             throw new IllegalArgumentException("Unsupported animation pack format: " + format);
         }
-        if (schemaVersion != CURRENT_SCHEMA_VERSION) {
+        if (schemaVersion != 1 && schemaVersion != CURRENT_SCHEMA_VERSION) {
             throw new IllegalArgumentException("Unsupported animation pack schemaVersion: " + schemaVersion);
         }
         if (packId == null || packId.isBlank()) {
@@ -43,6 +44,10 @@ public record AnimationPackManifest(
         description = description == null ? "" : description.trim();
         tags = tags == null ? List.of() : List.copyOf(tags);
         entries = entries == null ? List.of() : List.copyOf(entries);
+        templates = templates == null ? List.of() : List.copyOf(templates);
+        if (schemaVersion==1 && !templates.isEmpty()) throw new IllegalArgumentException("Templates require schema v2");
+        if (templates.size()>256 || templates.stream().map(PerformanceTemplate::name).distinct().count()!=templates.size())
+            throw new IllegalArgumentException("Duplicate template name or too many templates");
     }
 
     public static AnimationPackManifest create(
@@ -55,7 +60,7 @@ public record AnimationPackManifest(
             List<String> tags,
             List<Entry> entries) {
         return new AnimationPackManifest(
-                FORMAT_ID, CURRENT_SCHEMA_VERSION, packId, name, author, version, category, description, tags, entries);
+                FORMAT_ID, 1, packId, name, author, version, category, description, tags, entries, List.of());
     }
 
     public record Entry(

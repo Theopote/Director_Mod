@@ -194,7 +194,7 @@ public final class GlobalAnimationPackStore {
 
     private void validateInstall(AnimationPackIO.InspectedPack checked,Slot previous) throws IOException {
         var m=checked.manifest();
-        if (checked.assets().isEmpty() || !checked.warnings().isEmpty() || checked.assets().size()!=m.entries().size())
+        if ((checked.assets().isEmpty() && m.templates().isEmpty()) || !checked.warnings().isEmpty() || checked.assets().size()!=m.entries().size())
             throw new IOException("包中存在缺失或无效的动作，未安装");
         var ids=new java.util.HashSet<String>();
         for (int i=0;i<checked.assets().size();i++) {

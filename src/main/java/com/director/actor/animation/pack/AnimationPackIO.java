@@ -78,8 +78,14 @@ public final class AnimationPackIO {
             String description,
             List<String> tags,
             List<AnimationAsset> assets) throws IOException {
+        return exportPack(outputFile,packId,name,author,version,category,description,tags,assets,List.of());
+    }
+
+    public static AnimationPackManifest exportPack(Path outputFile,String packId,String name,String author,
+            String version,String category,String description,List<String> tags,List<AnimationAsset> assets,
+            List<PerformanceTemplate> templates) throws IOException {
         Objects.requireNonNull(outputFile, "outputFile");
-        if (assets == null || assets.isEmpty()) {
+        if (assets == null || assets.isEmpty() && templates.isEmpty()) {
             throw new IllegalArgumentException("动作包至少需要包含 1 个动画资产");
         }
         List<AnimationPackManifest.Entry> entries = new ArrayList<>();
@@ -100,11 +106,12 @@ public final class AnimationPackIO {
                     asset.id(), entryPath, asset.name(), asset.rigId(), asset.duration(),
                     asset.category(), asset.tags()));
         }
-        if (entries.isEmpty()) {
+        if (entries.isEmpty() && templates.isEmpty()) {
             throw new IllegalArgumentException("动作包至少需要包含 1 个有效动画资产");
         }
-        AnimationPackManifest manifest = AnimationPackManifest.create(
-                packId, name, author, version, category, description, tags, entries);
+        AnimationPackManifest manifest = new AnimationPackManifest(AnimationPackManifest.FORMAT_ID,
+                templates.isEmpty()?1:AnimationPackManifest.CURRENT_SCHEMA_VERSION,
+                packId,name,author,version,category,description,tags,entries,templates);
 
         Path parent = outputFile.toAbsolutePath().getParent();
         if (parent != null) Files.createDirectories(parent);
@@ -302,6 +309,7 @@ public final class AnimationPackIO {
             entries.add(obj);
         }
         root.add("entries", entries);
+        if (!manifest.templates().isEmpty()) root.add("templates",GSON.toJsonTree(manifest.templates()));
         return root;
     }
 
@@ -329,8 +337,17 @@ public final class AnimationPackIO {
                         readStringList(obj.get("tags"))));
             }
         }
+        var templates=new ArrayList<PerformanceTemplate>();
+        if (root.has("templates")) {
+            var list=root.getAsJsonArray("templates");
+            if (list.size()>256) throw new IllegalArgumentException("Too many templates");
+            for (var element:list) {
+                var obj=element.getAsJsonObject();
+                templates.add(new PerformanceTemplate(reqString(obj,"name"),reqString(obj,"code")));
+            }
+        }
         return new AnimationPackManifest(
-                format, schemaVersion, packId, name, author, version, category, description, tags, entries);
+                format,schemaVersion,packId,name,author,version,category,description,tags,entries,templates);
     }
 
     private static List<String> readStringList(JsonElement element) {

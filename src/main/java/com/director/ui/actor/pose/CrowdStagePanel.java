@@ -28,7 +28,7 @@ final class CrowdStagePanel {
     private static final int[] actionSeed={42}, repeats={2};
     private static final float[] speed={1}, delay={1};
 
-    private static void load(CrowdScene.Template template) {
+    static void load(CrowdScene.Template template) {
         var scene=template.scene();
         theme.set(scene.theme().ordinal()+1);
         gaze.set(scene.focus().ordinal());
@@ -43,7 +43,11 @@ final class CrowdStagePanel {
         clearance[0]=layout.clearance();
         duration[0]=layout.duration();
         seed[0]=layout.seed();
-        wardrobe=template.wardrobe();
+        loadWardrobe(template.wardrobe());
+    }
+
+    static void loadWardrobe(CrowdWardrobe value) {
+        wardrobe=value;
         cast.set(wardrobe.cast().ordinal());
         gear.set(wardrobe.gear().ordinal());
         skins.set(wardrobe.skins());
@@ -86,6 +90,7 @@ final class CrowdStagePanel {
     }
 
     private static void wardrobeControls() {
+        PerformancePackPanel.reveal("wardrobe");
         if (!ImGui.treeNode(text("wardrobe")+"##wardrobe")) return;
         try {
             ImGui.setNextItemWidth(-1);
@@ -102,6 +107,7 @@ final class CrowdStagePanel {
             wardrobeSeed[0]=Math.clamp(wardrobeSeed[0],0,9999);
             var next=new CrowdWardrobe(CrowdWardrobe.Cast.values()[cast.get()],skins.get(),spread[0],
                     CrowdWardrobe.Gear.values()[gear.get()],wardrobeSeed[0]);
+            PerformancePackPanel.addButton(text("wardrobe"),next.encode());
             if (ImGui.button(text("copy"),-1,0)) ImGui.setClipboardText(next.encode());
             if (ImGui.button(text("paste"),-1,0)) {
                 try {
@@ -175,6 +181,12 @@ final class CrowdStagePanel {
         if (useActor.get() && selected==null) { reset(); ImGui.textWrapped(text("missing")); return null; }
         var layout=new CrowdStage.Layout(CrowdStage.Shape.values()[shape.get()],count[0],spacing[0],
                 clearance[0],seed[0],duration[0]);
+        if (scene!=null) PerformancePackPanel.addButton(text(switch(scene.theme()) {
+            case MARKET -> "market";
+            case FESTIVITY -> "festivity";
+            case AUDIENCE -> "audience";
+            case WORK -> "worksite";
+        }),new CrowdScene.Template(scene,layout,wardrobe).encode());
         if (scene!=null && ImGui.button(text("copy_scene"),-1,0))
             ImGui.setClipboardText(new CrowdScene.Template(scene,layout,wardrobe).encode());
         var previews=ActorPreviewManager.getInstance();
