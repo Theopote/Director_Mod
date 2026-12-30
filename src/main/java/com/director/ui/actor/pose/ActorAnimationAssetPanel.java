@@ -277,12 +277,15 @@ public final class ActorAnimationAssetPanel {
         } catch (IllegalArgumentException e) { ImGui.textWrapped(e.getMessage()); return; }
         for (var cue:plan.cues()) ImGui.textUnformatted(String.format(java.util.Locale.ROOT,
                 "%.2f – %.2f s   %s · %s",cue.start(),cue.end(),cue.second()?"B":"A",label("cue_"+cue.motion().getId())));
-        if (!editing && second!=null)
-            SoloRehearsal.ensemble(model,new EnsembleRehearsal.Duet(first,second,plan),readOnly);
+        if (second!=null)
+            SoloRehearsal.ensemble(model,new EnsembleRehearsal.Duet(first,second,plan,editing?batch:null),readOnly);
         ImGui.beginDisabled(readOnly || second==null);
         boolean add=ImGui.button(label(editing?"duet_apply":"duet_add"),-1,0);
         ImGui.endDisabled();
-        if (editing && ImGui.button(label("duet_cancel"),-1,0)) editingDuet=null;
+        if (editing && ImGui.button(label("duet_cancel"),-1,0)) {
+            SoloRehearsal.stop();
+            editingDuet=null;
+        }
         if (add) run(()->{
             SoloRehearsal.stop();
             if (editing) {

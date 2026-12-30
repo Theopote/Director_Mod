@@ -259,4 +259,59 @@ class ActorDuetTest {
         second.setLocked(true);
         assertNull(session.sample(model));
     }
+
+    private com.director.timeline.playback.entity.EntitySample sample(
+            com.director.actor.runtime.ActorRehearsalFrame frame, TimelineTrack track) {
+        return frame.sample(track,new com.director.timeline.playback.entity.EntityClipSampler(
+                track.getActorTrackPayload()),frame.time());
+    }
+
+    @Test void rearrangementRehearsalMasksOnlyTheOldBatchAndMatchesPartnerTransfer() {
+        var batch=selected();
+        var next=third(false);
+        var plan=ActorDuet.plan(ActorDuet.Scene.TALK,1,2,.3f,true,true);
+        var original=first.getActorTrackPayload().findLookAtClipAt(2);
+        original.setStrength(.36f);
+        original.setFadeIn(.02f);
+        model.setCurrentTime(9);
+        long revision=model.getEditRevision();
+        var session=new EnsembleRehearsal(model,new EnsembleRehearsal.Duet(first,next,plan,batch),()->0L);
+        assertEquals(plan.end()-plan.start(),session.duration());
+        session.seek(.12f,true);
+        var frame=session.sample(model);
+        assertEquals(1.12f,frame.time(),.0001f);
+        assertNull(sample(frame,first).animationId);
+        assertEquals(.36f,sample(frame,first).lookAtStrength,.001f);
+        assertEquals(next.getActorTrackPayload().getActorId(),sample(frame,first).lookAtEntityUuid);
+        assertFalse(sample(frame,second).lookAtEnabled);
+        assertEquals(plan.cues().getFirst().motion().getId(),sample(frame,next).animationId);
+        session.seek(batch.motions().get(1).getStartTime()-batch.start()+.01f,true);
+        assertNull(sample(session.sample(model),second).animationId);
+        counts(4);
+        assertSame(original,first.getActorTrackPayload().findLookAtClipAt(2));
+        assertEquals(second.getActorTrackPayload().getActorId(),original.getTargetEntityUuid());
+        assertEquals(9,model.getCurrentTime());
+        assertEquals(revision,model.getEditRevision());
+        var preview=sample(frame,next);
+        batch.rearrange(model,next,plan);
+        assertNull(session.sample(model));
+        var applied=new com.director.timeline.playback.entity.EntityClipSampler(next.getActorTrackPayload())
+                .sampleSnapshot(frame.time());
+        assertEquals(preview.animationId,applied.animationId);
+        assertEquals(preview.animationBlendEnvelope,applied.animationBlendEnvelope,.0001f);
+        assertTrue(history.undo());
+        counts(4);
+    }
+
+    @Test void rearrangementRehearsalSharesEditGuardsAndCancelsOnOldPartnerLock() {
+        var batch=selected();
+        var next=third(false);
+        var plan=ActorDuet.plan(ActorDuet.Scene.TALK,1,2,.3f,true,true);
+        var cast=new EnsembleRehearsal.Duet(first,next,plan,batch);
+        var session=new EnsembleRehearsal(model,cast,()->0L);
+        second.setLocked(true);
+        assertNull(session.sample(model));
+        assertThrows(IllegalArgumentException.class,()->new EnsembleRehearsal(model,cast,()->0L));
+        counts(4);
+    }
 }

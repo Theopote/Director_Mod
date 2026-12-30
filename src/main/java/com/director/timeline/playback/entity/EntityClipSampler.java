@@ -138,16 +138,16 @@ public class EntityClipSampler {
     public EntitySample sampleSnapshot(float timeSeconds) { return sampleAt(timeSeconds,false); }
 
     private EntitySample sampleAt(float timeSeconds,boolean emitEvents) {
-        return sampleAt(timeSeconds,emitEvents,List.of(),List.of(),List.of());
+        return sampleAt(timeSeconds,emitEvents,List.of(),List.of(),List.of(),java.util.Set.of());
     }
 
     public EntitySample sampleRehearsal(float seconds,List<ActorRouteClip> routes,List<EntityLookAtClip> looks,
-                                         List<EntityAnimationClip> animations) {
-        return sampleAt(seconds,false,routes,looks,animations);
+                                         List<EntityAnimationClip> animations,java.util.Set<EntityClip> excluded) {
+        return sampleAt(seconds,false,routes,looks,animations,excluded);
     }
 
     private EntitySample sampleAt(float timeSeconds,boolean emitEvents,List<ActorRouteClip> routes,
-                                  List<EntityLookAtClip> looks,List<EntityAnimationClip> animations) {
+                                  List<EntityLookAtClip> looks,List<EntityAnimationClip> animations,java.util.Set<EntityClip> excluded) {
         if(emitEvents) {
             eventFrom=Float.isFinite(lastEventSample) && timeSeconds>=lastEventSample?lastEventSample:Math.nextDown(timeSeconds);
             if(!Float.isFinite(lastEventSample)) eventFrom=Float.NEGATIVE_INFINITY;
@@ -161,9 +161,10 @@ public class EntityClipSampler {
 
         // 找到覆盖该时间的所有 clips（并按通道/时间段合并所属演员组的继承片段，成员自身片段优先覆盖）
         var ownClips = track.findClipsAt(timeSeconds);
-        if (!animations.isEmpty()) {
+        if (!animations.isEmpty() || !excluded.isEmpty()) {
             // Staged cues override group animation only during their own inclusive clip windows.
             ownClips = new ArrayList<>(ownClips);
+            if (!excluded.isEmpty()) ownClips.removeIf(excluded::contains);
             for (var clip : animations)
                 if (clip.getStartTime() <= timeSeconds && timeSeconds <= clip.getEndTime()) ownClips.add(clip);
         }
@@ -325,6 +326,7 @@ public class EntityClipSampler {
         // ========== 处理 LookAt Clip（看向目标）==========
         // 规则：成员自身 LookAt 优先；若成员在当前时间未定义 LookAt，则继承所属演员组的 LookAt 片段。
         EntityLookAtClip activeLookAt = track.findLookAtClipAt(timeSeconds);
+        if (activeLookAt != null && excluded.contains(activeLookAt)) activeLookAt = null;
         if (activeLookAt == null) {
             for (EntityClip clip : clipsAtTime) {
                 if (clip instanceof EntityLookAtClip l && !l.isMuted()) {

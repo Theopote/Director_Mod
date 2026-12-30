@@ -89,18 +89,31 @@ record ActorDuetBatch(UUID id,TimelineTrack first,TimelineTrack second,ActorDuet
     }
 
     void rearrange(TimelineModel model,TimelineTrack partner,ActorDuet.Plan plan) {
-        if (plan.gaze()==looks.isEmpty()) throw new IllegalArgumentException("重新编排时请保留原注视设置");
         apply(model,partner,plan,null);
     }
 
-    private void apply(TimelineModel model,TimelineTrack partner,ActorDuet.Plan plan,Float delta) {
+    ActorDuet.Cue cueFor(EntityAnimationClip m,ActorDuet.Plan plan) {
+        int index=motions.indexOf(m);
+        int slot=swapped()==plan.cues().getFirst().second() ? index : switch(index) {
+            case 0 -> 1; case 1 -> 0; case 2 -> 3; default -> 2;
+        };
+        return plan.cues().get(slot);
+    }
+
+    Set<EntityClip> validatePreview(TimelineModel model,TimelineTrack partner,ActorDuet.Plan plan) {
+        preflight(model,partner,plan,null).run();
+        return Set.copyOf(members());
+    }
+
+    private Runnable preflight(TimelineModel model,TimelineTrack partner,ActorDuet.Plan plan,Float delta) {
         if (plan.cues().size()!=4 || plan.cues().stream().anyMatch(c->!(c.end()>c.start())))
             throw new IllegalArgumentException("表演时间区间无效");
         var a=ActorDuet.Role.of(first,false);
         var b=ActorDuet.Role.of(partner,true);
         var old=ActorDuet.Role.of(second,true);
         var all=members();
-        Runnable check=()->{
+        return ()->{
+            if (plan.gaze()==looks.isEmpty()) throw new IllegalArgumentException("重新编排时请保留原注视设置");
             ActorMotionDrop.requireEditable(model);
             if (!equals(resolve(model,first,id)) || a.id().equals(b.id()) || second.isLocked() || second.isMuted() ||
                     second.getActorTrackPayload()!=old.payload() || !old.id().equals(old.payload().getActorId()))
@@ -115,6 +128,14 @@ record ActorDuetBatch(UUID id,TimelineTrack first,TimelineTrack second,ActorDuet
             a.check(model,plan,all);
             b.check(model,plan,all);
         };
+    }
+
+    private void apply(TimelineModel model,TimelineTrack partner,ActorDuet.Plan plan,Float delta) {
+        var check=preflight(model,partner,plan,delta);
+        var a=ActorDuet.Role.of(first,false);
+        var b=ActorDuet.Role.of(partner,true);
+        var old=ActorDuet.Role.of(second,true);
+        var all=members();
         check.run();
         var changes=new ArrayList<ActorAnimationAssetCommand.Change>();
         for (var clip:all) {
@@ -134,11 +155,7 @@ record ActorDuetBatch(UUID id,TimelineTrack first,TimelineTrack second,ActorDuet
                     look.setTargetEntityUuid(isB ? a.id() : b.id());
                 }));
             } else if (clip instanceof EntityAnimationClip m) {
-                int index=motions.indexOf(m);
-                int slot=swapped()==plan.cues().getFirst().second() ? index : switch(index) {
-                    case 0 -> 1; case 1 -> 0; case 2 -> 3; default -> 2;
-                };
-                var cue=plan.cues().get(slot);
+                var cue=cueFor(m,plan);
                 String key=m.getAnimationId(), name=m.getName();
                 float speed=m.getSpeed();
                 boolean automatic=AnimationLibrary.getInstance().get(key).map(data->data.getName().equals(name)).orElse(false);
