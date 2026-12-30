@@ -36,6 +36,41 @@ public final class VoxelRenderer {
         return net.minecraft.client.render.VertexConsumerProvider.immediate(allocator);
     }
 
+    /** Render over the existing terrain without invalidating chunks or touching the client world. */
+    public static void renderReplacement(WorldRenderContext ctx,
+            Map<net.minecraft.util.math.BlockPos,net.minecraft.block.BlockState> targets) {
+        var client=MinecraftClient.getInstance();
+        var matrices=ctx.matrices();
+        if (targets.isEmpty() || client.world==null || matrices==null) return;
+        var camera=client.gameRenderer.getCamera().getPos();
+        var manager=client.getBlockRenderManager();
+        var view=new ReplacementRenderView(client.world,targets);
+        var frustum=StaticSectionMeshRenderer.activeFrustum(matrices);
+        var parts=new ArrayList<BlockModelPart>();
+        var random=net.minecraft.util.math.random.Random.create(0);
+        var output=buffers();
+        try {
+            for (var entry:targets.entrySet()) {
+                var pos=entry.getKey();
+                float x=(float)(pos.getX()-camera.x), y=(float)(pos.getY()-camera.y), z=(float)(pos.getZ()-camera.z);
+                if (frustum!=null && !frustum.testAab(x-1,y-1,z-1,x+2,y+2,z+2)) continue;
+                var state=entry.getValue();
+                parts.clear();
+                random.setSeed(state.getRenderingSeed(pos));
+                manager.getModel(state).addParts(random,parts);
+                var layer=com.director.core.animation.BlockAnimationRenderer.finalWorldLayer(
+                        net.minecraft.client.render.RenderLayers.getBlockLayer(state),1f);
+                matrices.push();
+                try {
+                    // Lift surfaces slightly above the source cube to avoid coplanar flicker.
+                    matrices.translate(x-.002f,y-.002f,z-.002f);
+                    matrices.scale(1.004f,1.004f,1.004f);
+                    manager.renderBlock(state,pos,view,matrices,output.getBuffer(layer),true,parts);
+                } finally { matrices.pop(); }
+            }
+        } finally { output.draw(); }
+    }
+
     public static Block block(VoxelGraphic.Material material) {
         return switch (material) {
             case GOLD_BLOCK -> Blocks.GOLD_BLOCK;

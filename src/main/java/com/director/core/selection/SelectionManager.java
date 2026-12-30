@@ -581,9 +581,10 @@ public class SelectionManager {
         }
 
         // 闂傚倸鍊风粈渚€骞栭锕€鐤柣妤€鐗婇崣蹇撐旈敐鍛灓闁轰礁锕弻鐔告綇閸撗呮殸闂佸憡鐟ラ敃銉╁Φ閸曨垰鍐€闁靛ě灞炬闂備胶顭堟鎼佹晝椤忓牆钃熸繛鎴炃氬Σ鍫熺箾閸℃绠冲ù婊€鍗冲娲偂鎼达絼绮甸梺鎼炲妼閻忔繆鐏嬮梺鍛婂姦閸犳宕愭搴ｆ／闁绘鐓堕幋锕€鐤鹃柣鎰ゴ閺€鑺ャ亜閺冨倸宓嗛柟瀛樼箥濞兼牜鎲搁悧鍫濈瑨闁藉啰鍠栭弻锝夊籍閸屾艾浠橀梻浣斤骏閸婃牗绌辨繝鍥ч柛婊€绀侀崜宕囩磽娴ｆ彃浜炬繝銏ｅ煐閸旀牠鍩涢幋鐐簻闁哄啫娲﹂ˉ澶愭煟韫囨搫鍔熺紒杈ㄥ笧缁辨帒螣閸濆嫭鎳欓梻浣筋嚃閸犳宕曢幎钘夌厺閹兼番鍔岀粻锝夋煟閹邦剛鎽犳い鎾崇秺濮婄粯鎷呴悜妯烘畬濡炪倖娲﹂崣鍐嚕缂佹ê绶為柟閭﹀幖閸擃參姊虹紒妯烩拻闁告鍥у嚑濞撴埃鍋撻柡灞稿墲瀵板嫮鈧綆浜炴禒鎼佹⒑缁嬪尅鍔熼柡浣割煼瀵鏁愭径濞⑩晠鏌曟径鍫濆姶濞寸姴銈搁弻锝嗘償閿涘嫪绮甸梺鎸庢磸閸ㄥ綊鎮鹃悜钘夌濞达絾褰冩禍楣冩⒒閸喓鈯曢柛鐔哄仧閻ヮ亞绱掗～顓㈠仐闂佽鍠楅…鍫㈢不濞戙垹绠婚悗娑櫭崜鍨繆?
-        emptySelectionBounds = copyBox(activeResizePreviewBounds);
-
-        rebuildSelectionFromBounds(activeResizePreviewBounds);
+        if (!rebuildSelectionFromBounds(activeResizePreviewBounds)) {
+            cancelFaceResize();
+            return;
+        }
         notifySelectionChanged();
         
         // 闂傚倸鍊搁崐椋庣矆娓氣偓楠炴牠顢曢埛姘そ婵¤埖寰勭€ｎ亙妲愰梻渚€娼ц墝闁哄懏鐩幏?Gizmo 婵犵數濮烽弫鎼佸磻閻樿绠垫い蹇撴缁躲倝鏌ｉ敐鍛伇闁活厽鎹囬弻娑㈩敃閿濆棛顦ㄩ梺绋款儛娴滎亪寮诲☉銏犵労闁告劕澧介崝宄邦渻閵堝倹娅囬柛蹇旓耿瀵寮撮悢椋庣獮闂佸壊鍋呯换鍌炩€栫€ｎ亶娓婚柕鍫濇噽瀹€鎼佹煕鐎ｎ偅宕屾慨濠傤煼瀹曟帒顫濋钘変壕闁归棿绀佺粻鐘诲箹鏉堝墽绋荤€规洘鐓￠弻鐔告綇閸撗呮殸闂佽棄鍟伴崰搴ㄥ煘閹达附鍋愰柛娆忣槸椤︹晠姊虹粙鍧楊€楃紒澶婄秺瀵鈽夐姀鐘插祮闂侀潧顭堥崕铏濮樿埖鈷戠紒瀣儥閸庢劙鏌熷宀婂殭妞ゆ洏鍎靛畷鐔碱敆閸屾粎妲囬梻浣侯焾閻ジ宕戦悙渚晩闁告劑鍔夐弨浠嬫煟閹邦厽缍戦柣蹇ョ畵閺岀喓浜搁弽銊︾彋閻庤娲忛崹浠嬪箠閺嶎厼鐓涢柛鎰典簻椤?
@@ -627,20 +628,18 @@ public class SelectionManager {
         return activeResizeBaseBounds;
     }
 
-    private void rebuildSelectionFromBounds(Box bounds) {
-        if (bounds == null) {
-            return;
-        }
+    private boolean rebuildSelectionFromBounds(Box bounds) {
+        if (bounds == null) return false;
+        var client = MinecraftClient.getInstance();
+        if (client == null || client.world == null) return false;
+        World world = client.world;
+        // Resolve before clearing so an invalid palette cannot erase the current selection.
+        var pipeline = currentTool instanceof BoxSelectTool box
+                ? box.blockRule().pipeline(getEffectiveFilterPipeline())
+                : new BlockFilterPipeline();
+        if (pipeline == null) return false;
 
         Box alignedBounds = normalizeBlockAlignedBox(bounds);
-        emptySelectionBounds = copyBox(alignedBounds);
-
-        selectionSet.clear();
-        World world = MinecraftClient.getInstance() != null ? MinecraftClient.getInstance().world : null;
-        if (world == null) {
-            return;
-        }
-
         int minX = (int) alignedBounds.minX;
         int minY = (int) alignedBounds.minY;
         int minZ = (int) alignedBounds.minZ;
@@ -648,52 +647,18 @@ public class SelectionManager {
         int maxY = (int) alignedBounds.maxY - 1;
         int maxZ = (int) alignedBounds.maxZ - 1;
 
-        if (maxX < minX || maxY < minY || maxZ < minZ) {
-            return;
-        }
-
-        // Bounds Gizmo resize闂傚倸鍊烽悞锔锯偓绗涘懐鐭欓柟鐑橆殕閸ゅ矂鏌熺憴鍕濞存粌婀遍幉鍛婃償閿濆洨鐓旈梺鍛婎殘閸嬫劙寮ㄦ禒瀣厱妞ゆ劑鍊曢弸鎴︽煟閿濆骸澧存慨濠傤煼瀹曟帒顫濋崡鐐╁彙闂備胶顭堥鍥窗閺嶎厼鏄ラ柣鎰惈閸愨偓閻熸粍绮岄…鍥煛閸涱喚鍘搁梺鍛婂姧缁茶姤绂嶆ィ鍐┾拺闁告繂瀚悘閬嶆煕閻樺磭澧柣?
-        selectNonAirBlocks(world, minX, maxX, minY, maxY, minZ, maxZ);
+        if (maxX < minX || maxY < minY || maxZ < minZ) return false;
+        emptySelectionBounds = copyBox(alignedBounds);
+        selectionSet.clear();
+        selectNonAirBlocks(world, pipeline, minX, maxX, minY, maxY, minZ, maxZ);
+        return true;
     }
 
-    /**
-     * 闂?闂傚倸鍊烽悞锕€顪冮崹顕呯劷闁秆勵殔缁€澶愭倵閿濆骸澧插┑?BOUNDS Gizmo 濠电姷鏁搁崑鐘诲箵椤忓棛绀婇柍褜鍓氱换娑欏緞鐎ｎ偆顦伴悗娈垮櫘閸嬪﹥淇婇懜闈涚窞閻庯綆鍋呴悵顐ｇ節濞堝灝鏋熼柨鏇楁櫊瀹曘垽宕楅悡搴″濠电姷鏁搁崑鐐哄垂閸洖绠伴柟缁㈠枛绾惧鏌熼悙顒佺伇婵℃彃鐗撻弻鐔煎垂椤斿吋娈ㄧ紓浣靛姂椤ユ挾妲愰幘鎰佸悑闁告粈绀侀崜宕囩磽娓氬洤鏋熸俊顐㈠暣閵嗕礁鈽夊鍡樺兊濡炪倖甯掗崐褰掑煝婢舵劖鈷掑ù锝堫潐閸嬬娀鏌涙惔銊ゆ喚妞ゃ垺宀搁、姗€鎮樼紒妯汇仢鐎规洏鍔戝鍫曞箣閻橀潧骞€濠电姷顣藉Σ鍛村垂閹跺鈧焦绻濋崟顓犵劶闁诲函缍嗛崰妤呭煕閹寸偑浜滈柟鎵虫櫅閻掔儤淇婇崣澶嬪€愰柟顔筋焾缁犳盯鏁愰崨顖欐闂備浇妗ㄧ粈浣虹矓閻熸壆鏆﹂柣鎾崇岸閺€浠嬫煕閳╁啰鎳勯柍璇差樀濮婄粯鎷呴崨濠傛殘闂佸憡鍨电紞濠傜暦閹达箑宸濇い鏃囧Г閻濈兘鎮楅獮鍨姎妞わ富鍨抽埀顒佽壘椤︻垶鈥︾捄銊﹀磯濞撴凹鍨辨缂傚倷绀侀ˇ顖烆敋椤撶姵顫曢柟鎹愵嚙缁€鍐煙椤栧棗瀚ぐ鑼磽閸屾瑦绁板鏉戞憸閹广垽宕煎┑鍫熸闂佺粯顭堥褍顔忓┑鍥ヤ簻闁哄啫鍊甸幏鈥趁归悩鎻掆挃缂佽鲸鎸婚幏鍛村传閵壯傜礃闂備胶顭堢花娲磹濠靛绠氶柛鎰靛枟閸嬨劑鏌涘☉姗堟敾婵炲懏鐗楃换婵嬪閿濆棛銆愰梺缁橆殔閸熸潙鐣?
-     *
-     * <p>婵犵數濮烽弫鎼佸磻濞戔懞鍥敇閵忕姷顦悗骞垮劚椤︻垳绮堥崼婢濆綊鎮℃惔锝嗘喖闂佸搫鎷嬮崜姘跺箞閵娿儙鐔兼惞閻у摜绀婄紓鍌欒兌婵绱炴繝鍌ゆ綎婵炲樊浜滅粻鐢告煙閻戞ê鐒炬繛鍫幘缁辨挻鎷呯拠鈩冪暥濡炪倧绠撴禍鍫曠嵁韫囨侗鏁冮柨鏇楀亾缂佲偓閸愨斂浜滈煫鍥ㄦ尰閸ｇ儤绻?{@link #updateGizmoPosition()}闂傚倸鍊烽悞锔锯偓绗涘懐鐭欓柟杈鹃檮閸ゆ劖銇勯弽顐粶缂佺姵鑹鹃妴鎺戭潩閿濆懍澹曢柣搴ゎ潐濞叉﹢鎳濇ィ鍐ㄧ厺閹兼番鍔岀粻娑欍亜閹烘垵鈧摜绱為崟顖涒拻濞达絿鍎ら崵鈧梺鎼炲灪閻擄繝宕洪埀顒併亜閹烘垵鈧悂寮搁弮鍌滅＜闁绘ê纾晶杈╃磼鏉堛劌绗ч柍褜鍓ㄧ紞鍡樼閸洖纾块幖娣妽閻撶娀鏌涢…鎴濅簻闁诲骏绠撻幃妤呮偨闂堟稑浠樺銈庡亝缁诲牓銆佸Δ鍛劦妞ゆ帒瀚粈鍐煃瑜滈崜姘辨崲濠靛顫呴柨婵嗘閵嗘劗绱撴担鍓叉Ц缂傚秴锕ら悾宄扮暦閸モ晝鐓撳┑鐐叉閸庡啿鈻撳Ο鑲╃＝濞达絾绁撮崑鎾绘惞椤愵澀绨紌mo闂?
-     * 闂傚倷娴囬褏鑺遍懖鈺佺筏缂備焦顭囬悵鍫曟煕椤愮姴鍔氶柛姘贡閹茬顓奸崼顐ｆ瘞闂傚倸顭崑鍕洪敃鈧灋闊洦绋戠壕鑽ゆ喐閺冨牆钃熼柨鐔哄Т闁卞洦鎱ㄥ鍡楀幐濠㈣娲栭埞鎴︽偐椤旇偐浼囬梺绯曟櫆閻楁洟锝炲┑瀣╅柕鍫濇处濡测偓闂傚倸鍊风粈渚€骞夐敓鐘茶摕闁挎繂顦粈澶愭倵閿濆骸澧伴柛妤佸哺閺岀喓绱掗姀鐘崇亪闂佸憡鍔忛崑鎾剁磽閸屾瑧鍔嶆い銊ヮ樀婵℃挳鍩€椤掑嫭鐓曢悗锝庡亝鐏忎即鏌熷畡鐗堝殗闁诡喚鍏橀獮宥夘敊閼测晝小闂傚倸鍊风粈浣虹礊婵犲洤缁╅梺顒€绉撮崹鍌涚節闂堟侗鍎愰柛銈呯墦閺岀喐娼忛崜褏鏆犲┑鈽嗗亝钃遍柕鍥у楠炴﹢寮堕幋顓燁棥闂?/p>
-     */
     public void rebuildSelectionFromBoundsForBoundsGizmo(Box bounds) {
-        if (bounds == null) {
+        if (!rebuildSelectionFromBounds(bounds)) {
+            updateGizmoPosition();
             return;
         }
-
-        Box alignedBounds = normalizeBlockAlignedBox(bounds);
-        emptySelectionBounds = copyBox(alignedBounds);
-
-
-        selectionSet.clear();
-        World world = MinecraftClient.getInstance() != null ? MinecraftClient.getInstance().world : null;
-        if (world == null) {
-            SelectionEvents.fireChanged(SelectionChangeType.SELECTION_CLEARED);
-            return;
-        }
-
-        int minX = (int) alignedBounds.minX;
-        int minY = (int) alignedBounds.minY;
-        int minZ = (int) alignedBounds.minZ;
-        int maxX = (int) alignedBounds.maxX - 1;
-        int maxY = (int) alignedBounds.maxY - 1;
-        int maxZ = (int) alignedBounds.maxZ - 1;
-
-        if (maxX < minX || maxY < minY || maxZ < minZ) {
-            SelectionEvents.fireChanged(SelectionChangeType.SELECTION_CLEARED);
-            return;
-        }
-
-        // Bounds Gizmo resize闂傚倸鍊烽悞锔锯偓绗涘懐鐭欓柟鐑橆殕閸ゅ矂鏌熺憴鍕濞存粌婀遍幉鍛婃償閿濆洨鐓旈梺鍛婎殘閸嬫劙寮ㄦ禒瀣厱妞ゆ劑鍊曢弸鎴︽煟閿濆骸澧存慨濠傤煼瀹曟帒顫濋崡鐐╁彙闂備胶顭堥鍥窗閺嶎厼鏄ラ柣鎰惈閸愨偓閻熸粍绮岄…鍥煛閸涱喚鍘搁梺鍛婂姧缁茶姤绂嶆ィ鍐┾拺闁告繂瀚悘閬嶆煕閻樺磭澧柣?
-        selectNonAirBlocks(world, minX, maxX, minY, maxY, minZ, maxZ);
-
-        // 闂傚倸鍊搁崐椋庢閿熺姴纾婚柛鏇ㄥ瀬閸ヮ剦鏁嶆繝濞惧亾闁绘帒锕ラ妵鍕冀椤愵澀娌梺缁樻尭閸婂鍩€椤掆偓缁犲秹宕曢柆宥呯疇闁归偊鍠楅～鏇㈡煥閺囩偛鈧綊鎮￠弴鐔稿弿婵妫楁晶鎾煕濞嗗繐顏紒缁樼洴楠炴﹢宕樺顔芥闂備胶顢婄亸娆愭櫠濡ゅ懎绠柛娑卞灣妞规娊鎮楅敐搴濈凹闁哄棗绻戠换婵嬫偨闂堟稐娌梺鐟版憸椤牓顢氶敐澶婇唶闁哄洨鍠庢禍妤呮煟鎼搭垳绉甸柛鎾寸〒婢规洘绂掔€ｎ偆鍘甸梺璇″瀻閸滃啰绀婇梻浣告贡閺咁偅鎱ㄩ幘顔光偓锕傚锤濡も偓缁犳艾霉閸忓吋缍戦柟鐣屾暬濮婃椽宕崟顒€娅￠梺绋挎捣閺佽顕ｉ銏╁悑闁搞儻闄勯崟鍐⒑閸忛棿鑸柛搴ㄤ憾瀹曟粓濡搁埡鍌楁嫼闂佸憡绋戦敃銈囩箔濮樿埖鐓熼柣鏃€娼欓崝銉╂煏閸ャ劌濮嶇€殿喖顭锋俊鐑芥晝閳ь剙鈻撻幋锔解拺闁兼亽鍎嶉鍩跺洭顢涘В鎸庡笚瀵板嫰骞囬鐘插箺?闂傚倸鍊搁崐椋庢閿熺姴纾婚柛鏇ㄥ瀬閸ヮ剦鏁嶆繝濞惧亾闁绘帒锕ラ妵鍕冀閵娿儳鍔伴梺鍝勭焿缁犳捇寮诲澶婄厸濞达絽鎲″▓鑼磽娴ｉ缚妾搁柛銊ョ埣瀵鏁撻悩鑼紲濠电娀娼уΛ娑㈠礉閻戣姤鈷戦梺顐ゅ仜閼活垶宕㈤崨濠佺箚闁绘劖娼欑粭褏绱掗鍛箺鐎垫澘瀚悾婵嬪焵椤掑嫭鍎楁繛鍡樻尰閻撴洟鏌熼柇锕€鐏犻柣銊︽そ閺?闂傚倸鍊烽悞锕傛儑瑜版帒绀夌€光偓閳ь剟鍩€椤掍礁鍤柛銊ョ埣閺佹劙鎮欑喊妯轰壕闁挎繂楠告晶顖炴煕閻樺弶顥滄い顓℃硶閹瑰嫰鎼圭憴鍕潊闂備線鈧偛鑻晶顕€鏌涢悢鍛婂唉妤?
         invalidateRendererCache();
 
         if (selectionSet.isEmpty()) {
@@ -706,7 +671,7 @@ public class SelectionManager {
         notifySelectionChanged();
     }
 
-    private void selectNonAirBlocks(World world, int minX, int maxX, int minY, int maxY, int minZ, int maxZ) {
+    private void selectNonAirBlocks(World world, BlockFilterPipeline pipeline, int minX, int maxX, int minY, int maxY, int minZ, int maxZ) {
         int remaining = SelectionLimits.remaining(selectionSet.size());
         List<BlockPos> added = new ArrayList<>();
         scan:
@@ -715,7 +680,8 @@ public class SelectionManager {
                 for (int z = minZ; z <= maxZ; z++) {
                     if (added.size() >= remaining) break scan;
                     BlockPos pos = new BlockPos(x, y, z);
-                    if (!world.isAir(pos)) added.add(pos);
+                    var state = world.getBlockState(pos);
+                    if (!state.isAir() && pipeline.test(world, pos, state)) added.add(pos);
                 }
             }
         }

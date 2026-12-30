@@ -276,7 +276,10 @@ public class DirectorScreen extends Screen {
                 try (DirectorStyleScope scope = DirectorStyleScope.enter()) {
                     com.director.ui.properties.adapters.VoxelAnimationPreview.beginPanelPass();
                     try { uiManager.render(); panelsRendered = true; }
-                    finally { com.director.ui.properties.adapters.VoxelAnimationPreview.endPanelPass(); }
+                    finally {
+                        com.director.ui.properties.adapters.VoxelAnimationPreview.endPanelPass();
+                        com.director.ui.properties.tool.SelectionReplacementPanel.endPanelPass();
+                    }
                 }
             } else {
                 LOGGER.warn("[Director] UIManager为空，跳过UI渲染");
@@ -381,6 +384,7 @@ public class DirectorScreen extends Screen {
     
     @Override
     public void removed() {
+        com.director.ui.properties.tool.SelectionReplacementPanel.clearPreview();
         super.removed();
         if (com.director.client.camera.PlayerCameraRecorder.retains(this)) return;
         if (frameInProgress) {

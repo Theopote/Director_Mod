@@ -602,6 +602,10 @@ public final class BlockPicker {
         return draw(selection, fill, weights, false, null);
     }
 
+    public List<State> drawMapping(List<State> selection, List<Integer> weights) {
+        return draw(selection, true, weights, false, "mapOrder");
+    }
+
     public List<State> drawGradient(List<State> selection, List<Integer> weights) {
         return draw(selection, true, weights, false, "gradient");
     }

@@ -32,6 +32,7 @@ public final class ActorAnimationAssetPanel {
     private static AnimationAsset selected;
     private static ActorAnimationCatalog.Entry selectedBuiltin;
     private static String message = "";
+    private static com.director.ui.feedback.InlineNotice.Level messageLevel = com.director.ui.feedback.InlineNotice.Level.INFO;
     private static TimelineModel ownerModel;
     private static UUID ownerActor;
     private static final java.util.Map<UUID, FilterState> actorFilterStates = new java.util.HashMap<>();
@@ -40,9 +41,8 @@ public final class ActorAnimationAssetPanel {
     private static int pendingConfirmRefs;
     private static Runnable pendingConfirmAction;
     private static boolean openConfirmModal;
-    private static final String CONFIRM_MODAL_ID = "ConfirmReferencedAssetEdit##actorAssets";
-    private static final String SAVE_PACK_MODAL_ID = "SaveActorActionPack##actorAssets";
     private static boolean openSavePackModal;
+    private static String savePackError = "";
     private static final ImString packNameDraft = new ImString(128);
     private static final imgui.type.ImInt packCategoryIdx = new imgui.type.ImInt(0);
     private static final ImString packAuthorDraft = new ImString(64);
@@ -54,6 +54,24 @@ public final class ActorAnimationAssetPanel {
     private record FilterState(String search, int purpose, int source, boolean compatibleOnly) {}
 
     private ActorAnimationAssetPanel() {}
+
+    private static String confirmModalTitle() {
+        return I18n.translate("gui.director.actor.assets.confirm_edit_title") + "##actorAssetsConfirm";
+    }
+
+    private static String savePackModalTitle() {
+        return I18n.translate("gui.director.actor.assets.save_pack_title") + "##actorAssetsSavePack";
+    }
+
+    private static void setStatus(com.director.ui.feedback.InlineNotice.Level level, String text) {
+        messageLevel = level;
+        message = text == null ? "" : text;
+    }
+
+    private static void clearStatus() {
+        message = "";
+        messageLevel = com.director.ui.feedback.InlineNotice.Level.INFO;
+    }
 
     public static void render(TimelineModel model, UUID actorId) {
         render(model, actorId, false);
@@ -73,6 +91,11 @@ public final class ActorAnimationAssetPanel {
         }
     }
 
+    private static float halfButtonWidth() {
+        float spx = ImGui.getStyle().getItemSpacing().x;
+        return Math.max(com.director.ui.theme.UITheme.scaled(60f), (ImGui.getContentRegionAvailX() - spx) * 0.5f);
+    }
+
     /** Non-destructive try-on preview vs explicit formal apply controls (Phase 2.8-F.2 / F2-01). */
     private static void renderTryOnControls(TimelineModel model, UUID actorId, String animationId, boolean isStaticPose) {
         if (actorId == null || animationId == null || animationId.isBlank()) return;
@@ -81,44 +104,77 @@ public final class ActorAnimationAssetPanel {
                 && com.director.actor.rig.ActorRigCompatibility.acceptsAnimationForPlayback(actor, animationId);
         var tryOn = ActorAnimationTryOnSession.getInstance();
         boolean trying = tryOn.isTrying(actorId, animationId);
-        boolean busy = model.isPlaying() || model.isScrubbing()
+        boolean exporting = com.director.export.video.VideoExportManager.getInstance().isExporting();
+        boolean busy = exporting || model.isPlaying() || model.isScrubbing()
                 || ActorBoneGizmoController.getInstance().isDragging()
                 || ActorBonePropertiesPanel.hasNumericDraft();
+        float btnH = com.director.ui.theme.UITheme.Spacing.BUTTON_HEIGHT;
+        boolean hasApplyButton = !isStaticPose || (selected != null && selected.id().equals(animationId));
+        float btnW = hasApplyButton ? halfButtonWidth() : -1f;
         ImGui.beginDisabled(busy || (!trying && !playable));
-        if (trying) {
-            if (ImGui.button(I18n.translate("gui.director.actor.assets.try_on_stop") + "##stopTryOn")) {
-                tryOn.stop();
-            }
-        } else {
-            if (ImGui.button(I18n.translate("gui.director.actor.assets.try_on_start") + "##startTryOn")) {
-                tryOn.start(model, actorId, animationId);
-            }
-        }
-        if (ImGui.isItemHovered(imgui.flag.ImGuiHoveredFlags.AllowWhenDisabled)) {
-            ImGui.setTooltip(playable
-                    ? I18n.translate("gui.director.actor.assets.try_on_tip")
-                    : I18n.translate("gui.director.actor.assets.compat_incompat_tip"));
-        }
-        if (!isStaticPose) {
-            try {
-                var owner = ActorAnimationAssetEditing.resolveActorTrack(model, actorId);
-                var spawn = ActorEmbeddedAnimation.target(model, owner);
-                ImGui.sameLine();
-                ImGui.beginDisabled(spawn == null || !playable);
-                if (ImGui.button(I18n.translate("gui.director.actor.assets.apply_to_spawn") + "##applyAnimToSpawn")) {
+        try {
+            if (trying) {
+                if (ImGui.button(I18n.translate("gui.director.actor.assets.try_on_stop") + "##stopTryOn", btnW, btnH)) {
                     tryOn.stop();
-                    run(() -> ActorPoseGalleryEditing.bind(model, actorId, spawn, animationId));
                 }
-                if (ImGui.isItemHovered(imgui.flag.ImGuiHoveredFlags.AllowWhenDisabled)) {
-                    ImGui.setTooltip(playable
-                            ? I18n.translate("gui.director.actor.assets.apply_to_spawn_tip")
-                            : I18n.translate("gui.director.actor.assets.compat_incompat_tip"));
+            } else {
+                if (ImGui.button(I18n.translate("gui.director.actor.assets.try_on_start") + "##startTryOn", btnW, btnH)) {
+                    tryOn.start(model, actorId, animationId);
                 }
-                ImGui.endDisabled();
-            } catch (IllegalArgumentException ignored) {
             }
+            if (ImGui.isItemHovered(imgui.flag.ImGuiHoveredFlags.AllowWhenDisabled)) {
+                ImGui.setTooltip(playable
+                        ? I18n.translate("gui.director.actor.assets.try_on_tip")
+                        : I18n.translate("gui.director.actor.assets.compat_incompat_tip"));
+            }
+            if (!isStaticPose) {
+                try {
+                    var owner = ActorAnimationAssetEditing.resolveActorTrack(model, actorId);
+                    var spawn = ActorEmbeddedAnimation.target(model, owner);
+                    ImGui.sameLine();
+                    ImGui.beginDisabled(spawn == null || !playable);
+                    try {
+                        if (ImGui.button(I18n.translate("gui.director.actor.assets.apply_to_spawn") + "##applyAnimToSpawn", btnW, btnH)) {
+                            tryOn.stop();
+                            run(() -> ActorPoseGalleryEditing.bind(model, actorId, spawn, animationId));
+                        }
+                        if (ImGui.isItemHovered(imgui.flag.ImGuiHoveredFlags.AllowWhenDisabled)) {
+                            ImGui.setTooltip(playable
+                                    ? I18n.translate("gui.director.actor.assets.apply_to_spawn_tip")
+                                    : I18n.translate("gui.director.actor.assets.compat_incompat_tip"));
+                        }
+                    } finally {
+                        ImGui.endDisabled();
+                    }
+                } catch (IllegalArgumentException ignored) {
+                }
+            } else if (selected != null && selected.id().equals(animationId)) {
+                var rig = actor == null ? null : com.director.actor.rig.ActorRigCompatibility.resolveRig(actor).orElse(null);
+                TimelineTrack owner = null;
+                try {
+                    owner = ActorAnimationAssetEditing.resolveActorTrack(model, actorId);
+                } catch (IllegalArgumentException ignored) {
+                }
+                ImGui.sameLine();
+                ImGui.beginDisabled(owner == null || rig == null);
+                try {
+                    if (ImGui.button(I18n.translate("gui.director.actor.assets.apply_pose") + "##assetApplyPose", btnW, btnH)) {
+                        tryOn.stop();
+                        var finalRig = rig;
+                        run(() -> {
+                            List<String> bones = finalRig.bones().stream().map(BoneDefinition::id).toList();
+                            if (!ActorPoseGalleryEditing.applyAssetPose(model, actorId, bones, animationId))
+                                throw new IllegalArgumentException("姿态没有可应用的旋转，或目标当前不可编辑。");
+                            com.director.actor.runtime.ActorRuntimeController.getInstance().refreshPosePreview(actorId);
+                        });
+                    }
+                } finally {
+                    ImGui.endDisabled();
+                }
+            }
+        } finally {
+            ImGui.endDisabled();
         }
-        ImGui.endDisabled();
         if (trying) {
             com.director.ui.feedback.InlineNotice.draw(
                     com.director.ui.feedback.InlineNotice.Level.INFO,
@@ -146,8 +202,8 @@ public final class ActorAnimationAssetPanel {
                 .collect(java.util.stream.Collectors.joining(", "));
         ImGui.textDisabled(I18n.translate("gui.director.actor.linkage.held_summary", summary));
         if (report.primaryPropClip() != null && report.primaryPropClip().getTimelineClip() != null) {
-            ImGui.sameLine();
-            if (ImGui.button(I18n.translate("gui.director.actor.linkage.edit_prop") + "##assetEditProp")) {
+            if (ImGui.button(I18n.translate("gui.director.actor.linkage.edit_prop") + "##assetEditProp",
+                    -1f, com.director.ui.theme.UITheme.Spacing.BUTTON_HEIGHT)) {
                 com.director.ui.actor.track.ActorTrackClipAuthoringService.getInstance()
                         .focusCreatedPropEvent(model, report.primaryPropClip().getTimelineClip());
             }
@@ -165,17 +221,28 @@ public final class ActorAnimationAssetPanel {
             ownerActor = actorId;
             ActorAnimationTryOnSession.getInstance().onContextChanged(model, actorId);
             actorFilterStates.clear();
-            selected = null; selectedBuiltin=null; search.set(""); purposeFilter.set(0); sourceFilter.set(0); compatibleOnly.set(true);
-            name.set(""); importId.set(""); message = "";
+            selected = null;
+            selectedBuiltin = null;
+            search.set("");
+            purposeFilter.set(0);
+            sourceFilter.set(0);
+            compatibleOnly.set(true);
+            name.set("");
+            importId.set("");
+            clearStatus();
             targetId.set(ActorAnimationAssetEditing.uniqueId(library, "project:animation"));
         }
-        if(!java.util.Objects.equals(ownerActor,actorId)) {
+        if (!java.util.Objects.equals(ownerActor, actorId)) {
             if (ownerActor != null) {
                 actorFilterStates.put(ownerActor, new FilterState(search.get(), purposeFilter.get(), sourceFilter.get(), compatibleOnly.get()));
             }
             ownerActor = actorId;
             ActorAnimationTryOnSession.getInstance().onContextChanged(model, actorId);
-            selected = null; selectedBuiltin = null; name.set(""); importId.set(""); message = "";
+            selected = null;
+            selectedBuiltin = null;
+            name.set("");
+            importId.set("");
+            clearStatus();
             targetId.set(ActorAnimationAssetEditing.uniqueId(library, "project:animation"));
             FilterState restored = actorId == null ? null : actorFilterStates.get(actorId);
             if (restored != null) {
@@ -184,401 +251,536 @@ public final class ActorAnimationAssetPanel {
                 sourceFilter.set(restored.source());
                 compatibleOnly.set(restored.compatibleOnly());
             } else {
-                search.set(""); purposeFilter.set(0); sourceFilter.set(0); compatibleOnly.set(true);
+                search.set("");
+                purposeFilter.set(0);
+                sourceFilter.set(0);
+                compatibleOnly.set(true);
             }
         }
         if (selected != null && library.find(selected.id()).orElse(null) != selected) {
             selected = null;
-            message = "";
+            clearStatus();
         }
+
+        boolean exporting = com.director.export.video.VideoExportManager.getInstance().isExporting();
+        if (exporting) {
+            com.director.ui.feedback.InlineNotice.draw(
+                    com.director.ui.feedback.InlineNotice.Level.WARNING,
+                    I18n.translate("gui.director.actor.assets.export_locked"));
+        }
+        if (!message.isEmpty()) {
+            com.director.ui.feedback.InlineNotice.draw(messageLevel, message);
+        }
+
         var actor = actorId == null ? null : com.director.actor.ActorRegistryManager.getInstance().getActor(actorId).orElse(null);
-        boolean hasQuery = !search.get().isEmpty();
-        float btnSize = com.director.ui.theme.UITheme.Spacing.BUTTON_HEIGHT;
-        float searchW = hasQuery
-                ? Math.max(40f, ImGui.getContentRegionAvailX() - btnSize - ImGui.getStyle().getItemSpacing().x)
-                : -1f;
-        ImGui.setNextItemWidth(searchW);
-        ImGui.inputTextWithHint("##assetSearch", I18n.translate("gui.director.actor.assets.search"), search);
-        if (hasQuery) {
-            ImGui.sameLine();
-            if (ImGui.button(com.director.ui.theme.Icons.CLOSE + "##clearAssetSearch", btnSize, btnSize)) {
-                search.set("");
-            }
-            if (ImGui.isItemHovered()) ImGui.setTooltip("清空搜索");
-        }
-        ImGui.combo(I18n.translate("gui.director.actor.assets.purpose_filter") + "##assetPurposeFilter", purposeFilter, new String[]{
-                I18n.translate("gui.director.actor.assets.purpose_all"),
-                I18n.translate("gui.director.actor.assets.purpose_performance"),
-                I18n.translate("gui.director.actor.assets.purpose_locomotion"),
-                I18n.translate("gui.director.actor.assets.purpose_static_pose")});
-        ImGui.combo(I18n.translate("gui.director.actor.assets.source")+"##assetSourceFilter",sourceFilter,
-                new String[]{I18n.translate("gui.director.actor.assets.source_all"),
-                        I18n.translate("gui.director.actor.assets.source_project"),
-                        I18n.translate("gui.director.actor.assets.source_builtin")});
-        if(actorId!=null) ImGui.checkbox(I18n.translate("gui.director.actor.assets.compatible_only") + "##assetCompatible",compatibleOnly);
-        var catalog=catalogCache.entries(library,com.director.actor.animation.AnimationLibrary.getInstance(),actor);
-        var filterPurposes=com.director.actor.animation.AnimationData.Purpose.values();
-        var source=sourceFilter.get()==1?ActorAnimationCatalog.Source.PROJECT:
-                sourceFilter.get()==2?ActorAnimationCatalog.Source.BUILTIN:null;
-        var visible=catalogCache.filter(catalog,search.get(),source,
-                purposeFilter.get()==0?null:filterPurposes[purposeFilter.get()-1],actorId!=null && compatibleOnly.get(),null);
-        if(visible.isEmpty()) ImGui.textDisabled("没有匹配的动画；可清空搜索或调整用途、兼容筛选。");
-        if(!visible.isEmpty()) {
-            float maxListH = com.director.ui.theme.UITheme.scaled(180f);
-            ImGui.beginChild("assetResults",0,Math.min(maxListH,visible.size()*ImGui.getTextLineHeightWithSpacing()+8),true);
-            for(var entry:visible) {
-                var asset=library.find(entry.id()).orElse(null);
-                boolean isSelected=asset!=null?selected==asset:selectedBuiltin!=null
-                        && entry.id().equals(selectedBuiltin.id());
-                String compatTag = actorId == null ? "" : switch (entry.compatibilityLevel()) {
-                    case DIRECT_EDITABLE -> " · " + I18n.translate("gui.director.actor.assets.compat_edit_short");
-                    case PLAYBACK_MAPPED -> " · " + I18n.translate("gui.director.actor.assets.compat_mapped_short");
-                    case INCOMPATIBLE -> " · " + I18n.translate("gui.director.actor.assets.compat_incompat_short");
-                };
-                if(ImGui.selectable(entry.name()+" · "+entry.purpose().label()+compatTag+"##asset:"+entry.id(),isSelected)) {
-                    if(asset!=null) {selectedBuiltin=null;selectAsset(asset,library);}
-                    else {selected=null;selectedBuiltin=entry;}
-                    message="";
-                }
-                if(ImGui.isItemHovered()) {
-                    String compatTip = actorId == null ? "" : " · " + switch (entry.compatibilityLevel()) {
-                        case DIRECT_EDITABLE -> I18n.translate("gui.director.actor.assets.compat_edit_tip");
-                        case PLAYBACK_MAPPED -> I18n.translate("gui.director.actor.assets.compat_mapped_tip");
-                        case INCOMPATIBLE -> I18n.translate("gui.director.actor.assets.compat_incompat_tip");
-                    };
-                    ImGui.setTooltip(entry.id()+" · "+entry.rigName()+compatTip);
-                }
-            }
-            ImGui.endChild();
-        }
-        if (selected != null) {
-            ImGui.textWrapped("选中资产："+selected.name());
-            if(visible.stream().noneMatch(e->e.id().equals(selected.id()))) ImGui.textDisabled("此资产不在当前筛选结果中；筛选不会更改现有引用。");
-            ImGui.textDisabled(selected.id() + " · " + selected.duration() + "s");
-            ImGui.textDisabled(I18n.translate("gui.director.actor.assets.rig") + selected.rig().displayName());
-            if (!selected.category().isEmpty() || !selected.author().isEmpty()) {
-                String meta = selected.category().isEmpty() ? selected.author()
-                        : (selected.author().isEmpty() ? selected.category() : selected.category() + " · " + selected.author());
-                ImGui.textDisabled(meta);
-            }
-            ImGui.textDisabled("时间线引用：" + ActorAnimationAssetEditing.referenceCount(model, selected.id()));
-            if (actor != null) {
-                var level = com.director.actor.rig.ActorRigCompatibility.evaluateAsset(actor, selected);
-                switch (level) {
-                    case DIRECT_EDITABLE -> ImGui.textDisabled(I18n.translate("gui.director.actor.assets.compat_edit_tip"));
-                    case PLAYBACK_MAPPED -> com.director.ui.feedback.InlineNotice.draw(
-                            com.director.ui.feedback.InlineNotice.Level.INFO,
-                            I18n.translate("gui.director.actor.assets.compat_mapped_tip"));
-                    case INCOMPATIBLE -> com.director.ui.feedback.InlineNotice.draw(
-                            com.director.ui.feedback.InlineNotice.Level.WARNING,
-                            I18n.translate("gui.director.actor.assets.compat_incompat_tip"));
-                }
-            }
-            renderTryOnControls(model, actorId, selected.id(), selected.purpose() == AnimationData.Purpose.STATIC_POSE);
-            ImGui.textWrapped("编辑此资产会影响所有引用它的片段。需要独立修改时，请先复制。");
-        }
-        if (selectedBuiltin != null) {
-            ImGui.textWrapped("内置动作："+selectedBuiltin.name()+"（只读）");
-            ImGui.textDisabled(selectedBuiltin.id()+" · "+selectedBuiltin.rigName()+" · "+selectedBuiltin.purpose().label());
-            renderTryOnControls(model, actorId, selectedBuiltin.id(), selectedBuiltin.isPose());
-            if(selectedBuiltin.isPose()) ImGui.textWrapped("静态内置姿态请从姿态库应用到当前帧。");
-        }
-        renderActorPropGripSummary(model, actorId, selected != null ? selected.id()
-                : (selectedBuiltin != null ? selectedBuiltin.id() : null));
-        boolean readOnly = model.isPlaying() || model.isScrubbing() || ActorBoneGizmoController.getInstance().isDragging()
-                || ActorBonePropertiesPanel.hasNumericDraft();
-        if (readOnly) ImGui.textWrapped(I18n.translate("gui.director.actor.assets.read_only"));
         var rig = actor == null ? null : com.director.actor.rig.ActorRigCompatibility.resolveRig(actor).orElse(null);
-        if (actorId != null && rig == null) ImGui.textWrapped(actor == null
-                ? I18n.translate("gui.director.actor.authoring.unavailable")
-                : com.director.actor.rig.ActorRigCompatibility.explanation(actor));
-        if (actorId == null || rig != null) ImGui.textDisabled(I18n.translate("gui.director.actor.assets.new_rig",
-                rig == null ? com.director.actor.rig.skeleton.HumanoidRig.DEFINITION.displayName() : rig.displayName()));
-        ImGui.beginDisabled(readOnly);
-        if(selected!=null) {
-            int refCount = ActorAnimationAssetEditing.referenceCount(model, selected.id());
-            var purposes=com.director.actor.animation.AnimationData.Purpose.values();
-            var purpose=new imgui.type.ImInt(selected.purpose().ordinal());
-            if(ImGui.combo(I18n.translate("gui.director.actor.assets.purpose") + "##assetPurpose",purpose,java.util.Arrays.stream(purposes).map(item -> I18n.translate("gui.director.actor.assets.purpose_" + item.name().toLowerCase(java.util.Locale.ROOT))).toArray(String[]::new))) {
-                var nextPurpose = purposes[purpose.get()];
-                if (nextPurpose != selected.purpose()) {
-                    String assetId = selected.id();
-                    if (refCount > 0) {
-                        pendingConfirmTitle = "Change Purpose";
-                        pendingConfirmRefs = refCount;
-                        pendingConfirmAction = () -> run(() -> ActorAnimationAssetEditing.setPurpose(model, library, assetId, nextPurpose));
-                        openConfirmModal = true;
-                    } else {
-                        run(() -> ActorAnimationAssetEditing.setPurpose(model, library, assetId, nextPurpose));
+        boolean readOnly = exporting || model.isPlaying() || model.isScrubbing() || ActorBoneGizmoController.getInstance().isDragging()
+                || ActorBonePropertiesPanel.hasNumericDraft();
+        float btnH = com.director.ui.theme.UITheme.Spacing.BUTTON_HEIGHT;
+
+        var catalog = catalogCache.entries(library, com.director.actor.animation.AnimationLibrary.getInstance(), actor);
+        var filterPurposes = com.director.actor.animation.AnimationData.Purpose.values();
+        var source = sourceFilter.get() == 1 ? ActorAnimationCatalog.Source.PROJECT
+                : sourceFilter.get() == 2 ? ActorAnimationCatalog.Source.BUILTIN : null;
+        var visible = catalogCache.filter(catalog, search.get(), source,
+                purposeFilter.get() == 0 ? null : filterPurposes[purposeFilter.get() - 1],
+                actorId != null && compatibleOnly.get(), null);
+
+        // Card 1: 动画库浏览（默认展开）
+        if (com.director.ui.properties.Card.begin("actor.assets.browser",
+                I18n.translate("gui.director.actor.assets.card_browser"), true)) {
+            boolean hasQuery = !search.get().isEmpty();
+            float searchW = hasQuery
+                    ? Math.max(40f, ImGui.getContentRegionAvailX() - btnH - ImGui.getStyle().getItemSpacing().x)
+                    : -1f;
+            ImGui.setNextItemWidth(searchW);
+            ImGui.inputTextWithHint("##assetSearch", I18n.translate("gui.director.actor.assets.search"), search);
+            if (hasQuery) {
+                ImGui.sameLine();
+                if (ImGui.button(com.director.ui.theme.Icons.CLOSE + "##clearAssetSearch", btnH, btnH)) {
+                    search.set("");
+                }
+                if (ImGui.isItemHovered()) ImGui.setTooltip("清空搜索");
+            }
+
+            // 用途 / 来源 并排双列筛选
+            float halfW = halfButtonWidth();
+            ImGui.setNextItemWidth(halfW);
+            ImGui.combo("##assetPurposeFilter", purposeFilter, new String[]{
+                    I18n.translate("gui.director.actor.assets.purpose_all"),
+                    I18n.translate("gui.director.actor.assets.purpose_performance"),
+                    I18n.translate("gui.director.actor.assets.purpose_locomotion"),
+                    I18n.translate("gui.director.actor.assets.purpose_static_pose")});
+            if (ImGui.isItemHovered()) ImGui.setTooltip(I18n.translate("gui.director.actor.assets.purpose_filter"));
+            ImGui.sameLine();
+            ImGui.setNextItemWidth(halfW);
+            ImGui.combo("##assetSourceFilter", sourceFilter, new String[]{
+                    I18n.translate("gui.director.actor.assets.source_all"),
+                    I18n.translate("gui.director.actor.assets.source_project"),
+                    I18n.translate("gui.director.actor.assets.source_builtin")});
+            if (ImGui.isItemHovered()) ImGui.setTooltip(I18n.translate("gui.director.actor.assets.source"));
+
+            if (actorId != null) {
+                ImGui.checkbox(I18n.translate("gui.director.actor.assets.compatible_only") + "##assetCompatible", compatibleOnly);
+            }
+
+            if (visible.isEmpty()) {
+                ImGui.textDisabled("没有匹配的动画；可清空搜索或调整用途、兼容筛选。");
+            } else {
+                float maxListH = com.director.ui.theme.UITheme.scaled(180f);
+                if (ImGui.beginChild("assetResults", 0,
+                        Math.min(maxListH, visible.size() * ImGui.getTextLineHeightWithSpacing() + com.director.ui.theme.UITheme.scaled(8f)), true)) {
+                    try {
+                        for (var entry : visible) {
+                            var asset = library.find(entry.id()).orElse(null);
+                            boolean isSelected = asset != null ? selected == asset
+                                    : selectedBuiltin != null && entry.id().equals(selectedBuiltin.id());
+                            String compatTag = actorId == null ? "" : switch (entry.compatibilityLevel()) {
+                                case DIRECT_EDITABLE -> " · " + I18n.translate("gui.director.actor.assets.compat_edit_short");
+                                case PLAYBACK_MAPPED -> " · " + I18n.translate("gui.director.actor.assets.compat_mapped_short");
+                                case INCOMPATIBLE -> " · " + I18n.translate("gui.director.actor.assets.compat_incompat_short");
+                            };
+                            if (ImGui.selectable(entry.name() + " · " + entry.purpose().label() + compatTag + "##asset:" + entry.id(), isSelected)) {
+                                if (asset != null) {
+                                    selectedBuiltin = null;
+                                    selectAsset(asset, library);
+                                } else {
+                                    selected = null;
+                                    selectedBuiltin = entry;
+                                }
+                                clearStatus();
+                            }
+                            if (ImGui.isItemHovered()) {
+                                String compatTip = actorId == null ? "" : " · " + switch (entry.compatibilityLevel()) {
+                                    case DIRECT_EDITABLE -> I18n.translate("gui.director.actor.assets.compat_edit_tip");
+                                    case PLAYBACK_MAPPED -> I18n.translate("gui.director.actor.assets.compat_mapped_tip");
+                                    case INCOMPATIBLE -> I18n.translate("gui.director.actor.assets.compat_incompat_tip");
+                                };
+                                ImGui.setTooltip(entry.id() + " · " + entry.rigName() + compatTip);
+                            }
+                        }
+                    } finally {
+                        ImGui.endChild();
                     }
                 }
             }
-            renderSounds(model, library, selected);
-            ImGui.textWrapped("静态姿态取资产起点的旋转，应用到当前帧。表演按片段时间播放，循环步态沿路径时按行进距离推进。");
         }
-        ImGui.inputText("名称##assetName", name);
-        if(ImGui.treeNode("高级：资产标识##assetIdentity")) {
-            ImGui.inputText("新建/副本 ID##assetTargetId",targetId);
-            ImGui.textWrapped("通常无需修改。名称用于显示，ID 用于稳定引用。");
-            ImGui.treePop();
-        }
-        ImGui.beginDisabled(actorId != null && rig == null);
-        if (ImGui.button("新建##assetCreate")) run(() -> selectAsset(ActorAnimationAssetEditing.createForActor(model, library, targetId.get().trim(),
-                name.get(), settings.getNewAssetDuration(), actorId), library));
-        ImGui.endDisabled();
-        if (selected != null) {
-            ImGui.sameLine();
-            if (ImGui.button("复制##assetDuplicate")) run(() -> selectAsset(ActorAnimationAssetEditing.duplicate(model, library, selected.id(), targetId.get().trim(), name.get()), library));
-            var alternateRig = ActorAnimationAssetEditing.alternatePlayerRig(selected);
-            if (alternateRig != null) {
-                boolean missingTracks = ActorAnimationAssetEditing.hasMissingTracks(selected, alternateRig);
-                ImGui.beginDisabled(missingTracks);
-                if (ImGui.button(I18n.translate("gui.director.actor.assets.copy_to_rig", alternateRig.displayName()) + "##assetCopyToRig")) {
-                    run(() -> selectAsset(ActorAnimationAssetEditing.copyToPlayerRig(model, library,
-                            selected.id(), targetId.get().trim(), name.get()), library));
+        com.director.ui.properties.Card.end();
+
+        // Card 2: 当前选中与快捷应用（仅选中时显示，默认展开）
+        if (com.director.ui.properties.Card.beginIf(selected != null || selectedBuiltin != null,
+                "actor.assets.selected", I18n.translate("gui.director.actor.assets.card_selected"), true)) {
+            if (selected != null) {
+                com.director.ui.theme.UITheme.title(selected.name());
+                if (visible.stream().noneMatch(e -> e.id().equals(selected.id()))) {
+                    ImGui.textDisabled("此资产不在当前筛选结果中；筛选不会更改现有引用。");
                 }
+                com.director.ui.properties.PropertyRow.value(I18n.translate("gui.director.actor.assets.meta_id"), selected.id());
+                com.director.ui.properties.PropertyRow.value(I18n.translate("gui.director.actor.assets.meta_duration"),
+                        String.format(java.util.Locale.ROOT, "%.2fs", selected.duration()));
+                com.director.ui.properties.PropertyRow.value(I18n.translate("gui.director.actor.assets.meta_rig"), selected.rig().displayName());
+                if (!selected.category().isEmpty() || !selected.author().isEmpty()) {
+                    String meta = selected.category().isEmpty() ? selected.author()
+                            : (selected.author().isEmpty() ? selected.category() : selected.category() + " · " + selected.author());
+                    com.director.ui.properties.PropertyRow.value(I18n.translate("gui.director.actor.assets.meta_author"), meta);
+                }
+                com.director.ui.properties.PropertyRow.value(I18n.translate("gui.director.actor.assets.meta_refs"),
+                        String.valueOf(ActorAnimationAssetEditing.referenceCount(model, selected.id())));
+                if (actor != null) {
+                    var level = com.director.actor.rig.ActorRigCompatibility.evaluateAsset(actor, selected);
+                    switch (level) {
+                        case DIRECT_EDITABLE -> ImGui.textDisabled(I18n.translate("gui.director.actor.assets.compat_edit_tip"));
+                        case PLAYBACK_MAPPED -> com.director.ui.feedback.InlineNotice.draw(
+                                com.director.ui.feedback.InlineNotice.Level.INFO,
+                                I18n.translate("gui.director.actor.assets.compat_mapped_tip"));
+                        case INCOMPATIBLE -> com.director.ui.feedback.InlineNotice.draw(
+                                com.director.ui.feedback.InlineNotice.Level.WARNING,
+                                I18n.translate("gui.director.actor.assets.compat_incompat_tip"));
+                    }
+                }
+                com.director.ui.theme.UITheme.spacingSmall();
+                renderTryOnControls(model, actorId, selected.id(), selected.purpose() == AnimationData.Purpose.STATIC_POSE);
+                ImGui.textDisabled("编辑此资产会影响所有引用它的片段。需要独立修改时，请先复制。");
+            } else if (selectedBuiltin != null) {
+                com.director.ui.theme.UITheme.title(selectedBuiltin.name());
+                com.director.ui.properties.PropertyRow.value(I18n.translate("gui.director.actor.assets.meta_type"),
+                        I18n.translate("gui.director.actor.assets.meta_builtin_ro"));
+                com.director.ui.properties.PropertyRow.value(I18n.translate("gui.director.actor.assets.meta_id"), selectedBuiltin.id());
+                com.director.ui.properties.PropertyRow.value(I18n.translate("gui.director.actor.assets.meta_rig"), selectedBuiltin.rigName());
+                com.director.ui.theme.UITheme.spacingSmall();
+                renderTryOnControls(model, actorId, selectedBuiltin.id(), selectedBuiltin.isPose());
+                if (selectedBuiltin.isPose()) {
+                    ImGui.textDisabled("静态内置姿态请从姿态库应用到当前帧。");
+                }
+            }
+            renderActorPropGripSummary(model, actorId, selected != null ? selected.id()
+                    : (selectedBuiltin != null ? selectedBuiltin.id() : null));
+        }
+        com.director.ui.properties.Card.end();
+
+        // Card 3: 资产管理与编辑（默认折叠）
+        if (com.director.ui.properties.Card.begin("actor.assets.manage",
+                I18n.translate("gui.director.actor.assets.card_manage"), false)) {
+            if (readOnly && !exporting) {
+                com.director.ui.feedback.InlineNotice.draw(
+                        com.director.ui.feedback.InlineNotice.Level.INFO,
+                        I18n.translate("gui.director.actor.assets.read_only"));
+            }
+            if (actorId != null && rig == null) {
+                ImGui.textWrapped(actor == null
+                        ? I18n.translate("gui.director.actor.authoring.unavailable")
+                        : com.director.actor.rig.ActorRigCompatibility.explanation(actor));
+            }
+            if (actorId == null || rig != null) {
+                ImGui.textDisabled(I18n.translate("gui.director.actor.assets.new_rig",
+                        rig == null ? com.director.actor.rig.skeleton.HumanoidRig.DEFINITION.displayName() : rig.displayName()));
+            }
+            ImGui.beginDisabled(readOnly);
+            try {
+                if (selected != null) {
+                    int refCount = ActorAnimationAssetEditing.referenceCount(model, selected.id());
+                    var purposes = com.director.actor.animation.AnimationData.Purpose.values();
+                    var purpose = new imgui.type.ImInt(selected.purpose().ordinal());
+                    com.director.ui.properties.PropertyRow.field(I18n.translate("gui.director.actor.assets.purpose"));
+                    if (ImGui.combo("##assetPurpose", purpose,
+                            java.util.Arrays.stream(purposes)
+                                    .map(item -> I18n.translate("gui.director.actor.assets.purpose_" + item.name().toLowerCase(java.util.Locale.ROOT)))
+                                    .toArray(String[]::new))) {
+                        var nextPurpose = purposes[purpose.get()];
+                        if (nextPurpose != selected.purpose()) {
+                            String assetId = selected.id();
+                            if (refCount > 0) {
+                                pendingConfirmTitle = I18n.translate("gui.director.actor.assets.confirm_action_purpose");
+                                pendingConfirmRefs = refCount;
+                                pendingConfirmAction = () -> run(() -> ActorAnimationAssetEditing.setPurpose(model, library, assetId, nextPurpose));
+                                openConfirmModal = true;
+                            } else {
+                                run(() -> ActorAnimationAssetEditing.setPurpose(model, library, assetId, nextPurpose));
+                            }
+                        }
+                    }
+                }
+                com.director.ui.properties.PropertyRow.field("名称");
+                ImGui.inputText("##assetName", name);
+
+                float halfW = selected != null ? halfButtonWidth() : -1f;
+                ImGui.beginDisabled(actorId != null && rig == null);
+                try {
+                    if (ImGui.button("新建##assetCreate", halfW, btnH)) {
+                        run(() -> selectAsset(ActorAnimationAssetEditing.createForActor(model, library, targetId.get().trim(),
+                                name.get(), settings.getNewAssetDuration(), actorId), library));
+                    }
+                } finally {
+                    ImGui.endDisabled();
+                }
+                if (selected != null) {
+                    ImGui.sameLine();
+                    if (ImGui.button("复制##assetDuplicate", halfW, btnH)) {
+                        run(() -> selectAsset(ActorAnimationAssetEditing.duplicate(model, library, selected.id(), targetId.get().trim(), name.get()), library));
+                    }
+
+                    var alternateRig = ActorAnimationAssetEditing.alternatePlayerRig(selected);
+                    if (alternateRig != null) {
+                        boolean missingTracks = ActorAnimationAssetEditing.hasMissingTracks(selected, alternateRig);
+                        ImGui.beginDisabled(missingTracks);
+                        try {
+                            if (ImGui.button(I18n.translate("gui.director.actor.assets.copy_to_rig", alternateRig.displayName()) + "##assetCopyToRig", -1f, btnH)) {
+                                run(() -> selectAsset(ActorAnimationAssetEditing.copyToPlayerRig(model, library,
+                                        selected.id(), targetId.get().trim(), name.get()), library));
+                            }
+                        } finally {
+                            ImGui.endDisabled();
+                        }
+                        if (missingTracks) ImGui.textDisabled(I18n.translate("gui.director.actor.assets.copy_to_rig_joint_keys"));
+                    }
+
+                    if (ImGui.button("重命名##assetRename", halfW, btnH)) {
+                        int refCount = ActorAnimationAssetEditing.referenceCount(model, selected.id());
+                        String assetId = selected.id();
+                        String nextName = name.get();
+                        if (refCount > 0) {
+                            pendingConfirmTitle = I18n.translate("gui.director.actor.assets.confirm_action_rename");
+                            pendingConfirmRefs = refCount;
+                            pendingConfirmAction = () -> run(() -> ActorAnimationAssetEditing.rename(model, library, assetId, nextName));
+                            openConfirmModal = true;
+                        } else {
+                            run(() -> ActorAnimationAssetEditing.rename(model, library, assetId, nextName));
+                        }
+                    }
+                    ImGui.sameLine();
+                    ImGui.beginDisabled(ActorAnimationAssetEditing.referenceCount(model, selected.id()) > 0);
+                    try {
+                        if (ImGui.button("删除未引用资产##assetDelete", halfW, btnH)) {
+                            run(() -> {
+                                ActorAnimationAssetEditing.delete(model, library, selected.id());
+                                selected = null;
+                            });
+                        }
+                    } finally {
+                        ImGui.endDisabled();
+                    }
+
+                    TimelineTrack target = null;
+                    com.director.timeline.model.entity.EntitySpawnClip preview = null;
+                    String reason = "";
+                    boolean staticPose = selected.purpose() == AnimationData.Purpose.STATIC_POSE;
+                    try {
+                        target = ActorAnimationAssetEditing.resolveActorTrack(model, actorId);
+                        if (!staticPose) preview = ActorAnimationAssetEditing.previewPresetAttachment(model, library, selected.id(), target);
+                    } catch (IllegalArgumentException e) {
+                        reason = e.getMessage();
+                    }
+                    if (preview != null) {
+                        ImGui.textDisabled("应用目标：" + preview.getName() + "（保留手动骨骼关键帧）。");
+                    }
+                    if (!reason.isEmpty()) ImGui.textDisabled(reason);
+                    EntityAnimationClip active = activeClip(model, target);
+                    if (active != null) {
+                        ImGui.textDisabled(I18n.translate("gui.director.actor.assets.current_clip", active.getName(), active.getAnimationId()));
+                        TimelineTrack owner = target;
+                        ImGui.beginDisabled(owner.isLocked() || owner.isMuted() || active.isMuted() || rig == null
+                                || library.find(active.getAnimationId()).filter(asset -> asset.rigId().equals(rig.id())).isEmpty());
+                        try {
+                            if (ImGui.button(I18n.translate("gui.director.actor.assets.make_independent") + "##assetIndependent", -1f, btnH)) {
+                                run(() -> selectAsset(ActorAnimationAssetEditing.makeIndependent(model, library, owner, active,
+                                        targetId.get().trim(), name.get()), library));
+                            }
+                        } finally {
+                            ImGui.endDisabled();
+                        }
+                    }
+                    renderSounds(model, library, selected);
+                    ImGui.textDisabled("静态姿态取资产起点旋转；表演按片段时间播放，循环步态沿路径按距离推进。");
+                }
+                if (ImGui.treeNode("高级：资产标识##assetIdentity")) {
+                    try {
+                        com.director.ui.properties.PropertyRow.field("新建/副本 ID");
+                        ImGui.inputText("##assetTargetId", targetId);
+                        ImGui.textDisabled("通常无需修改。名称用于显示，ID 用于稳定引用。");
+                    } finally {
+                        ImGui.treePop();
+                    }
+                }
+            } finally {
                 ImGui.endDisabled();
-                if (missingTracks) ImGui.textWrapped(I18n.translate("gui.director.actor.assets.copy_to_rig_joint_keys"));
             }
-            if (ImGui.button("重命名##assetRename")) {
-                int refCount = ActorAnimationAssetEditing.referenceCount(model, selected.id());
-                String assetId = selected.id();
-                String nextName = name.get();
-                if (refCount > 0) {
-                    pendingConfirmTitle = "Rename Asset";
-                    pendingConfirmRefs = refCount;
-                    pendingConfirmAction = () -> run(() -> ActorAnimationAssetEditing.rename(model, library, assetId, nextName));
-                    openConfirmModal = true;
-                } else {
-                    run(() -> ActorAnimationAssetEditing.rename(model, library, assetId, nextName));
+        }
+        com.director.ui.properties.Card.end();
+
+        // Card 4: 动作包与导入导出（默认折叠）
+        if (com.director.ui.properties.Card.begin("actor.assets.io",
+                I18n.translate("gui.director.actor.assets.card_io"), false)) {
+            if (actorId != null) {
+                ImGui.beginDisabled(readOnly);
+                try {
+                    if (ImGui.button(I18n.translate("gui.director.actor.assets.save_current_as_pack") + "##assetSaveActorPack", -1f, btnH)) {
+                        String defaultName = actor != null ? actor.getName() + "_Action" : "ActorAction";
+                        if (selected != null && !selected.name().isBlank()) defaultName = selected.name();
+                        packNameDraft.set(defaultName);
+                        savePackError = "";
+                        openSavePackModal = true;
+                    }
+                } finally {
+                    ImGui.endDisabled();
                 }
             }
+            int globalPackCount = com.director.actor.animation.pack.GlobalAnimationPackStore.getInstance().getCachedPackCount();
+            if (globalPackCount > 0) {
+                ImGui.textDisabled(I18n.translate("gui.director.actor.assets.global_pack_count", globalPackCount));
+            }
+            ImGui.checkbox(I18n.translate("gui.director.actor.assets.install_global") + "##installGlobalPack", installImportedPackGlobally);
+            float halfW = halfButtonWidth();
+            ImGui.beginDisabled(readOnly);
+            try {
+                if (ImGui.button(I18n.translate("gui.director.actor.assets.import_pack") + "##assetImportPack", halfW, btnH)) {
+                    try {
+                        float time = model.getCurrentTime();
+                        String file = choosePackFile(false);
+                        if (file != null) {
+                            if (com.director.core.DirectorServices.get().containerTimeline().getTimelineModel() != model
+                                    || !java.util.Objects.equals(actorId, com.director.ui.actor.selection.ActorSelectionHub.getSelectedActorId())
+                                    || Float.compare(time, model.getCurrentTime()) != 0)
+                                throw new IllegalArgumentException(I18n.translate("gui.director.actor.assets.import_context_changed"));
+                            com.director.actor.animation.pack.AnimationPackIO.ImportReport result;
+                            if (installImportedPackGlobally.get()) {
+                                result = com.director.actor.animation.pack.GlobalAnimationPackStore.getInstance()
+                                        .installPack(java.nio.file.Path.of(file), library,
+                                                com.director.actor.animation.pack.AnimationPackIO.ConflictPolicy.RENAME);
+                            } else {
+                                result = ActorAnimationAssetEditing.importPack(model, library, java.nio.file.Path.of(file));
+                            }
+                            if (!result.importedIds().isEmpty()) {
+                                library.find(result.importedIds().getFirst()).ifPresent(a -> selectAsset(a, library));
+                            }
+                            setStatus(com.director.ui.feedback.InlineNotice.Level.INFO, I18n.translate("gui.director.actor.assets.import_pack_done",
+                                    result.manifest().name(), result.importedIds().size(), result.skippedIds().size()));
+                        }
+                    } catch (java.io.IOException | RuntimeException e) {
+                        setStatus(com.director.ui.feedback.InlineNotice.Level.ERROR, I18n.translate("gui.director.actor.assets.import_pack_failed", e.getMessage()));
+                        org.slf4j.LoggerFactory.getLogger(ActorAnimationAssetPanel.class).warn("Animation pack import failed", e);
+                    }
+                }
+            } finally {
+                ImGui.endDisabled();
+            }
+            var projectAssets = library.all();
             ImGui.sameLine();
-            ImGui.beginDisabled(ActorAnimationAssetEditing.referenceCount(model, selected.id()) > 0);
-            if (ImGui.button("删除未引用资产##assetDelete")) run(() -> {
-                ActorAnimationAssetEditing.delete(model, library, selected.id());
-                selected = null;
-            });
-            ImGui.endDisabled();
+            ImGui.beginDisabled(exporting || projectAssets.isEmpty());
+            try {
+                if (ImGui.button(I18n.translate("gui.director.actor.assets.export_pack") + "##assetExportPack", halfW, btnH)) {
+                    try {
+                        String file = choosePackFile(true);
+                        if (file != null) {
+                            java.nio.file.Path path = java.nio.file.Path.of(file);
+                            String fileName = path.getFileName().toString();
+                            if (!fileName.toLowerCase(java.util.Locale.ROOT).endsWith(com.director.actor.animation.pack.AnimationPackIO.FILE_EXTENSION)) {
+                                path = path.resolveSibling(fileName + com.director.actor.animation.pack.AnimationPackIO.FILE_EXTENSION);
+                            }
+                            String packName = path.getFileName().toString().replaceAll("(?i)\\.dirpack$", "");
+                            String packId = "pack:" + packName.toLowerCase(java.util.Locale.ROOT).replaceAll("[^a-z0-9_.-]+", "_");
+                            var manifest = com.director.actor.animation.pack.AnimationPackIO.exportPack(
+                                    path, packId, packName, "", "1.0.0", "", "", List.of(), projectAssets);
+                            setStatus(com.director.ui.feedback.InlineNotice.Level.INFO, I18n.translate("gui.director.actor.assets.export_pack_done",
+                                    manifest.entries().size(), path.toString()));
+                        }
+                    } catch (java.io.IOException | RuntimeException e) {
+                        setStatus(com.director.ui.feedback.InlineNotice.Level.ERROR, I18n.translate("gui.director.actor.assets.export_pack_failed", e.getMessage()));
+                        org.slf4j.LoggerFactory.getLogger(ActorAnimationAssetPanel.class).warn("Animation pack export failed", e);
+                    }
+                }
+            } finally {
+                ImGui.endDisabled();
+            }
+
+            ImGui.separator();
+            com.director.ui.properties.PropertyRow.field("导入 ID");
+            ImGui.inputTextWithHint("##assetImportId", "留空保留原 ID", importId);
+            float fileBtnW = selected != null ? halfW : -1f;
+            ImGui.beginDisabled(readOnly);
+            try {
+                if (ImGui.button("导入动画文件##assetImport", fileBtnW, btnH)) {
+                    try {
+                        float time = model.getCurrentTime();
+                        String file = chooseFile(false);
+                        if (file != null) {
+                            if (com.director.core.DirectorServices.get().containerTimeline().getTimelineModel() != model
+                                    || !java.util.Objects.equals(actorId, com.director.ui.actor.selection.ActorSelectionHub.getSelectedActorId())
+                                    || Float.compare(time, model.getCurrentTime()) != 0)
+                                throw new IllegalArgumentException(I18n.translate("gui.director.actor.assets.import_context_changed"));
+                            selectAsset(ActorAnimationAssetEditing.importFile(model, library,
+                                    java.nio.file.Path.of(file), importId.get()), library);
+                            setStatus(com.director.ui.feedback.InlineNotice.Level.INFO, "导入完成，可撤销。可将此动作应用到当前演员片段。");
+                        }
+                    } catch (java.io.IOException | RuntimeException e) {
+                        setStatus(com.director.ui.feedback.InlineNotice.Level.ERROR, "导入失败：" + e.getMessage());
+                        org.slf4j.LoggerFactory.getLogger(ActorAnimationAssetPanel.class).warn("Animation import failed", e);
+                    }
+                }
+            } finally {
+                ImGui.endDisabled();
+            }
+            if (selected != null) {
+                ImGui.sameLine();
+                ImGui.beginDisabled(exporting);
+                try {
+                    if (ImGui.button("导出所选动画##assetExport", fileBtnW, btnH)) {
+                        try {
+                            String file = chooseFile(true);
+                            if (file != null) {
+                                com.director.actor.animation.asset.AnimationAssetPersistence.exportAsset(java.nio.file.Path.of(file), selected);
+                                setStatus(com.director.ui.feedback.InlineNotice.Level.INFO, "已导出至 " + file + "。导出文件不参与时间线撤销。");
+                            }
+                        } catch (java.io.IOException | RuntimeException e) {
+                            setStatus(com.director.ui.feedback.InlineNotice.Level.ERROR, "导出失败：" + e.getMessage());
+                            org.slf4j.LoggerFactory.getLogger(ActorAnimationAssetPanel.class).warn("Animation export failed", e);
+                        }
+                    }
+                } finally {
+                    ImGui.endDisabled();
+                }
+                ImGui.textDisabled(I18n.translate("gui.director.actor.assets.export_scope"));
+            }
+        }
+        com.director.ui.properties.Card.end();
+
+        // 模态弹窗置于所有卡片与禁用域之外
+        renderConfirmModal(model, library);
+        renderSavePackModal(model, library, actorId);
+        if (!standaloneTab) ImGui.treePop();
+    }
+
+    private static void renderConfirmModal(TimelineModel model, AnimationAssetLibrary library) {
+        String modalId = confirmModalTitle();
         if (openConfirmModal) {
-            ImGui.openPopup(CONFIRM_MODAL_ID);
+            ImGui.openPopup(modalId);
             openConfirmModal = false;
         }
         ImGui.setNextWindowSizeConstraints(com.director.ui.theme.UITheme.scaled(360f), 0f,
                 com.director.ui.theme.UITheme.scaled(560f), Float.MAX_VALUE);
-        if (ImGui.beginPopupModal(CONFIRM_MODAL_ID, imgui.flag.ImGuiWindowFlags.AlwaysAutoResize)) {
-            ImGui.textWrapped((pendingConfirmTitle != null ? pendingConfirmTitle : "Edit Asset")
-                    + " affects " + pendingConfirmRefs + " timeline clip(s).");
-            if (ImGui.button("Confirm##assetConfirmOk")) {
+        if (!ImGui.beginPopupModal(modalId, imgui.flag.ImGuiWindowFlags.AlwaysAutoResize)) {
+            return;
+        }
+        try {
+            String actionTitle = pendingConfirmTitle != null ? pendingConfirmTitle : I18n.translate("gui.director.actor.assets.confirm_edit_title");
+            ImGui.textWrapped(I18n.translate("gui.director.actor.assets.confirm_edit_body", actionTitle, pendingConfirmRefs));
+            ImGui.separator();
+            float btnH = com.director.ui.theme.UITheme.Spacing.BUTTON_HEIGHT;
+            if (ImGui.button(I18n.translate("gui.director.actor.assets.confirm_ok") + "##assetConfirmOk", 0f, btnH)) {
                 if (pendingConfirmAction != null) pendingConfirmAction.run();
                 pendingConfirmAction = null;
                 ImGui.closeCurrentPopup();
             }
             if (selected != null) {
                 ImGui.sameLine();
-                if (ImGui.button("Duplicate First##assetConfirmDup")) {
+                if (ImGui.button(I18n.translate("gui.director.actor.assets.confirm_dup_first") + "##assetConfirmDup", 0f, btnH)) {
+                    String copySuffix = I18n.translate("gui.director.actor.assets.copy_suffix");
                     run(() -> selectAsset(ActorAnimationAssetEditing.duplicate(model, library, selected.id(),
-                            ActorAnimationAssetEditing.uniqueId(library, "project:animation"), selected.name() + " Copy"), library));
+                            ActorAnimationAssetEditing.uniqueId(library, "project:animation"), selected.name() + copySuffix), library));
                     pendingConfirmAction = null;
                     ImGui.closeCurrentPopup();
                 }
             }
             ImGui.sameLine();
-            if (ImGui.button("Cancel##assetConfirmCancel")) {
+            if (ImGui.button(I18n.translate("gui.director.properties.adapter.actor.common.cancel") + "##assetConfirmCancel", 0f, btnH)) {
                 pendingConfirmAction = null;
                 ImGui.closeCurrentPopup();
             }
+        } finally {
             ImGui.endPopup();
         }
-        if (selected != null) {
-            TimelineTrack target = null;
-            com.director.timeline.model.entity.EntitySpawnClip preview = null;
-            String reason = "";
-            boolean staticPose = selected.purpose() == AnimationData.Purpose.STATIC_POSE;
-            try {
-                target = ActorAnimationAssetEditing.resolveActorTrack(model, actorId);
-                if (!staticPose) preview = ActorAnimationAssetEditing.previewPresetAttachment(model, library, selected.id(), target);
-            } catch (IllegalArgumentException e) { reason = e.getMessage(); }
-            if (preview != null) {
-                ImGui.textWrapped("应用到片段：" + preview.getName() + "。保留手动骨骼关键帧。");
-                if (preview.getPreset() != null)
-                    ImGui.textWrapped("将替换此片段当前的动作预设，可撤销。");
-            }
-            if (!reason.isEmpty()) ImGui.textWrapped(reason);
-            if (staticPose) {
-                ImGui.beginDisabled(target == null || rig == null);
-                if (ImGui.button("应用姿态到当前帧##assetApplyPose")) run(() -> {
-                    List<String> bones = null;
-                    if (rig != null) {
-                        bones = rig.bones().stream().map(BoneDefinition::id).toList();
-                    }
-                    if (!ActorPoseGalleryEditing.applyAssetPose(model, actorId, bones, selected.id()))
-                        throw new IllegalArgumentException("姿态没有可应用的旋转，或目标当前不可编辑。");
-                    com.director.actor.runtime.ActorRuntimeController.getInstance().refreshPosePreview(actorId);
-                });
-                ImGui.endDisabled();
-            } else {
-                ImGui.beginDisabled(preview == null);
-                if (ImGui.button("作为当前演员片段的动作预设##assetAttach")) run(() -> {
-                    var track = ActorAnimationAssetEditing.resolveActorTrack(model, actorId);
-                    ActorAnimationAssetEditing.applyPreset(model, library, selected.id(), track);
-                    var spawn = ActorEmbeddedAnimation.target(model, track);
-                    if (spawn != null && spawn.getTimelineClip() != null
-                            && track.getClips().contains(spawn.getTimelineClip()))
-                        model.selectItem(spawn.getTimelineClip(), false);
-                });
-                ImGui.endDisabled();
-            }
-            EntityAnimationClip active = activeClip(model, target);
-            if (active != null) {
-                ImGui.textDisabled(I18n.translate("gui.director.actor.assets.current_clip", active.getName(), active.getAnimationId()));
-                TimelineTrack owner = target;
-                ImGui.beginDisabled(owner.isLocked() || owner.isMuted() || active.isMuted() || rig == null
-                        || library.find(active.getAnimationId()).filter(asset -> asset.rigId().equals(rig.id())).isEmpty());
-                if (ImGui.button(I18n.translate("gui.director.actor.assets.make_independent") + "##assetIndependent")) run(() ->
-                        selectAsset(ActorAnimationAssetEditing.makeIndependent(model, library, owner, active,
-                                targetId.get().trim(), name.get()), library));
-                ImGui.endDisabled();
-            }
-        }
-        }
-        ImGui.endDisabled();
-        ImGui.separator();
-        ImGui.inputText("导入 ID（留空保留原 ID）##assetImportId", importId);
-        ImGui.beginDisabled(readOnly);
-        if (ImGui.button("导入动画文件##assetImport")) {
-            try {
-                float time = model.getCurrentTime();
-                String file = chooseFile(false);
-                if (file != null) {
-                    if (com.director.core.DirectorServices.get().containerTimeline().getTimelineModel() != model
-                            || !java.util.Objects.equals(actorId, com.director.ui.actor.selection.ActorSelectionHub.getSelectedActorId())
-                            || Float.compare(time, model.getCurrentTime()) != 0)
-                        throw new IllegalArgumentException(I18n.translate("gui.director.actor.assets.import_context_changed"));
-                    selectAsset(ActorAnimationAssetEditing.importFile(model, library,
-                            java.nio.file.Path.of(file), importId.get()), library);
-                    message = "导入完成，可撤销。可将此动作设为演员片段的预设。";
-                }
-            } catch (java.io.IOException | RuntimeException e) {
-                message = "导入失败：" + e.getMessage();
-                org.slf4j.LoggerFactory.getLogger(ActorAnimationAssetPanel.class).warn("Animation import failed", e);
-            }
-        }
-        ImGui.endDisabled();
-        if (selected != null) ImGui.textWrapped(I18n.translate("gui.director.actor.assets.export_scope"));
-        if (selected != null && ImGui.button("导出所选动画##assetExport")) {
-            try {
-                String file = chooseFile(true);
-                if (file != null) {
-                    com.director.actor.animation.asset.AnimationAssetPersistence.exportAsset(java.nio.file.Path.of(file), selected);
-                    message = "已导出至 " + file + "。导出文件不参与时间线撤销。";
-                }
-            } catch (java.io.IOException | RuntimeException e) {
-                message = "导出失败：" + e.getMessage();
-                org.slf4j.LoggerFactory.getLogger(ActorAnimationAssetPanel.class).warn("Animation export failed", e);
-            }
-        }
-        ImGui.separator();
-        // Save current actor's active animation (+ prop events) as a portable / global Animation Pack
-        if (actorId != null) {
-            ImGui.beginDisabled(readOnly);
-            if (ImGui.button(I18n.translate("gui.director.actor.assets.save_current_as_pack") + "##assetSaveActorPack",
-                    -1f, com.director.ui.theme.UITheme.Spacing.BUTTON_HEIGHT)) {
-                String defaultName = actor != null ? actor.getName() + "_Action" : "ActorAction";
-                if (selected != null && !selected.name().isBlank()) defaultName = selected.name();
-                packNameDraft.set(defaultName);
-                openSavePackModal = true;
-            }
-            ImGui.endDisabled();
-        }
-        renderSavePackModal(model, library, actorId);
-
-        int globalPackCount = com.director.actor.animation.pack.GlobalAnimationPackStore.getInstance().getCachedPackCount();
-        if (globalPackCount > 0) {
-            ImGui.textDisabled(I18n.translate("gui.director.actor.assets.global_pack_count", globalPackCount));
-        }
-        ImGui.checkbox(I18n.translate("gui.director.actor.assets.install_global") + "##installGlobalPack", installImportedPackGlobally);
-        ImGui.beginDisabled(readOnly);
-        if (ImGui.button(I18n.translate("gui.director.actor.assets.import_pack") + "##assetImportPack")) {
-            try {
-                float time = model.getCurrentTime();
-                String file = choosePackFile(false);
-                if (file != null) {
-                    if (com.director.core.DirectorServices.get().containerTimeline().getTimelineModel() != model
-                            || !java.util.Objects.equals(actorId, com.director.ui.actor.selection.ActorSelectionHub.getSelectedActorId())
-                            || Float.compare(time, model.getCurrentTime()) != 0)
-                        throw new IllegalArgumentException(I18n.translate("gui.director.actor.assets.import_context_changed"));
-                    com.director.actor.animation.pack.AnimationPackIO.ImportReport result;
-                    if (installImportedPackGlobally.get()) {
-                        result = com.director.actor.animation.pack.GlobalAnimationPackStore.getInstance()
-                                .installPack(java.nio.file.Path.of(file), library,
-                                        com.director.actor.animation.pack.AnimationPackIO.ConflictPolicy.RENAME);
-                    } else {
-                        result = ActorAnimationAssetEditing.importPack(model, library, java.nio.file.Path.of(file));
-                    }
-                    if (!result.importedIds().isEmpty()) {
-                        library.find(result.importedIds().getFirst()).ifPresent(a -> selectAsset(a, library));
-                    }
-                    message = I18n.translate("gui.director.actor.assets.import_pack_done",
-                            result.manifest().name(), result.importedIds().size(), result.skippedIds().size());
-                }
-            } catch (java.io.IOException | RuntimeException e) {
-                message = I18n.translate("gui.director.actor.assets.import_pack_failed", e.getMessage());
-                org.slf4j.LoggerFactory.getLogger(ActorAnimationAssetPanel.class).warn("Animation pack import failed", e);
-            }
-        }
-        ImGui.endDisabled();
-        var projectAssets = library.all();
-        ImGui.beginDisabled(projectAssets.isEmpty());
-        ImGui.sameLine();
-        if (ImGui.button(I18n.translate("gui.director.actor.assets.export_pack") + "##assetExportPack")) {
-            try {
-                String file = choosePackFile(true);
-                if (file != null) {
-                    java.nio.file.Path path = java.nio.file.Path.of(file);
-                    String fileName = path.getFileName().toString();
-                    if (!fileName.toLowerCase(java.util.Locale.ROOT).endsWith(com.director.actor.animation.pack.AnimationPackIO.FILE_EXTENSION)) {
-                        path = path.resolveSibling(fileName + com.director.actor.animation.pack.AnimationPackIO.FILE_EXTENSION);
-                    }
-                    String packName = path.getFileName().toString().replaceAll("(?i)\\.dirpack$", "");
-                    String packId = "pack:" + packName.toLowerCase(java.util.Locale.ROOT).replaceAll("[^a-z0-9_.-]+", "_");
-                    var manifest = com.director.actor.animation.pack.AnimationPackIO.exportPack(
-                            path, packId, packName, "", "1.0.0", "", "", List.of(), projectAssets);
-                    message = I18n.translate("gui.director.actor.assets.export_pack_done",
-                            manifest.entries().size(), path.toString());
-                }
-            } catch (java.io.IOException | RuntimeException e) {
-                message = I18n.translate("gui.director.actor.assets.export_pack_failed", e.getMessage());
-                org.slf4j.LoggerFactory.getLogger(ActorAnimationAssetPanel.class).warn("Animation pack export failed", e);
-            }
-        }
-        ImGui.endDisabled();
-        if (!message.isEmpty()) ImGui.textWrapped(message);
-        if (!standaloneTab) ImGui.treePop();
     }
 
     private static void renderSavePackModal(TimelineModel model, AnimationAssetLibrary library, UUID actorId) {
+        String modalId = savePackModalTitle();
         if (openSavePackModal) {
-            ImGui.openPopup(SAVE_PACK_MODAL_ID);
+            ImGui.openPopup(modalId);
             openSavePackModal = false;
         }
-        ImGui.setNextWindowSizeConstraints(com.director.ui.theme.UITheme.scaled(400f), 0f,
-                com.director.ui.theme.UITheme.scaled(580f), Float.MAX_VALUE);
-        if (!ImGui.beginPopupModal(SAVE_PACK_MODAL_ID, imgui.flag.ImGuiWindowFlags.AlwaysAutoResize)) {
+        ImGui.setNextWindowSizeConstraints(com.director.ui.theme.UITheme.scaled(420f), 0f,
+                com.director.ui.theme.UITheme.scaled(600f), Float.MAX_VALUE);
+        if (!ImGui.beginPopupModal(modalId, imgui.flag.ImGuiWindowFlags.AlwaysAutoResize)) {
             return;
         }
         try {
             ImGui.textWrapped(I18n.translate("gui.director.actor.assets.save_pack_hint"));
+            if (!savePackError.isEmpty()) {
+                com.director.ui.feedback.InlineNotice.draw(com.director.ui.feedback.InlineNotice.Level.ERROR, savePackError);
+            }
             ImGui.separator();
-            ImGui.inputText(I18n.translate("gui.director.actor.assets.pack_name") + "##savePackName", packNameDraft);
+            com.director.ui.properties.PropertyRow.field(I18n.translate("gui.director.actor.assets.pack_name"));
+            ImGui.inputText("##savePackName", packNameDraft);
             String[] catLabels = new String[PACK_CATEGORIES.length];
             for (int i = 0; i < PACK_CATEGORIES.length; i++) {
                 catLabels[i] = I18n.translate("gui.director.actor.assets.pack_cat_" + PACK_CATEGORIES[i]);
             }
-            ImGui.combo(I18n.translate("gui.director.actor.assets.pack_category") + "##savePackCat", packCategoryIdx, catLabels);
-            ImGui.inputText(I18n.translate("gui.director.actor.assets.pack_author") + "##savePackAuthor", packAuthorDraft);
-            ImGui.inputText(I18n.translate("gui.director.actor.assets.pack_desc") + "##savePackDesc", packDescDraft);
-            ImGui.inputText(I18n.translate("gui.director.actor.assets.pack_tags") + "##savePackTags", packTagsDraft);
+            com.director.ui.properties.PropertyRow.field(I18n.translate("gui.director.actor.assets.pack_category"));
+            ImGui.combo("##savePackCat", packCategoryIdx, catLabels);
+            com.director.ui.properties.PropertyRow.field(I18n.translate("gui.director.actor.assets.pack_author"));
+            ImGui.inputText("##savePackAuthor", packAuthorDraft);
+            com.director.ui.properties.PropertyRow.field(I18n.translate("gui.director.actor.assets.pack_desc"));
+            ImGui.inputText("##savePackDesc", packDescDraft);
+            com.director.ui.properties.PropertyRow.field(I18n.translate("gui.director.actor.assets.pack_tags"));
+            ImGui.inputText("##savePackTags", packTagsDraft);
             ImGui.separator();
 
             String category = PACK_CATEGORIES[Math.clamp(packCategoryIdx.get(), 0, PACK_CATEGORIES.length - 1)];
@@ -593,12 +795,12 @@ public final class ActorAnimationAssetPanel {
                             .saveAssetAsGlobalPack(packNameDraft.get(), category, packAuthorDraft.get(),
                                     packDescDraft.get(), tags, extracted.asset(), library);
                     selectAsset(extracted.asset(), library);
-                    message = I18n.translate("gui.director.actor.assets.save_global_done",
-                            extracted.asset().name(), extracted.propEventCount(), savedPath.getFileName().toString());
+                    savePackError = "";
+                    setStatus(com.director.ui.feedback.InlineNotice.Level.INFO, I18n.translate("gui.director.actor.assets.save_global_done",
+                            extracted.asset().name(), extracted.propEventCount(), savedPath.getFileName().toString()));
                     ImGui.closeCurrentPopup();
                 } catch (java.io.IOException | RuntimeException ex) {
-                    message = I18n.translate("gui.director.actor.assets.export_pack_failed", ex.getMessage());
-                    ImGui.closeCurrentPopup();
+                    savePackError = I18n.translate("gui.director.actor.assets.export_pack_failed", ex.getMessage());
                 }
             }
             ImGui.sameLine();
@@ -618,16 +820,17 @@ public final class ActorAnimationAssetPanel {
                         com.director.actor.animation.pack.AnimationPackIO.exportPack(
                                 path, packId, packTitle, packAuthorDraft.get().trim(), "1.0.0",
                                 category, packDescDraft.get().trim(), tags, List.of(extracted.asset()));
-                        message = I18n.translate("gui.director.actor.assets.export_pack_done", 1, path.toString());
+                        savePackError = "";
+                        setStatus(com.director.ui.feedback.InlineNotice.Level.INFO, I18n.translate("gui.director.actor.assets.export_pack_done", 1, path.toString()));
+                        ImGui.closeCurrentPopup();
                     }
-                    ImGui.closeCurrentPopup();
                 } catch (java.io.IOException | RuntimeException ex) {
-                    message = I18n.translate("gui.director.actor.assets.export_pack_failed", ex.getMessage());
-                    ImGui.closeCurrentPopup();
+                    savePackError = I18n.translate("gui.director.actor.assets.export_pack_failed", ex.getMessage());
                 }
             }
             ImGui.sameLine();
             if (ImGui.button(I18n.translate("gui.director.properties.adapter.actor.common.cancel") + "##savePackCancel", 0f, btnH)) {
+                savePackError = "";
                 ImGui.closeCurrentPopup();
             }
         } finally {
@@ -638,24 +841,29 @@ public final class ActorAnimationAssetPanel {
     private static void renderSounds(TimelineModel model, AnimationAssetLibrary library, AnimationAsset asset) {
         if (!ImGui.treeNode("预设音效##assetSounds")) return;
         try {
+            float btnH = com.director.ui.theme.UITheme.Spacing.BUTTON_HEIGHT;
             var markers = asset.markers();
             for (int i = 0; i < markers.size(); i++) {
                 var marker = markers.get(i);
                 if (marker.sound() == null) continue;
-                ImGui.text(marker.time() + " s · " + marker.sound().soundId()
-                        + " · 音量 " + marker.sound().volume() + " · 音调 " + marker.sound().pitch());
+                ImGui.text(String.format(java.util.Locale.ROOT, "%.2fs · %s · 音量 %.2f · 音调 %.2f",
+                        marker.time(), marker.sound().soundId(), marker.sound().volume(), marker.sound().pitch()));
                 ImGui.sameLine();
-                if (ImGui.button("删除##assetSound" + i)) {
+                if (ImGui.smallButton("删除##assetSound" + i)) {
                     int index = i;
                     run(() -> ActorAnimationAssetEditing.changeSoundMarker(model, library, asset, index, null));
                     break;
                 }
             }
-            ImGui.inputText("声音 ID##assetSoundId", soundId);
-            ImGui.inputFloat("资产时间（秒）##assetSoundTime", soundTime);
-            ImGui.inputFloat("音量##assetSoundVolume", soundVolume);
-            ImGui.inputFloat("音调##assetSoundPitch", soundPitch);
-            if (ImGui.button("添加音效##assetAddSound")) run(() -> {
+            com.director.ui.properties.PropertyRow.field("声音 ID");
+            ImGui.inputText("##assetSoundId", soundId);
+            com.director.ui.properties.PropertyRow.field("资产时间（秒）");
+            ImGui.dragFloat("##assetSoundTime", soundTime.getData(), 0.05f, 0f, 3600f, "%.2fs", imgui.flag.ImGuiSliderFlags.AlwaysClamp);
+            com.director.ui.properties.PropertyRow.field("音量");
+            ImGui.dragFloat("##assetSoundVolume", soundVolume.getData(), 0.02f, 0f, 2f, "%.2f", imgui.flag.ImGuiSliderFlags.AlwaysClamp);
+            com.director.ui.properties.PropertyRow.field("音调");
+            ImGui.dragFloat("##assetSoundPitch", soundPitch.getData(), 0.02f, 0.5f, 2f, "%.2f", imgui.flag.ImGuiSliderFlags.AlwaysClamp);
+            if (ImGui.button("添加音效##assetAddSound", -1f, btnH)) run(() -> {
                 String id = soundId.get().trim();
                 var sound = new AnimationMarker.Sound(id, soundVolume.get(), soundPitch.get());
                 var marker = new AnimationMarker(soundTime.get(), id, sound);
@@ -669,9 +877,9 @@ public final class ActorAnimationAssetPanel {
     private static void run(Runnable operation) {
         try {
             operation.run();
-            message = "操作完成，可使用时间线撤销/重做。";
+            setStatus(com.director.ui.feedback.InlineNotice.Level.INFO, "操作完成，可使用时间线撤销/重做。");
         } catch (RuntimeException e) {
-            message = e.getMessage();
+            setStatus(com.director.ui.feedback.InlineNotice.Level.ERROR, e.getMessage());
             org.slf4j.LoggerFactory.getLogger(ActorAnimationAssetPanel.class).warn("Animation asset edit failed", e);
         }
     }

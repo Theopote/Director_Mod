@@ -44,6 +44,7 @@ import java.util.Map;
  * @author Director Team
  */
 public final class ToolPropertyRendering {
+    private static final SelectionReplacementPanel REPLACEMENT = new SelectionReplacementPanel();
     private static final Logger LOGGER = LoggerFactory.getLogger(ToolPropertyRendering.class);
 
     private static final Map<Class<? extends SelectionTool>, ToolPropertyRenderer<?>> RENDERERS = new HashMap<>();
@@ -92,6 +93,7 @@ public final class ToolPropertyRendering {
             ImGui.spacing();
         }
         renderOperationControls(tool);
+        if (ctx.getSelectionManager()!=null) REPLACEMENT.draw(ctx.getSelectionManager().getSelectionSet());
         ImGui.separator();
         ToolPropertyRenderer<?> renderer = findRenderer(tool);
         if (renderer != null) {

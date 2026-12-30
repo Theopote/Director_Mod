@@ -11,6 +11,7 @@ class DirectorRendererRegistryExportFilterTest {
         for (String helper : new String[] {
                 "SelectionOutline",
                 "SelectionPreviewOutline",
+                "SelectionReplacementPreview",
                 "SelectionFill",
                 "SelectionOverlay",
                 "ToolPreview",

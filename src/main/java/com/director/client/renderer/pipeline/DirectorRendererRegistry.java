@@ -159,6 +159,9 @@ public final class DirectorRendererRegistry {
             if (isDirectorActive() || VideoExportManager.getInstance().isExporting())
                 com.director.client.renderer.VoxelRenderer.render(ctx);
         }, 55);
+        registerRenderer(RendererStage.LIGHT_EMITTERS, "SelectionReplacementPreview", ctx -> {
+            if (isDirectorActive()) com.director.ui.properties.tool.SelectionReplacementPanel.renderPreview(ctx);
+        }, 56);
         hookFabricWorldEvents();
         registerDefaultRenderers();
     }
@@ -438,6 +441,7 @@ public final class DirectorRendererRegistry {
     static boolean shouldSkipInExport(String rendererName) {
         if (rendererName == null) return false;
         return shouldSkipInPerfMode(rendererName)
+                || rendererName.equalsIgnoreCase("SelectionReplacementPreview")
                 || rendererName.equalsIgnoreCase("ActorPath")
                 || rendererName.equalsIgnoreCase("ActorLookAtVisualizer")
                 || rendererName.equalsIgnoreCase("ActorBoneOverlay")
