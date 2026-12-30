@@ -46,6 +46,7 @@ public final class ActorAnimationAssetPanel {
     private static final ImString packVersion=new ImString("1.0.0",48);
     private static ActorAssetShelf shelf;
 
+    private static final SoloStagingPanel staging=new SoloStagingPanel();
     private static final SoloSequenceEditor sequence=new SoloSequenceEditor();
     private static ActorPerformance performanceChoice=ActorPerformance.GREETING;
     private static final ImString performanceSearch=new ImString(128);
@@ -141,16 +142,19 @@ public final class ActorAnimationAssetPanel {
             ImGui.textWrapped(label("performance_rig"));
             return;
         }
-        var key=new PreviewKey(rig.id(),recipe,tempo[0]);
+        float previewSpeed=staging.draw(model,actorId,recipe.duration(),tempo[0]);
+        var key=new PreviewKey(rig.id(),recipe,previewSpeed);
         if (!key.equals(performanceKey)) {
             var demo=recipe.bake("preview:performance",assetName,rig);
             performancePreview=new ActorPackPreview(List.of(demo));
             performanceKey=key;
         }
-        performancePreview.draw(tempo[0],false,sequence.active(),sequence.previewRange(fadeIn[0]));
+        performancePreview.draw(previewSpeed,false,sequence.active(),sequence.previewRange(fadeIn[0]));
         ImGui.beginDisabled(readOnly || library.isReadOnlySnapshot());
         boolean save=sequence.active() && ImGui.button(label("sequence_save"),-1,0);
-        boolean add=ImGui.button(label("performance_add"),-1,0);
+        ImGui.beginDisabled(!staging.valid());
+        boolean add=ImGui.button(label(staging.timing()==SoloStaging.Timing.PLAYHEAD?"performance_add":"solo_insert"),-1,0);
+        ImGui.endDisabled();
         if (target!=null) ImGui.textWrapped(label("update_hint")+" · "+target.getName());
         boolean update=target!=null && ImGui.button(label("update_clip"),-1,0);
         ImGui.endDisabled();
@@ -161,7 +165,8 @@ public final class ActorAnimationAssetPanel {
             else {
                 var track=ActorAnimationAssetEditing.resolveActorTrack(model,actorId);
                 if (update) ActorMotionDrop.savePerformance(model,track,target.getStartTime(),library,motion,tempo[0],target);
-                else ActorMotionDrop.insertPerformance(model,track,model.getCurrentTime(),library,motion,tempo[0]);
+                else ActorMotionDrop.stage(model,track,model.getCurrentTime(),library,motion,tempo[0],null,
+                        staging.timing(),staging.gaze());
             }
             selectAsset(motion,library);
             remember(id);
@@ -668,6 +673,7 @@ public final class ActorAnimationAssetPanel {
             ownerModel = model;
             navigation.reset();
             sequence.clear();
+            staging.clear();
             performancePreview=null;
             performanceKey=null;
             performanceSearch.set("");
@@ -686,6 +692,7 @@ public final class ActorAnimationAssetPanel {
             rateOwner=null;
             pendingToggle=null;
             ownerActor = actorId;
+            staging.clear();
             ActorAnimationTryOnSession.getInstance().onContextChanged(model, actorId);
             actorFilterStates.clear();
             selected = null;
@@ -706,6 +713,7 @@ public final class ActorAnimationAssetPanel {
             rateOwner=null;
             pendingToggle=null;
             ownerActor = actorId;
+            staging.clear();
             ActorAnimationTryOnSession.getInstance().onContextChanged(model, actorId);
             selected = null;
             selectedBuiltin = null;

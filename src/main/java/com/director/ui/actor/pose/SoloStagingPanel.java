@@ -1,0 +1,86 @@
+package com.director.ui.actor.pose;
+
+import com.director.actor.ActorRegistryManager;
+import com.director.timeline.model.TimelineModel;
+import imgui.ImGui;
+import imgui.flag.ImGuiSliderFlags;
+import imgui.type.ImInt;
+import net.minecraft.client.resource.language.I18n;
+import java.util.Locale;
+import java.util.UUID;
+
+/** Bindings are local to the selected project actor, never part of a portable motion. */
+final class SoloStagingPanel {
+    private final ImInt timing=new ImInt();
+    private final float[] strength={1};
+    private UUID target;
+    private boolean camera;
+    private String error;
+
+    void clear() {
+        timing.set(0);
+        target=null;
+        camera=false;
+        strength[0]=1;
+        error=null;
+    }
+
+    private static String text(String key) { return I18n.translate("gui.director.actor.assets."+key); }
+    SoloStaging.Timing timing() { return SoloStaging.Timing.values()[timing.get()]; }
+    ActorCrowd.Gaze gaze() { return camera || target!=null?new ActorCrowd.Gaze(target,strength[0]):null; }
+    boolean valid() { return error==null; }
+
+    float draw(TimelineModel model,UUID actorId,float duration,float speed) {
+        ImGui.separator();
+        ImGui.textWrapped(text("solo_binding"));
+        ImGui.setNextItemWidth(-1);
+        ImGui.combo("##soloTiming",timing,new String[]{text("solo_playhead"),text("solo_fit"),text("solo_after")});
+        var actors=ActorRegistryManager.getInstance().getAllActors().stream()
+                .filter(actor->!actor.getActorId().equals(actorId)).toList();
+        var choice=new ImInt(camera?1:0);
+        String[] options=new String[actors.size()+2];
+        options[0]=text("crowd_existing");
+        options[1]=text("crowd_camera");
+        for (int i=0;i<actors.size();i++) {
+            var actor=actors.get(i);
+            options[i+2]=text("crowd_focus")+" · "+actor.getName()+" ("+(i+1)+")";
+            if (actor.getActorId().equals(target)) choice.set(i+2);
+        }
+        if (target!=null && choice.get()==0) {
+            choice.set(options.length);
+            options=java.util.Arrays.copyOf(options,options.length+1);
+            options[options.length-1]=text("solo_missing");
+        }
+        ImGui.setNextItemWidth(-1);
+        if (ImGui.combo("##soloGaze",choice,options) && choice.get()<actors.size()+2) {
+            camera=choice.get()==1;
+            target=choice.get()<2?null:actors.get(choice.get()-2).getActorId();
+        }
+        if (camera || target!=null) {
+            ImGui.sliderFloat(text("crowd_strength")+"##solo",strength,.05f,1,"%.2f",ImGuiSliderFlags.AlwaysClamp);
+            strength[0]=Float.isFinite(strength[0])?Math.clamp(strength[0],.05f,1):1;
+        }
+        error=null;
+        float resolvedSpeed=speed;
+        try {
+            if (target!=null && choice.get()>=actors.size()+2) throw new IllegalArgumentException(text("solo_missing"));
+            var track=ActorAnimationAssetEditing.resolveActorTrack(model,actorId);
+            var plan=SoloStaging.plan(track.getActorTrackPayload(),model.getCurrentTime(),duration,speed,timing());
+            ImGui.textWrapped(String.format(Locale.ROOT,"%.2f – %.2f s   ·   %.3f×",plan.start(),plan.end(),plan.speed()));
+            resolvedSpeed=plan.speed();
+            var payload=track.getActorTrackPayload();
+            ActorMotionDrop.validateTrack(model,track,payload,actorId,plan.start(),plan.end(),null);
+            var focus=gaze();
+            if (focus!=null) {
+                var part=new ActorCrowd.Part(track,payload,actorId,"",null,null,plan.start(),plan.end(),plan.speed());
+                focus.validateTarget(model,java.util.List.of(part));
+                focus.checkMember(part);
+            }
+            return resolvedSpeed;
+        } catch (IllegalArgumentException invalid) {
+            error=invalid.getMessage();
+            ImGui.textWrapped(error);
+            return resolvedSpeed;
+        }
+    }
+}

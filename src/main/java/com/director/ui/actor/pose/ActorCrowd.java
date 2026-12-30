@@ -118,7 +118,7 @@ final class ActorCrowd {
                 throw new IllegalArgumentException("注视目标需要唯一启用的演员轨道");
             var payload=matches.getFirst().getActorTrackPayload();
             for (var part:parts) {
-                if (target.equals(part.actor)) throw new IllegalArgumentException("注视目标不能同时参与群演");
+                if (target.equals(part.actor)) throw new IllegalArgumentException("演员不能注视自己");
                 var spawn=payload.findSpawnClipAt(part.start);
                 if (spawn==null || !spawn.isVisibleOnSpawn() || spawn.getEndTime()<part.end ||
                         !payload.isPresentAt(part.start) ||
@@ -134,9 +134,11 @@ final class ActorCrowd {
             return !item.isMuted() && item.getStartTime()<part.end && item.getEndTime()>part.start;
         }
 
-        void checkMember(Part part) {
+        void checkMember(Part part) { checkMember(part,null); }
+
+        void checkMember(Part part,EntityLookAtClip existing) {
             for (var item:part.payload.getClips()) {
-                if (!overlaps(item,part)) continue;
+                if (item==existing || !overlaps(item,part)) continue;
                 if (item instanceof EntityLookAtClip ||
                         item instanceof EntitySpawnClip spawn && spawn.getLookTargets().stream().anyMatch(t->overlaps(t,part)) ||
                         item instanceof ActorRelationClip relation && relation.isMaintainLookAt())
