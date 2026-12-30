@@ -240,6 +240,31 @@ class Phase211CVideoExportClosureTest {
         assertEquals(0.0f, live.getCurrentTime(), 1e-6f);
     }
 
+    // 10b. Deterministic export particle stepping flag & budget across all block effects (GlowPulse, etc.)
+    @Test
+    void exportParticleSteppingGateAndAllBlockEffectsRemainConsistent() {
+        VideoRenderPipeline pipeline = VideoRenderPipeline.getInstance();
+        assertFalse(pipeline.isSteppingExportParticles(), "Export particle stepping flag must default to false");
+        pipeline.resetExportParticleState();
+        assertFalse(pipeline.isSteppingExportParticles());
+
+        long session = BlockParticleBudget.beginExportSession();
+        try {
+            BlockParticleBudget.setExportFrame(0.0f, false);
+            assertEquals(0L, BlockParticleBudget.simulationWindow(0.0f));
+            BlockParticleBudget.setExportFrame(2.0f / 30.0f, false);
+            assertEquals(1L, BlockParticleBudget.simulationWindow(2.0f / 30.0f));
+        } finally {
+            BlockParticleBudget.endExportSession(session);
+        }
+
+        // All per-block effects (including GlowPulse / 脉冲发光) remain registered
+        for (var type : com.director.core.animation.effect.EffectType.values()) {
+            assertNotNull(com.director.core.animation.effect.BlockEffectRegistry.get(type),
+                    "Effect implementation missing for " + type);
+        }
+    }
+
     // 11. Repeated export lifecycle cycles leave zero stale state
     @Test
     void repeatedExportLifecycleRestoresAllResourcesCleanly() {

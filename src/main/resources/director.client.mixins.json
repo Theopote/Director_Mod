@@ -25,6 +25,7 @@
     "VideoExportEntitiesMixin",
     "VideoExportShadowMixin",
     "VideoExportFogMixin",
+    "VideoExportParticleMixin",
     "accessor.VideoWorldRendererAccessor",
     "RenderSystemMixin",
     "CameraMixin",

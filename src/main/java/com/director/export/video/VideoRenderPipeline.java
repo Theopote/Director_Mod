@@ -84,13 +84,22 @@ public final class VideoRenderPipeline {
     private final ExportPlayerCamera playerCamera = new ExportPlayerCamera();
     private long lastExportParticleTick = Long.MIN_VALUE;
     private float lastExportEffectTime = Float.NaN;
+    private volatile boolean steppingExportParticles = false;
+
+    /** True only while {@link #stepExportParticles} is deterministically ticking {@code ParticleManager}. */
+    public boolean isSteppingExportParticles() {
+        return steppingExportParticles;
+    }
 
     /** Resets deterministic particle stepping state at export session start/end. */
     public void resetExportParticleState() {
         lastExportParticleTick = Long.MIN_VALUE;
         lastExportEffectTime = Float.NaN;
+        steppingExportParticles = false;
         com.director.client.camera.IrisDepthOfFieldCompat.resetExportFallbackNotice();
-        com.director.timeline.playback.block.TimelineClipBlockController.getInstance().resetExportEffectCursors();
+        if (com.director.core.DirectorServices.isInitialized()) {
+            com.director.timeline.playback.block.TimelineClipBlockController.getInstance().resetExportEffectCursors();
+        }
     }
     public void restorePlayerCamera(com.director.timeline.playback.camera.CameraSample sample) { playerCamera.restore(sample); }
     public com.director.timeline.playback.camera.CameraSample savedPlayerCamera() { return playerCamera.sample(); }
@@ -265,6 +274,9 @@ public final class VideoRenderPipeline {
             }
             applyCamera(effectiveTime, settings);
             TimelinePlaybackSampler.driveWorldAtBoundPlayhead();
+            if (sequence) {
+                flushExportParticles();
+            }
         }
     }
 
@@ -278,13 +290,26 @@ public final class VideoRenderPipeline {
         if (lastExportParticleTick != Long.MIN_VALUE && simTick > lastExportParticleTick
                 && client != null && client.world != null && client.particleManager != null) {
             int deltaTicks = (int) Math.min(20L, simTick - lastExportParticleTick);
-            for (int i = 0; i < deltaTicks; i++) {
-                client.particleManager.tick();
-                com.director.core.animation.WholeContainerImpactRingPlayer.tickForExport(client);
+            steppingExportParticles = true;
+            try {
+                for (int i = 0; i < deltaTicks; i++) {
+                    client.particleManager.tick();
+                    com.director.core.animation.WholeContainerImpactRingPlayer.tickForExport(client);
+                }
+            } finally {
+                steppingExportParticles = false;
             }
         }
         lastExportParticleTick = simTick;
         lastExportEffectTime = effectiveTime;
+    }
+
+    /** Promotes particles emitted during {@code driveWorldAtBoundPlayhead()} into the render map on this frame. */
+    private void flushExportParticles() {
+        MinecraftClient client = MinecraftClient.getInstance();
+        if (client != null && client.particleManager instanceof ExportParticleControl control) {
+            control.director$flushNewParticles();
+        }
     }
 
     /**
