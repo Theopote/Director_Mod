@@ -49,6 +49,20 @@ public class TimelineDragAndDropHandler {
                 boolean canAutoCreateTrack = !isValidTrack && shouldAutoCreateContainerTrack(model);
                 dropTargetIndex = isValidTrack ? targetTrackIndex : -1;
 
+                if (ImGui.acceptDragDropPayload(com.director.ui.actor.pose.ActorMotionDrop.TYPE)
+                        instanceof com.director.ui.actor.pose.ActorMotionDrop motion) {
+                    try {
+                        var rows=math.getRowLayout();
+                        int actorRow=rows==null ? targetTrackIndex : rows.ownerAt(ImGui.getMousePosY()-trackRegionTop+scrollY);
+                        motion.insert(model,model.getTrackAt(actorRow),model.screenToTime(mouseX,contentX));
+                        if (onDataChangedCallback!=null) onDataChangedCallback.run();
+                    } catch (IllegalArgumentException failure) {
+                        var client=net.minecraft.client.MinecraftClient.getInstance();
+                        if (client.inGameHud!=null) client.inGameHud.setOverlayMessage(
+                                net.minecraft.text.Text.literal(failure.getMessage()),false);
+                    }
+                    return -1;
+                }
                 if (ImGui.acceptDragDropPayload(com.director.ui.voxel.VoxelAssetDrop.TYPE)
                         instanceof com.director.ui.voxel.VoxelAssetDrop drop) {
                     var target = model.getTrackAt(targetTrackIndex);

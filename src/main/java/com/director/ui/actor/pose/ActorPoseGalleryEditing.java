@@ -88,17 +88,21 @@ public final class ActorPoseGalleryEditing {
     }
 
     public static boolean bind(TimelineModel model, UUID actorId, EntitySpawnClip target, String animationId) {
+        return bind(model,actorId,target,animationId,null);
+    }
+
+    static boolean bind(TimelineModel model,UUID actorId,EntitySpawnClip target,String animationId,Float speed) {
         var owner = owner(model,actorId);
         var actor = ActorRegistryManager.getInstance().getActor(actorId).orElse(null);
         if (!ActorRootKeyframeEditing.editable(model,owner,target) || actor==null) return false;
         try {ActorPresetValidation.require(actor,target,AnimationAssetLibrary.getInstance(),animationId);}
         catch(IllegalArgumentException invalid) {return false;}
         var before = target.getPreset();
-        var after = ActorPresetBinding.select(animationId,before,ActorRigCompatibility.resolveRig(actor).orElse(null));
+        var binding = ActorPresetBinding.select(animationId,before,ActorRigCompatibility.resolveRig(actor).orElse(null));
+        var after=speed==null ? binding : new ActorPresetBinding(animationId,binding.loop(),speed,binding.blend());
         if (after.equals(before)) return false;
-        TimelineCommandBridge.execute(new StateChangeCommand(model,"Bind actor action",
-                () -> replace(model,owner,target,after,before),() -> replace(model,owner,target,before,after)));
-        return true;
+        return TimelineCommandBridge.execute(new StateChangeCommand(model,"Bind actor action",
+                () -> replace(model,owner,target,after,before),() -> replace(model,owner,target,before,after)))==TimelineCommand.Result.APPLIED;
     }
 
     private static void replace(TimelineModel model,TimelineTrack owner,EntitySpawnClip target,

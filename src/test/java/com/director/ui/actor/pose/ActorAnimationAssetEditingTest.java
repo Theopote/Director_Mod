@@ -39,6 +39,33 @@ class ActorAnimationAssetEditingTest {
     ActorAnimationAssetEditingTest() { TimelineCommandBridge.bind(history); }
     @AfterEach void cleanup() { TimelineCommandBridge.bind(null); }
 
+    @Test void dragCreatesOneTimedMotionAndUndoesBothRepresentations() {
+        var registry=new com.director.actor.ActorRegistry();
+        com.director.actor.ActorRegistryManager.setRegistry(registry);
+        try {
+            var actor=registry.createActor("A",com.director.actor.ActorType.PLAYER);
+            var track=new TimelineTrack("Actor",TrackType.ACTOR);
+            var payload=track.getOrCreateActorTrackPayload();
+            payload.setActorRef(com.director.actor.ActorRef.of(actor));
+            model.addTrack(track);
+            var spawn=new com.director.timeline.model.entity.EntitySpawnClip("spawn",0,10);
+            payload.addClip(spawn);
+            track.addClip(new com.director.timeline.model.entity.EntityTimelineClip(spawn,0));
+            var drop=ActorMotionDrop.capture(model,"wave",2);
+            drop.apply(model,track,3);
+            assertEquals(2,track.getClips().size());
+            var motion=payload.getClips().stream().filter(com.director.timeline.model.entity.EntityAnimationClip.class::isInstance)
+                    .map(com.director.timeline.model.entity.EntityAnimationClip.class::cast).findFirst().orElseThrow();
+            assertEquals(2f,motion.getSpeed());
+            assertEquals(3+drop.duration()/2,motion.getEndTime(),.0001);
+            assertTrue(history.undo());
+            assertEquals(1,track.getClips().size());
+            assertEquals(1,payload.getClips().size());
+            assertTrue(history.redo());
+            assertEquals(2,payload.getClips().size());
+        } finally { com.director.actor.ActorRegistryManager.setRegistry(null); }
+    }
+
     @Test void purposeChangesAreUndoableAndCopiesRetainPurpose() {
         var asset=ActorAnimationAssetEditing.create(model,library,"test:purpose","Cycle",2);
         ActorAnimationAssetEditing.setPurpose(model,library,asset.id(),com.director.actor.animation.AnimationData.Purpose.LOCOMOTION);

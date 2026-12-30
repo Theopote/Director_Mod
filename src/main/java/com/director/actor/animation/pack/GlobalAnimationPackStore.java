@@ -41,6 +41,8 @@ public final class GlobalAnimationPackStore {
     private String lastFingerprint = "";
     private List<AnimationAsset> cachedAssets = List.of();
     private int cachedPackCount = 0;
+    private List<AnimationPackManifest> manifests=List.of();
+    public synchronized List<AnimationPackManifest> manifests() { return manifests; }
 
     private GlobalAnimationPackStore(Path overrideDir) {
         this.overrideDir = overrideDir;
@@ -176,6 +178,7 @@ public final class GlobalAnimationPackStore {
         if (!Files.isDirectory(dir)) {
             cachedAssets = List.of();
             cachedPackCount = 0;
+            manifests=List.of();
             lastFingerprint = "";
             return;
         }
@@ -206,10 +209,12 @@ public final class GlobalAnimationPackStore {
 
         List<AnimationAsset> loaded = new ArrayList<>();
         int validPacks = 0;
+        var summaries=new ArrayList<AnimationPackManifest>();
         for (Path packFile : packFiles) {
             try {
                 var inspected = AnimationPackIO.inspectPack(packFile);
                 loaded.addAll(inspected.assets());
+                summaries.add(inspected.manifest());
                 validPacks++;
             } catch (Exception e) {
                 LOGGER.warn("[GlobalAnimationPackStore] Skipping invalid pack {}: {}", packFile.getFileName(), e.getMessage());
@@ -217,6 +222,7 @@ public final class GlobalAnimationPackStore {
         }
         cachedAssets = List.copyOf(loaded);
         cachedPackCount = validPacks;
+        manifests=List.copyOf(summaries);
         lastFingerprint = currentFp;
     }
 

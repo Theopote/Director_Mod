@@ -50,6 +50,34 @@ public final class ActorAnimationTryOnSession {
     private UUID actorId;
     private String animationId;
     private long startedAtNanos;
+    private double offset;
+    private float speed=1;
+    private boolean paused;
+
+    public synchronized boolean paused() { return paused; }
+
+    private double elapsed(long now) {
+        return offset+(paused ? 0 : Math.max(0L,now-startedAtNanos)*1e-9*speed);
+    }
+
+    public synchronized float seconds() {
+        return animationId==null ? 0 : (float)elapsed(nanoClock.getAsLong());
+    }
+
+    public synchronized void transport(float rate,boolean pause) {
+        if (animationId==null || !(rate>=.01f && rate<=4)) return;
+        long now=nanoClock.getAsLong();
+        offset=elapsed(now);
+        startedAtNanos=now;
+        paused=pause;
+        speed=rate;
+    }
+
+    public synchronized void seek(float seconds) {
+        if (animationId==null || !Float.isFinite(seconds)) return;
+        offset=Math.max(0,seconds);
+        startedAtNanos=nanoClock.getAsLong();
+    }
 
     private ActorAnimationTryOnSession(LongSupplier nanoClock) {
         this.nanoClock = nanoClock;
@@ -84,6 +112,9 @@ public final class ActorAnimationTryOnSession {
         this.startTimelineTime = model == null ? Float.NaN : model.getCurrentTime();
         this.actorId = actorId;
         this.animationId = animationId;
+        offset=0;
+        paused=false;
+        speed=1;
         this.startedAtNanos = nanoClock.getAsLong();
         return true;
     }
@@ -95,6 +126,9 @@ public final class ActorAnimationTryOnSession {
         this.actorId = null;
         this.animationId = null;
         this.startedAtNanos = 0L;
+        paused=false;
+        offset=0;
+        speed=1;
     }
 
     /** Clears try-on if the active model or selected actor changed. */
@@ -142,7 +176,7 @@ public final class ActorAnimationTryOnSession {
             stop();
             return null;
         }
-        float elapsedSeconds = Math.max(0f, (nanoClock.getAsLong() - startedAtNanos) / 1_000_000_000.0f);
+        float elapsedSeconds = seconds();
         AnimationAsset asset = AnimationAssetLibrary.getInstance().find(animationId).orElse(null);
         if (asset != null) {
             RigPose sampled = asset.sampleScaled(elapsedSeconds, 1.0f, AnimationLoopMode.LOOP);

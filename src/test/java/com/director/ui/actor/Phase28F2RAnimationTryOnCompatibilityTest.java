@@ -102,6 +102,27 @@ class Phase28F2RAnimationTryOnCompatibilityTest {
 
     // ==================== Cross-rig matrix & transform/channel fidelity ====================
 
+    @Test void changingSpeedPauseAndSeekDoNotMoveTheTimeline() {
+        var player=new Actor("P1",ActorType.PLAYER);
+        ActorRegistryManager.getInstance().registerActor(player);
+        var asset=createKeyframedAsset("test:transport",ArticulatedPlayerRig.DEFINITION);
+        assertTrue(tryOn.start(model,player.getActorId(),asset.id()));
+        clockNanos.addAndGet(500_000_000);
+        tryOn.transport(2,false);
+        assertEquals(.5f,tryOn.seconds());
+        clockNanos.addAndGet(250_000_000);
+        tryOn.transport(2,true);
+        clockNanos.addAndGet(5_000_000_000L);
+        assertEquals(1f,tryOn.seconds());
+        tryOn.seek(.25f);
+        tryOn.transport(.5f,false);
+        clockNanos.addAndGet(500_000_000);
+        assertEquals(.5f,tryOn.seconds());
+        assertEquals(1f,model.getCurrentTime());
+        tryOn.stop();
+        assertEquals(0f,tryOn.seconds());
+    }
+
     @Test
     void playerToPlayerPreservesTransformsChannelsAndZeroCopySameRig() {
         var player = new Actor("P1", ActorType.PLAYER);

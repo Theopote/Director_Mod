@@ -12,7 +12,11 @@ public final class ActorAnimationCatalog {
     public enum Source { PROJECT, BUILTIN }
     public record Entry(String id, String name, String rigName, AnimationData.Purpose purpose,
                         Source source, boolean compatible,
-                        ActorRigCompatibility.CompatibilityLevel compatibilityLevel) {
+                        ActorRigCompatibility.CompatibilityLevel compatibilityLevel,String keywords) {
+        public Entry(String id,String name,String rigName,AnimationData.Purpose purpose,Source source,
+                     boolean compatible,ActorRigCompatibility.CompatibilityLevel level) {
+            this(id,name,rigName,purpose,source,compatible,level,"");
+        }
         public Entry(String id, String name, String rigName, AnimationData.Purpose purpose,
                      Source source, boolean compatible) {
             this(id, name, rigName, purpose, source, compatible,
@@ -26,7 +30,7 @@ public final class ActorAnimationCatalog {
         }
         public boolean matches(String query) {
             String text=query==null?"":query.strip().toLowerCase(Locale.ROOT);
-            return text.isEmpty() || (name+" "+id+" "+rigName+" "+purpose.label()+" "+category().name())
+            return text.isEmpty() || (name+" "+id+" "+rigName+" "+purpose.label()+" "+category().name()+" "+keywords)
                     .toLowerCase(Locale.ROOT).contains(text);
         }
     }
@@ -80,7 +84,8 @@ public final class ActorAnimationCatalog {
         for(var asset:library.all()) {
             var level = ActorRigCompatibility.evaluateAsset(actor, asset);
             entries.put(asset.id(),new Entry(asset.id(),asset.name(),asset.rig().displayName(),asset.purpose(),
-                    Source.PROJECT, level.canPlay(), level));
+                    Source.PROJECT, level.canPlay(), level,
+                    asset.author()+" "+asset.category()+" "+String.join(" ",asset.tags())));
         }
         for(var animation:builtins) {
             var level = ActorRigCompatibility.evaluateBuiltin(actor, animation);

@@ -9,6 +9,16 @@ import java.util.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 class ActorAnimationCatalogTest {
+    @Test void findsCreatorCategoryAndTags() {
+        var asset=add("project:hello","Hello",ArticulatedPlayerRig.DEFINITION,AnimationData.Purpose.PERFORMANCE);
+        asset.setAuthor("Studio Four");
+        asset.setCategory("greetings");
+        asset.setTags(List.of("welcome","友好"));
+        var entry=ActorAnimationCatalog.entries(library,List.of(),player).getFirst();
+        assertTrue(entry.matches("studio four"));
+        assertTrue(entry.matches("GREETINGS"));
+        assertTrue(entry.matches("友好"));
+    }
     @Test void builtinRegistrationInvalidatesCachedRowsAndProjectShadowing() {
         var builtins=AnimationLibrary.getInstance();String id="test:catalog_builtin_revision";
         var cache=new ActorAnimationCatalog.Cache();
