@@ -7,15 +7,16 @@ import java.util.*;
 /** Bake a short performance to ordinary rotation keys, leaving path motion untouched. */
 public enum ActorPerformance {
     GREETING("nod","wave"),
-    BRIEFING("point","nod","point"),
+    BRIEFING("point","explain","nod"),
     CELEBRATION("cheer","wave","cheer"),
     FAREWELL("wave","bow"),
-    APPLAUSE("cheer","cheer"),
-    WATCH("nod","nod"),
-    REACT("nod","point"),
+    APPLAUSE("clap"),
+    WATCH("look_around","listen"),
+    REACT("startle","point"),
     FESTIVAL("wave","cheer"),
-    LABOR("attack","attack","nod"),
-    DIG("attack","attack","attack");
+    LABOR("hammer","hammer","wipe_brow"),
+    DIG("shovel","inspect"),
+    DELIVERY("lift_box","set_down","wipe_brow");
 
     private static final AnimationLibrary BUILTINS=new AnimationLibrary(true);
     private static final float TRANSITION=.2f;

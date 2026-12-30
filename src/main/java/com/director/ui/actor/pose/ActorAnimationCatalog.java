@@ -39,6 +39,7 @@ public final class ActorAnimationCatalog {
     public static final class Cache {
         private AnimationAssetLibrary project;
         private AnimationLibrary builtin;
+        private net.minecraft.util.Language language;
         private long projectRevision=-1, builtinRevision=-1;
         private RigDefinition rig;
         private com.director.actor.ActorType type;
@@ -54,10 +55,11 @@ public final class ActorAnimationCatalog {
             var nextRig=ActorRigCompatibility.resolveRig(actor).orElse(null);
             var nextType=actor==null?null:actor.getType();
             long nextBuiltinRevision=builtins==null?0:builtins.revision();
-            if(rows==null || project!=library || builtin!=builtins || projectRevision!=library.revision()
+            var currentLanguage=net.minecraft.util.Language.getInstance();
+            if(rows==null || language!=currentLanguage || project!=library || builtin!=builtins || projectRevision!=library.revision()
                     || builtinRevision!=nextBuiltinRevision || rig!=nextRig || type!=nextType) {
                 rows=ActorAnimationCatalog.entries(library,builtins==null?List.of():builtins.getAllAnimations(),actor);
-                project=library; builtin=builtins; projectRevision=library.revision();
+                language=currentLanguage; project=library; builtin=builtins; projectRevision=library.revision();
                 builtinRevision=nextBuiltinRevision; rig=nextRig; type=nextType;
             }
             return rows;
@@ -89,7 +91,10 @@ public final class ActorAnimationCatalog {
         }
         for(var animation:builtins) {
             var level = ActorRigCompatibility.evaluateBuiltin(actor, animation);
-            entries.putIfAbsent(animation.getId(),new Entry(animation.getId(),animation.getName(),
+            String name=animation.getName();
+            if (animation.getSource()==AnimationData.AnimationSource.BUILT_IN)
+                name=net.minecraft.util.Language.getInstance().get("gui.director.actor.motion."+animation.getId(),name);
+            entries.putIfAbsent(animation.getId(),new Entry(animation.getId(),name,
                     "内置动作",animation.purpose(),Source.BUILTIN, level.canPlay(), level));
         }
         return List.copyOf(entries.values());

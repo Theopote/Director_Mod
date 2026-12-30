@@ -63,8 +63,11 @@ record CrowdScene(Theme theme,Focus focus,int seed,float speed,float delay,int r
         var random=new SplittableRandom(seed);
         for (int i=0;i<count;i++) {
             if (i%bag.size()==0) Collections.shuffle(bag,shuffle);
-            var recipe=new Recipe(bag.get(i%bag.size()),.8f+.35f*random.nextFloat(),repeats,
-                    unarmed.test(i) && random.nextBoolean(),0,.2f,.2f);
+            boolean free=unarmed.test(i);
+            var action=bag.get(i%bag.size());
+            if (!free && action==APPLAUSE) action=FESTIVAL;
+            var recipe=new Recipe(action,.8f+.35f*random.nextFloat(),repeats,
+                    free && random.nextBoolean(),0,.2f,.2f);
             float start=base+delay*random.nextFloat();
             float end=start+recipe.duration()/speed;
             if (!(end>start && end<=base+duration))

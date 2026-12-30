@@ -15,7 +15,7 @@ import java.util.*;
 final class ActorDuet {
     enum Scene {
         HELLO("wave","nod","wave","nod"),
-        TALK("point","nod","point","nod"),
+        TALK("explain","listen","point","nod"),
         GOODBYE("bow","wave","wave","bow");
         final List<String> actions;
         Scene(String... ids) { actions=List.of(ids); }
@@ -56,7 +56,7 @@ final class ActorDuet {
                     .orElseThrow(()->new IllegalArgumentException("缺少内置动作 "+id));
             float end=cursor+data.getDuration()/speed;
             if (!(end>cursor && Float.isFinite(end))) throw new IllegalArgumentException("无效的时间范围");
-            // Dialogue: A explains, B nods and replies, A acknowledges.
+            // Dialogue: A explains, B listens and replies, A acknowledges.
             boolean second=i==1 || i==2;
             cues.add(new Cue(secondFirst^second,data,cursor,end));
             cursor=end+pause;

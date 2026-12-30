@@ -74,4 +74,29 @@ class PerformanceCardsTest {
         assertEquals(4,PerformanceCards.columns(900,8,112,6));
         assertEquals(2,PerformanceCards.columns(900,8,112,2));
     }
+
+    @Test void festivalReservesClappingForEmptyHands() {
+        var scene=new CrowdScene(CrowdScene.Theme.FESTIVITY,CrowdScene.Focus.NONE,42,1,0,1);
+        assertTrue(PerformanceCards.scene(scene,3,true).cues().stream()
+                .anyMatch(c->c.recipe().preset()==ActorPerformance.APPLAUSE));
+        assertTrue(PerformanceCards.scene(scene,3,false).cues().stream()
+                .noneMatch(c->c.recipe().preset()==ActorPerformance.APPLAUSE));
+    }
+
+    @Test void clapsCloseAndReopenThreeTimes() {
+        var recipe=new ActorPerformance.Recipe(ActorPerformance.APPLAUSE,1,1,false,0,0,0);
+        var tile=new PerformanceCards.Tile();
+        tile.demo=PerformanceCards.solo(recipe,1);
+        for (float t:new float[]{.4f,.8f,1.2f}) {
+            var closed=tile.sample(0,t);
+            var open=tile.sample(0,t-.2f);
+            for (String bone:List.of("left_arm","right_arm")) {
+                float side=bone.equals("left_arm")?1:-1;
+                var hand=new org.joml.Vector3f(0,-.625f,0);
+                float x=closed.localTransform(bone).rotation().transform(new org.joml.Vector3f(hand)).x;
+                assertTrue(side*x<-.17f);
+                assertTrue(side*open.localTransform(bone).rotation().transform(hand).x>0);
+            }
+        }
+    }
 }

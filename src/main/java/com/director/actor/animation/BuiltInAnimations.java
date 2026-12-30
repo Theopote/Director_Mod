@@ -113,6 +113,8 @@ final class BuiltInAnimations {
                 Set.of(HumanoidRig.HEAD, HumanoidRig.BODY, HumanoidRig.LEFT_ARM, HumanoidRig.RIGHT_ARM),
                 pose(), cheerSway, cheerSwayOther, cheerSway, pose()));
 
+        PerformanceMotions.register(library);
+
         Pose holdItem = pose();
         holdItem.rightArmPitch = -0.65f;
         library.register(animation("hold_item_idle", "Hold Item Idle", 1.0f, AnimationData.Purpose.STATIC_POSE,
@@ -129,7 +131,7 @@ final class BuiltInAnimations {
                 name, duration, purpose, bones, poses));
     }
 
-    private static AnimationData animation(String id, String name, float duration, AnimationData.Purpose purpose, Set<String> bones, Pose... poses) {
+    static AnimationData animation(String id, String name, float duration, AnimationData.Purpose purpose, Set<String> bones, Pose... poses) {
         java.util.ArrayList<AnimationKeyframe> frames = new java.util.ArrayList<>();
         for (int i = 0; i < poses.length; i++) {
             float time = poses.length == 1 ? 0f : duration * i / (poses.length - 1f);

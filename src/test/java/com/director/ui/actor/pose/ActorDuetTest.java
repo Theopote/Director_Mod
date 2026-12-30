@@ -186,4 +186,15 @@ class ActorDuetTest {
         assertThrows(IllegalArgumentException.class,()->ActorDuet.insert(model,first,second,plan));
         assertEquals(1,first.getClips().size());
     }
+
+    @Test void oldAndNewConversationsRemainEditable() {
+        ActorDuet.insert(model,first,second,ActorDuet.plan(ActorDuet.Scene.TALK,1,1,.1f,false,true));
+        model.selectItem(first.getActorTrackPayload().findLookAtClipAt(2).getTimelineClip(),false);
+        var batch=ActorDuetBatch.selected(model,first);
+        assertEquals("explain",batch.motions().get(0).getAnimationId());
+        assertEquals("listen",batch.motions().get(1).getAnimationId());
+        batch.motions().get(0).setAnimationId("point");
+        batch.motions().get(1).setAnimationId("nod");
+        assertEquals(ActorDuet.Scene.TALK,ActorDuetBatch.selected(model,first).scene());
+    }
 }

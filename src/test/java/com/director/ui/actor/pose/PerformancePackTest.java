@@ -68,4 +68,26 @@ class PerformancePackTest {
                 wardrobe.encode().replace("GUARD","unknown"),"director:duet:2|HELLO|1|0|A|1"))
             assertThrows(IllegalArgumentException.class,()->new PerformanceTemplate("invalid",value));
     }
+
+    @Test void allPerformancesRoundTripWithTheirBakedUpperBodyKeys() throws Exception {
+        var file=root.resolve("library.dirpack");
+        var assets=java.util.Arrays.stream(ActorPerformance.values())
+                .map(p->p.bake("local:"+p.name().toLowerCase(java.util.Locale.ROOT),p.name(),HumanoidRig.DEFINITION,1,2))
+                .toList();
+        write(file,"1",assets,templates);
+        var project=new AnimationAssetLibrary();
+        AnimationPackIO.importPack(file,project,RENAME);
+        for (var asset:assets) {
+            var imported=project.find(asset.id()).orElseThrow();
+            assertEquals(asset.recipe(),imported.recipe());
+            assertEquals(asset.duration(),imported.duration(),.0001f);
+            assertTrue(imported.findBoneTrack(HumanoidRig.LEFT_LEG).isEmpty());
+            assertTrue(imported.findBoneTrack(HumanoidRig.RIGHT_LEG).isEmpty());
+            for (String bone:List.of(HumanoidRig.HEAD,HumanoidRig.BODY,HumanoidRig.LEFT_ARM,HumanoidRig.RIGHT_ARM)) {
+                float time=asset.duration()*.37f;
+                assertEquals(asset.sampleScaled(time,1,AnimationLoopMode.ONCE).localTransform(bone).rotation(),
+                        imported.sampleScaled(time,1,AnimationLoopMode.ONCE).localTransform(bone).rotation(),asset.name());
+            }
+        }
+    }
 }

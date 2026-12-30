@@ -49,6 +49,9 @@ record ActorDuetBatch(UUID id,TimelineTrack first,TimelineTrack second,ActorDuet
                     !look.getTargetEntityUuid().equals(other.getActorTrackPayload().getActorId())) return null;
         }
         var keys=motions.stream().map(EntityAnimationClip::getAnimationId).toList();
+        // Previously generated conversations keep their group editing entry point.
+        if (keys.equals(List.of("point","nod","point","nod")))
+            return new ActorDuetBatch(id,first,second,ActorDuet.Scene.TALK,List.copyOf(motions),List.copyOf(looks));
         for (var scene:ActorDuet.Scene.values()) if (scene.actions.equals(keys))
             return new ActorDuetBatch(id,first,second,scene,List.copyOf(motions),List.copyOf(looks));
         return null;
