@@ -555,6 +555,11 @@ public class MenuBarPanel extends AbstractPanel implements IPanelRegistryAware, 
 
             renderSupportedPropertiesMenu();
 
+            if (ImGui.menuItem(com.director.i18n.DirectorI18n.translate("gui.director.perf.menu_toggle"),
+                    "", commands.help().isPerformanceDiagnosticsOpen())) {
+                commands.help().togglePerformanceDiagnostics();
+            }
+
             ImGui.separator();
 
             if (ImGui.menuItem(tr(DirectorLang.Menu.HELP_REPORT_BUG))) {

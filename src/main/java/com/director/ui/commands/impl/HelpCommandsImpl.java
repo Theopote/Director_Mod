@@ -61,4 +61,14 @@ public final class HelpCommandsImpl implements HelpCommands {
     public void showAboutDialog() {
         dialogManager.showAboutDialog();
     }
+
+    @Override
+    public void togglePerformanceDiagnostics() {
+        dialogManager.togglePerformanceDiagnostics();
+    }
+
+    @Override
+    public boolean isPerformanceDiagnosticsOpen() {
+        return dialogManager.isPerformanceDiagnosticsOpen();
+    }
 }

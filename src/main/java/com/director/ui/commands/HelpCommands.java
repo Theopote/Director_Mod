@@ -34,4 +34,13 @@ public interface HelpCommands {
      * 显示关于对话框
      */
     void showAboutDialog();
+
+    /**
+     * 切换性能诊断浮动窗口（默认关闭，关闭后零额外开销）
+     */
+    default void togglePerformanceDiagnostics() {}
+
+    default boolean isPerformanceDiagnosticsOpen() {
+        return false;
+    }
 }

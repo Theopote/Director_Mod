@@ -98,6 +98,10 @@ public class GameRendererMixin {
     private void director$onRenderWorldTail(RenderTickCounter tickCounter, CallbackInfo ci) {
         // 🎥 视频导出：在世界渲染结束后（HUD 之前）抓取画面到指定分辨率 offscreen framebuffer
         VideoRenderPipeline.getInstance().onRenderWorldTail();
+        var diag = com.director.client.debug.DirectorPerformanceDiagnostics.get();
+        if (diag.isEnabled() && !VideoRenderPipeline.getInstance().auxiliaryPass()) {
+            diag.onFrameEnd();
+        }
     }
 
     @WrapOperation(method = "getBasicProjectionMatrix", at = @At(value = "INVOKE",

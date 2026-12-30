@@ -155,11 +155,18 @@ public final class BlockParticleBudget {
     /** Package-private testable entry point matching {@link #acquire(net.minecraft.client.world.ClientWorld)}. */
     static boolean acquireObject(Object current) {
         if (current == null) return false;
+        boolean accepted;
         if (activeExportSessionId != 0L) {
             if (exportAuxiliaryPass || !exportWindowValid) return false;
-            return EXPORT.acquire(current, exportWindowIndex);
+            accepted = EXPORT.acquire(current, exportWindowIndex);
+        } else {
+            accepted = LIVE.acquire(current, System.nanoTime() / 50_000_000L);
         }
-        return LIVE.acquire(current, System.nanoTime() / 50_000_000L);
+        var diag = com.director.client.debug.DirectorPerformanceDiagnostics.get();
+        if (diag.isEnabled()) {
+            diag.recordParticleDecision(accepted);
+        }
+        return accepted;
     }
 
     /** Package-private deterministic wall-clock test hook for real-time mode. */

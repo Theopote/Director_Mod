@@ -24,6 +24,7 @@ import java.util.Locale;
 public class DialogManager {
 
     private final ImBoolean showAboutDialog = new ImBoolean(false);
+    private final PerformanceDiagnosticsDialog performanceDiagnosticsDialog = new PerformanceDiagnosticsDialog();
     private final ImBoolean showSettingsDialog = new ImBoolean(false);
     private final ImBoolean showTimelineSettingsDialog = new ImBoolean(false);
     private final ImBoolean showShortcutsDialog = new ImBoolean(false);
@@ -91,6 +92,14 @@ public class DialogManager {
 
     public void showAboutDialog() {
         showAboutDialog.set(true);
+    }
+
+    public void togglePerformanceDiagnostics() {
+        performanceDiagnosticsDialog.toggle();
+    }
+
+    public boolean isPerformanceDiagnosticsOpen() {
+        return performanceDiagnosticsDialog.isVisible();
     }
 
     public void closeAboutDialog() {
@@ -276,6 +285,7 @@ public class DialogManager {
         if (showLoadLayoutDialog.get()) {
             renderLoadLayoutDialog();
         }
+        performanceDiagnosticsDialog.render();
         renderNewAnimationDialog();
         renderRecoveredSaveConfirmDialog();
         renderOpenProjectConfirmDialog();
