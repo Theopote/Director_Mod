@@ -88,6 +88,94 @@ class ActorDuetTest {
         assertSame(original,second.getActorTrackPayload().findLookAtClipAt(2));
     }
 
+    private ActorDuetBatch selected() {
+        var plan=ActorDuet.plan(ActorDuet.Scene.HELLO,1,1,.1f,false,true);
+        ActorDuet.insert(model,first,second,plan);
+        model.selectItem(first.getActorTrackPayload().findLookAtClipAt(2).getTimelineClip(),false);
+        return ActorDuetBatch.selected(model,first);
+    }
+
+    @Test void movePreservesHandTimingAndIgnoresOnlyOwnClips() {
+        var batch=selected();
+        batch.select(model);
+        assertEquals(6,model.getSelectedItems().size());
+        var cue=batch.motions().get(1);
+        float original=cue.getStartTime()+.04f;
+        cue.setTimeRange(original,cue.getEndTime());
+        batch.move(model,1.5f);
+        assertEquals(original+.5f,cue.getStartTime(),.0001);
+        assertEquals(1.5f,batch.looks().getFirst().getStartTime(),.0001);
+        assertTrue(history.undo());
+        assertEquals(original,cue.getStartTime());
+        assertTrue(history.redo());
+        var obstacle=new EntityAnimationClip("Busy",7,9);
+        obstacle.setAnimationId("nod");
+        second.getActorTrackPayload().addClip(obstacle);
+        assertThrows(IllegalArgumentException.class,()->batch.move(model,4));
+        assertEquals(1.5f,batch.start(),.0001);
+        assertEquals(6,model.getSelectedItems().size());
+    }
+
+    private TimelineTrack third(boolean reject) {
+        var track=new TimelineTrack("C",TrackType.ACTOR) {
+            @Override public boolean addMovedClip(TimelineClip clip) {
+                if (reject && clip instanceof EntityTimelineClip w && w.getEntityClip() instanceof EntityLookAtClip) return false;
+                return super.addMovedClip(clip);
+            }
+        };
+        var p=track.getOrCreateActorTrackPayload();
+        p.setActorRef(ActorRef.of(actors.createActor("C",ActorType.PLAYER)));
+        model.addTrack(track);
+        var spawn=new EntitySpawnClip("Spawn",0,12);
+        p.addClip(spawn);
+        track.addClip(new EntityTimelineClip(spawn,0));
+        return track;
+    }
+
+    @Test void swapPartnerAndRetimingUndoAsOneEdit() {
+        var group=selected();
+        var next=third(false);
+        var plan=ActorDuet.plan(ActorDuet.Scene.TALK,1,2,.3f,true,true);
+        group.motions().getFirst().setName("Manual");
+        group.rearrange(model,next,plan);
+        var edited=ActorDuetBatch.selected(model,first);
+        assertSame(next,edited.second());
+        assertTrue(edited.swapped());
+        assertEquals(ActorDuet.Scene.TALK,edited.scene());
+        assertEquals("Manual",edited.motions().get(1).getName());
+        assertEquals(1,second.getClips().size());
+        assertEquals(next.getActorTrackPayload().getActorId(),first.getActorTrackPayload().findLookAtClipAt(2).getTargetEntityUuid());
+        assertEquals(first.getActorTrackPayload().getActorId(),next.getActorTrackPayload().findLookAtClipAt(2).getTargetEntityUuid());
+        assertEquals(plan.end(),edited.motions().getLast().getEndTime());
+        assertTrue(history.undo());
+        counts(4);
+        assertEquals(1,next.getClips().size());
+        assertEquals(group,ActorDuetBatch.selected(model,first));
+        assertTrue(history.redo());
+        assertEquals(edited,ActorDuetBatch.selected(model,first));
+    }
+
+    @Test void failedPartnerTransferRestoresBothTracksAndGaze() {
+        var group=selected();
+        group.select(model);
+        var next=third(true);
+        var plan=ActorDuet.plan(ActorDuet.Scene.TALK,1,2,.3f,true,true);
+        assertThrows(RuntimeException.class,()->group.rearrange(model,next,plan));
+        counts(4);
+        assertEquals(1,next.getClips().size());
+        assertEquals(1,next.getActorTrackPayload().getClips().size());
+        assertEquals(group,ActorDuetBatch.selected(model,first));
+        assertEquals(6,model.getSelectedItems().size());
+    }
+
+    @Test void recipesArePortableAndRejectMalformedInput() {
+        var recipe=new ActorDuet.Recipe(ActorDuet.Scene.TALK,1.25f,.45f,true,false);
+        assertEquals(recipe,ActorDuet.Recipe.decode(recipe.encode()));
+        for (String invalid:java.util.List.of("","director:duet:1|TALK|NaN|0|A|0",
+                "director:duet:2|HELLO|1|0|B|1","director:duet:1|HELLO|1|0|C|0","x".repeat(161)))
+            assertThrows(IllegalArgumentException.class,()->ActorDuet.Recipe.decode(invalid));
+    }
+
     @Test void invalidPartnerNeverWritesFirstTrack() {
         var plan=ActorDuet.plan(ActorDuet.Scene.HELLO,3,1,0,false,true);
         assertThrows(IllegalArgumentException.class,()->ActorDuet.insert(model,first,first,plan));

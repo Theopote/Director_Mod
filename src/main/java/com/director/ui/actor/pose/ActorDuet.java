@@ -21,6 +21,26 @@ final class ActorDuet {
         Scene(String... ids) { actions=List.of(ids); }
     }
 
+    record Recipe(Scene scene,float speed,float pause,boolean secondFirst,boolean gaze) {
+        private static final String FORMAT="director:duet:1";
+        Recipe {
+            if (scene==null || !(speed>=.25f && speed<=4 && pause>=0 && pause<=2))
+                throw new IllegalArgumentException("双人表演参数无效");
+        }
+        String encode() {
+            return String.join("|",FORMAT,scene.name(),Float.toString(speed),Float.toString(pause),
+                    secondFirst?"B":"A",gaze?"1":"0");
+        }
+        static Recipe decode(String raw) {
+            if (raw==null || raw.length()>160) throw new IllegalArgumentException("双人表演配方无效");
+            String[] fields=raw.strip().split("[|]",-1);
+            if (fields.length!=6 || !FORMAT.equals(fields[0]) || !Set.of("A","B").contains(fields[4])
+                    || !Set.of("0","1").contains(fields[5])) throw new IllegalArgumentException("双人表演配方无效");
+            return new Recipe(Scene.valueOf(fields[1]),Float.parseFloat(fields[2]),Float.parseFloat(fields[3]),
+                    fields[4].equals("B"),fields[5].equals("1"));
+        }
+    }
+
     record Cue(boolean second,AnimationData motion,float start,float end) {}
     record Plan(List<Cue> cues,float start,float end,float speed,boolean gaze) {}
 
@@ -44,7 +64,7 @@ final class ActorDuet {
         return new Plan(List.copyOf(cues),start,cues.getLast().end(),speed,gaze);
     }
 
-    private record Role(TimelineTrack track,ActorTrack payload,UUID id,boolean second) {
+    record Role(TimelineTrack track,ActorTrack payload,UUID id,boolean second) {
         static Role of(TimelineTrack track,boolean second) {
             if (track==null || track.getType()!=TrackType.ACTOR || track.getActorTrackPayload()==null ||
                     track.getActorTrackPayload().getActorId()==null) throw new IllegalArgumentException("请选择绑定演员的轨道");
@@ -52,8 +72,8 @@ final class ActorDuet {
             return new Role(track,payload,payload.getActorId(),second);
         }
 
-        void check(TimelineModel model,Plan plan) {
-            ActorMotionDrop.validateTrack(model,track,payload,id,plan.start,plan.end,null);
+        void check(TimelineModel model,Plan plan,Set<EntityClip> existing) {
+            ActorMotionDrop.validateExcluding(model,track,payload,id,plan.start,plan.end,existing);
             var actor=ActorRegistryManager.getInstance().getActor(id).orElseThrow(()->new IllegalArgumentException("演员不存在"));
             for (var cue:plan.cues) {
                 if (cue.second!=second) continue;
@@ -64,7 +84,7 @@ final class ActorDuet {
                     throw new IllegalArgumentException(actor.getName()+" 无法使用内置动作 "+key);
             }
             if (plan.gaze) for (var item:payload.getClips()) {
-                if (!overlaps(item,plan)) continue;
+                if (existing.contains(item) || !overlaps(item,plan)) continue;
                 if (item instanceof EntityLookAtClip ||
                         item instanceof EntitySpawnClip spawn && spawn.getLookTargets().stream().anyMatch(t->overlaps(t,plan)) ||
                         item instanceof ActorRelationClip relation && relation.isMaintainLookAt())
@@ -95,8 +115,8 @@ final class ActorDuet {
         if (a.id.equals(b.id)) throw new IllegalArgumentException("双人表演需要两名不同演员");
         Runnable check=()->{
             ActorMotionDrop.requireEditable(model);
-            a.check(model,plan);
-            b.check(model,plan);
+            a.check(model,plan,Set.of());
+            b.check(model,plan,Set.of());
         };
         check.run();
         var batch=UUID.randomUUID();

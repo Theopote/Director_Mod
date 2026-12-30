@@ -29,14 +29,14 @@ public record ActorMotionDrop(TimelineModel owner,String id,Object source,float 
     }
 
     static void validateRange(ActorTrack payload,float start,float end) {
-        validateRange(payload,start,end,null);
+        validateRange(payload,start,end,java.util.Set.of());
     }
 
-    private static void validateRange(ActorTrack payload,float start,float end,EntityAnimationClip ignored) {
+    private static void validateRange(ActorTrack payload,float start,float end,java.util.Set<EntityClip> ignored) {
         if (!(start>=0 && end>start && Float.isFinite(end))) throw new IllegalArgumentException("请选择有效的时间范围");
         boolean covered=false;
         for (var item:payload.getClips()) {
-            if (item==ignored || item.isMuted() || item.getStartTime()>=end || item.getEndTime()<=start) continue;
+            if (ignored.contains(item) || item.isMuted() || item.getStartTime()>=end || item.getEndTime()<=start) continue;
             if (item instanceof EntityAnimationClip animation && animation.hasAnimation())
                 throw new IllegalArgumentException("此处已有动画，请移至空闲时段");
             if (item instanceof EntityDespawnClip) throw new IllegalArgumentException("动作跨越了演员退场时刻");
@@ -97,6 +97,11 @@ public record ActorMotionDrop(TimelineModel owner,String id,Object source,float 
     }
 
     static void validateTrack(TimelineModel model,TimelineTrack track,ActorTrack payload,java.util.UUID actorId,float start,float end,EntityAnimationClip ignored) {
+        validateExcluding(model,track,payload,actorId,start,end,ignored==null ? java.util.Set.of() : java.util.Set.of(ignored));
+    }
+
+    static void validateExcluding(TimelineModel model,TimelineTrack track,ActorTrack payload,java.util.UUID actorId,
+                                  float start,float end,java.util.Set<EntityClip> ignored) {
         if (!model.getAllTracks().contains(track) || track.getActorTrackPayload()!=payload ||
                 !Objects.equals(actorId,payload.getActorId()) || track.isLocked() || track.isMuted())
             throw new IllegalArgumentException("演员轨道已锁定、静音或绑定已变化");

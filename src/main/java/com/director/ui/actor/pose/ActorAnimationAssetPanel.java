@@ -126,7 +126,7 @@ public final class ActorAnimationAssetPanel {
     private static final imgui.type.ImInt duetScene=new imgui.type.ImInt();
     private static final imgui.type.ImBoolean duetSwap=new imgui.type.ImBoolean(false),duetGaze=new imgui.type.ImBoolean(true);
     private static final float[] duetSpeed={1},duetPause={.2f};
-    private static UUID partnerTrack;
+    private static UUID partnerTrack,editingDuet,editingLead;
 
     private static void duetControls(TimelineModel model,UUID actorId,boolean readOnly) {
         TimelineTrack first;
@@ -136,6 +136,29 @@ public final class ActorAnimationAssetPanel {
                 t.getActorTrackPayload()!=null && t.getActorTrackPayload().getActorId()!=null &&
                 !actorId.equals(t.getActorTrackPayload().getActorId())).toList();
         if (partners.isEmpty()) { ImGui.textWrapped(label("duet_missing")); return; }
+        var batch=ActorDuetBatch.selected(model,first);
+        if (batch==null || !batch.id().equals(editingDuet) || !first.getId().equals(editingLead)) editingDuet=null;
+        if (batch!=null) {
+            ImGui.textWrapped(label("duet_selected")+" · "+batch.second().getName());
+            ImGui.beginDisabled(readOnly);
+            if (ImGui.button(label("duet_select"),-1,0)) batch.select(model);
+            if (ImGui.button(label("duet_move"),-1,0)) run(()->batch.move(model,model.getCurrentTime()));
+            if (ImGui.button(label("duet_load"),-1,0)) {
+                editingDuet=batch.id();
+                editingLead=first.getId();
+                partnerTrack=batch.second().getId();
+                duetScene.set(batch.scene().ordinal());
+                duetSwap.set(batch.swapped());
+                duetSpeed[0]=Math.clamp(batch.motions().getFirst().getSpeed(),.25f,4);
+                duetPause[0]=Math.clamp(batch.motions().get(1).getStartTime()-batch.motions().getFirst().getEndTime(),0,2);
+            }
+            ImGui.endDisabled();
+        }
+        boolean editing=editingDuet!=null;
+        if (editing) {
+            duetGaze.set(!batch.looks().isEmpty());
+            ImGui.textWrapped(label("duet_retime_hint"));
+        }
         String[] options=new String[partners.size()+1];
         options[0]=label("duet_partner");
         var choice=new imgui.type.ImInt();
@@ -155,19 +178,44 @@ public final class ActorAnimationAssetPanel {
         ImGui.sliderFloat(label("rate")+"##duet",duetSpeed,.25f,4,"%.2fx",imgui.flag.ImGuiSliderFlags.AlwaysClamp);
         ImGui.sliderFloat(label("duet_pause"),duetPause,0,2,"%.2f s",imgui.flag.ImGuiSliderFlags.AlwaysClamp);
         ImGui.checkbox(label("duet_swap"),duetSwap);
+        ImGui.beginDisabled(editing);
         ImGui.checkbox(label("duet_gaze"),duetGaze);
+        ImGui.endDisabled();
+        if (ImGui.button(label("duet_copy"),-1,0)) {
+            var recipe=new ActorDuet.Recipe(ActorDuet.Scene.values()[duetScene.get()],duetSpeed[0],duetPause[0],
+                    duetSwap.get(),duetGaze.get());
+            ImGui.setClipboardText(recipe.encode());
+            setStatus(com.director.ui.feedback.InlineNotice.Level.INFO,label("duet_copied"));
+        }
+        if (!editing && ImGui.button(label("duet_paste"),-1,0)) {
+            try {
+                var recipe=ActorDuet.Recipe.decode(ImGui.getClipboardText());
+                duetScene.set(recipe.scene().ordinal());
+                duetSpeed[0]=recipe.speed();
+                duetPause[0]=recipe.pause();
+                duetSwap.set(recipe.secondFirst());
+                duetGaze.set(recipe.gaze());
+                setStatus(com.director.ui.feedback.InlineNotice.Level.INFO,label("duet_loaded"));
+            } catch (IllegalArgumentException invalid) {
+                setStatus(com.director.ui.feedback.InlineNotice.Level.ERROR,label("duet_invalid"));
+            }
+        }
         ActorDuet.Plan plan;
         try {
-            plan=ActorDuet.plan(ActorDuet.Scene.values()[duetScene.get()],model.getCurrentTime(),
+            plan=ActorDuet.plan(ActorDuet.Scene.values()[duetScene.get()],editing ? batch.start() : model.getCurrentTime(),
                     duetSpeed[0],duetPause[0],duetSwap.get(),duetGaze.get());
         } catch (IllegalArgumentException e) { ImGui.textWrapped(e.getMessage()); return; }
         for (var cue:plan.cues()) ImGui.textUnformatted(String.format(java.util.Locale.ROOT,
                 "%.2f – %.2f s   %s · %s",cue.start(),cue.end(),cue.second()?"B":"A",label("cue_"+cue.motion().getId())));
         ImGui.beginDisabled(readOnly || second==null);
-        boolean add=ImGui.button(label("duet_add"),-1,0);
+        boolean add=ImGui.button(label(editing?"duet_apply":"duet_add"),-1,0);
         ImGui.endDisabled();
+        if (editing && ImGui.button(label("duet_cancel"),-1,0)) editingDuet=null;
         if (add) run(()->{
-            ActorDuet.insert(model,first,second,plan);
+            if (editing) {
+                batch.rearrange(model,second,plan);
+                editingDuet=null;
+            } else ActorDuet.insert(model,first,second,plan);
             ActorAnimationTryOnSession.getInstance().stop();
         });
     }
@@ -450,7 +498,7 @@ public final class ActorAnimationAssetPanel {
         var settings = ActorAnimationAuthoringSettings.getInstance();
         if (ownerModel != model) {
             ownerModel = model;
-            partnerTrack=null;
+            partnerTrack=editingDuet=editingLead=null;
             thumbnails.clear();
             dragging=null;
             shelfView.set(0);
