@@ -1,6 +1,7 @@
 package com.director.ui.actor.pose;
 
 import com.director.actor.animation.AnimationData;
+import com.director.actor.animation.ActorPerformance;
 import com.director.actor.animation.pack.GlobalAnimationPackStore;
 import com.director.actor.animation.asset.AnimationAsset;
 import com.director.actor.animation.asset.AnimationAssetLibrary;
@@ -44,7 +45,8 @@ public final class ActorAnimationAssetPanel {
     private static final ImString packVersion=new ImString("1.0.0",48);
     private static ActorAssetShelf shelf;
 
-    private static final imgui.type.ImInt performanceChoice=new imgui.type.ImInt();
+    private static ActorPerformance performanceChoice=ActorPerformance.GREETING;
+    private static final ImString performanceSearch=new ImString(128);
     private static final float[] magnitude={1}, tempo={1};
     private static final int[] cycles={1};
     private static ActorPackPreview performancePreview;
@@ -65,7 +67,9 @@ public final class ActorAnimationAssetPanel {
 
     private static void loadRecipe(AnimationAsset motion,float speed) {
         var recipe=motion.recipe();
-        performanceChoice.set(recipe.preset().ordinal());
+        performanceSearch.set("");
+        performanceChoice=recipe.preset();
+        soloCards.clear();
         tempo[0]=Math.clamp(speed,.25f,4);
         magnitude[0]=recipe.amplitude();
         cycles[0]=recipe.repeats();
@@ -77,19 +81,31 @@ public final class ActorAnimationAssetPanel {
 
     private static void performanceControls(TimelineModel model,AnimationAssetLibrary library,UUID actorId,
                                             com.director.actor.rig.skeleton.RigDefinition rig,boolean readOnly) {
-        var presets=com.director.actor.animation.ActorPerformance.values();
-        var names=java.util.Arrays.stream(presets).map(p->label("performance_"+p.name().toLowerCase(java.util.Locale.ROOT)))
-                .toArray(String[]::new);
         var target=selectedPerformance(model,actorId,library);
         if (target!=null && ImGui.button(label("load_clip"),-1,0))
             loadRecipe(library.find(target.getAnimationId()).orElseThrow(),target.getSpeed());
         if (selected!=null && selected.recipe()!=null && ImGui.button(label("load_asset"),-1,0))
             loadRecipe(selected,1);
-        soloCards.draw("soloCards",performanceChoice,names,index->PerformanceCards.solo(
-                new com.director.actor.animation.ActorPerformance.Recipe(presets[index],magnitude[0],cycles[0],
+        ImGui.setNextItemWidth(-1);
+        if (ImGui.inputTextWithHint("##performanceSearch",label("performance_search"),performanceSearch))
+            soloCards.clear();
+        if (!performanceSearch.get().isEmpty() && ImGui.smallButton(label("performance_clear"))) {
+            performanceSearch.set("");
+            soloCards.clear();
+        }
+        var presets=PerformanceCards.findSolo(performanceSearch.get(),ActorAnimationAssetPanel::performanceName);
+        if (presets.isEmpty()) {
+            ImGui.textWrapped(label("performance_empty"));
+            return;
+        }
+        var names=presets.stream().map(ActorAnimationAssetPanel::performanceName).toArray(String[]::new);
+        var choice=new imgui.type.ImInt(Math.max(0,presets.indexOf(performanceChoice)));
+        soloCards.draw("soloCards",choice,names,index->PerformanceCards.solo(
+                new ActorPerformance.Recipe(presets.get(index),magnitude[0],cycles[0],
                         mirror.get(),seed[0],fadeIn[0],fadeOut[0]),tempo[0]));
-        int i=performanceChoice.get();
-        var preset=presets[i];
+        int i=choice.get();
+        var preset=presets.get(i);
+        performanceChoice=preset;
         ImGui.sliderFloat(label("rate")+"##performance",tempo,.25f,4,"%.2fx",imgui.flag.ImGuiSliderFlags.AlwaysClamp);
         ImGui.sliderFloat(label("magnitude"),magnitude,.1f,1.5f,"%.2fx",imgui.flag.ImGuiSliderFlags.AlwaysClamp);
         ImGui.sliderInt(label("cycles"),cycles,1,8);
@@ -625,6 +641,7 @@ public final class ActorAnimationAssetPanel {
         if (ownerModel != model) {
             ownerModel = model;
             navigation.reset();
+            performanceSearch.set("");
             soloCards.clear();
             duetCards.clear();
             crowdCards.clear();

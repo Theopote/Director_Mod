@@ -68,6 +68,34 @@ class PerformanceCardsTest {
         checkFrames(demo);
     }
 
+    @Test void soloSearchSupportsDescriptionsAndUnderlyingActions() {
+        java.util.function.Function<ActorPerformance,String> title=p->p==ActorPerformance.WAITING?"等人 · 看手腕、张望、叹气":p.name();
+        assertEquals(List.of(ActorPerformance.WAITING),PerformanceCards.findSolo(" 看手腕 ",title));
+        assertEquals(List.of(ActorPerformance.COUNTER),PerformanceCards.findSolo("JAB",title));
+        assertTrue(PerformanceCards.findSolo("sigh",title).containsAll(
+                List.of(ActorPerformance.WAITING,ActorPerformance.DISAPPOINTED)));
+        assertTrue(PerformanceCards.findSolo("no_such_performance",title).isEmpty());
+        assertEquals(List.of(ActorPerformance.values()),PerformanceCards.findSolo(" ",title));
+    }
+
+    @Test void everySoloCardCanBeProjectedOnTheJointedRig() {
+        for (var preset:ActorPerformance.values()) {
+            var recipe=new ActorPerformance.Recipe(preset,1.5f,2,true,314,.1f,.3f);
+            var demo=PerformanceCards.solo(recipe,1.5f);
+            checkFrames(demo);
+            var tile=new PerformanceCards.Tile();
+            tile.demo=demo;
+            for (int i=0;i<40;i++) {
+                var pose=tile.sample(0,demo.duration()*i/40);
+                for (String bone:List.of("body","head","left_arm","right_arm")) {
+                    assertEquals(1f,pose.localTransform(bone).rotation().lengthSquared(),.0001f,preset.name());
+                }
+                for (String leg:List.of("left_leg","right_leg"))
+                    assertEquals(0,pose.localTransform(leg).rotation().angle(),.001f,preset.name());
+            }
+        }
+    }
+
     @Test void responsiveGridBounds() {
         assertEquals(1,PerformanceCards.columns(60,8,112,6));
         assertEquals(2,PerformanceCards.columns(232,8,112,6));

@@ -16,13 +16,25 @@ public enum ActorPerformance {
     FESTIVAL("wave","cheer"),
     LABOR("hammer","hammer","wipe_brow"),
     DIG("shovel","inspect"),
-    DELIVERY("lift_box","set_down","wipe_brow");
+    DELIVERY("lift_box","set_down","wipe_brow"),
+    WAKE_UP("stretch","breathe"),
+    WAITING("check_wrist","look_around","sigh"),
+    PUZZLED("scratch_head","shrug"),
+    REUNION("welcome","laugh"),
+    DISAPPOINTED("shake_head","dejected","sigh"),
+    PANIC("startle","cower","catch_breath"),
+    GUIDE("beckon","show_way"),
+    SENTRY("halt","salute"),
+    COUNTER("guard","dodge","jab"),
+    RETALIATE("recoil","angry","power_swing");
 
     private static final AnimationLibrary BUILTINS=new AnimationLibrary(true);
     private static final float TRANSITION=.2f;
     private final List<String> steps;
 
     ActorPerformance(String... steps) { this.steps=List.of(steps); }
+
+    public List<String> motionIds() { return steps; }
 
     public record Recipe(ActorPerformance preset,float amplitude,int repeats,boolean mirror,int seed,
                          float fadeIn,float fadeOut) {

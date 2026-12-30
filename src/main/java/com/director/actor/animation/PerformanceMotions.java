@@ -11,6 +11,10 @@ final class PerformanceMotions {
     private static final Set<String> FACE = Set.of(HEAD, BODY);
 
     static void register(AnimationLibrary library) {
+        daily(library);
+        emotions(library);
+        gestures(library);
+        combat(library);
         Pose rest = new Pose();
         Pose open = arms(-1.34f, .29f);
         Pose contact = arms(-1.45f, -.32f);
@@ -73,6 +77,162 @@ final class PerformanceMotions {
         sweep.headYaw = -.2f;
         add(library, "wipe_brow", "Wipe Brow", 1.1f, Set.of(HEAD, BODY, LEFT_ARM),
                 rest, wipe, wipe, sweep, sweep, rest);
+    }
+
+    private static void daily(AnimationLibrary library) {
+        Pose rest = new Pose();
+        Pose inhale = look(.045f, 0, -.07f, 0);
+        inhale.leftArmRoll = .055f;
+        inhale.rightArmRoll = -.055f;
+        add(library, "breathe", "Deep Breath", 3.2f, UPPER, rest, inhale, inhale, rest, rest);
+
+        Pose reach = arms(-2.64f, .29f);
+        reach.headPitch = -.29f;
+        reach.bodyPitch = -.16f;
+        Pose tilt = reach.copy();
+        tilt.bodyRoll = -.18f;
+        Pose other = reach.copy();
+        other.bodyRoll = .18f;
+        Pose halfway = arms(-1.42f, .55f);
+        add(library, "stretch", "Stretch", 2.8f, UPPER,
+                rest, halfway, reach, tilt, reach, other, reach, halfway, rest);
+
+        Pose rub = look(.12f, -.16f, 0, 0);
+        rub.rightArmPitch = -2.54f;
+        rub.rightArmRoll = .21f;
+        Pose scratch = rub.copy();
+        scratch.rightArmPitch = -2.78f;
+        scratch.headYaw = -.07f;
+        add(library, "scratch_head", "Scratch Head", 1.6f, Set.of(HEAD, RIGHT_ARM),
+                rest, raisedHand(-1.4f, -.17f), rub, scratch, rub, scratch, rub, raisedHand(-1.4f, -.17f), rest);
+
+        Pose check = look(.51f, .24f, .14f, .15f);
+        check.leftArmPitch = -1.1f;
+        check.leftArmRoll = -.29f;
+        Pose raise = check.copy();
+        raise.leftArmPitch = -1.29f;
+        raise.headPitch = .38f;
+        add(library, "check_wrist", "Check Wrist", 1.5f, Set.of(HEAD, BODY, LEFT_ARM),
+                rest, check, raise, raise, check, rest);
+
+        Pose tired = look(.31f, 0, .34f, 0);
+        tired.leftArmPitch = tired.rightArmPitch = -.13f;
+        Pose pant = tired.copy();
+        pant.bodyPitch = .24f;
+        pant.headPitch = .19f;
+        add(library, "catch_breath", "Catch Breath", 2f, UPPER, rest, tired, pant, tired, pant, tired, rest);
+    }
+
+    private static void emotions(AnimationLibrary library) {
+        Pose rest = new Pose();
+        Pose laugh = look(-.31f, .09f, -.13f, 0);
+        laugh.rightArmPitch = -.57f;
+        laugh.rightArmRoll = .46f;
+        Pose chuckle = laugh.copy();
+        chuckle.headPitch = .05f;
+        chuckle.bodyPitch = .19f;
+        add(library, "laugh", "Laugh", 1.6f, Set.of(HEAD, BODY, RIGHT_ARM),
+                rest, laugh, chuckle, laugh, chuckle, laugh, rest);
+        Pose slouch = look(.47f, -.07f, .24f, 0);
+        Pose slump = slouch.copy();
+        slump.bodyRoll = .1f;
+        slump.headYaw = .18f;
+        add(library, "dejected", "Hang Head", 2f, FACE, rest, slouch, slouch, slump, slump, rest);
+
+        Pose tense = arms(-.22f, .32f);
+        tense.bodyPitch = .19f;
+        tense.headPitch = -.11f;
+        Pose protest = tense.copy();
+        protest.rightArmPitch = -1.87f;
+        protest.bodyYaw = -.21f;
+        add(library, "angry", "Angry Protest", 1.4f, UPPER, rest, tense, protest, tense, protest, tense, rest);
+
+        Pose cower = arms(-1.97f, -.24f);
+        cower.headPitch = .33f;
+        cower.bodyPitch = .19f;
+        Pose flinch = cower.copy();
+        flinch.bodyRoll = -.14f;
+        flinch.headYaw = .24f;
+        add(library, "cower", "Cower", 1.5f, UPPER, rest, cower, flinch, cower, flinch, cower, rest);
+
+        Pose resolve = look(-.23f, 0, -.14f, 0);
+        Pose release = look(.18f, 0, .12f, 0);
+        add(library, "sigh", "Sigh", 1.9f, FACE, rest, resolve, resolve, release, release, rest);
+    }
+
+    private static void gestures(AnimationLibrary library) {
+        Pose rest = new Pose();
+        Set<String> hand = Set.of(RIGHT_ARM);
+        Pose beckon = raisedHand(-1.43f, -.21f);
+        Pose curl = raisedHand(-2.07f, .08f);
+        add(library, "beckon", "Beckon", 1.4f, hand, rest, beckon, curl, beckon, curl, beckon, rest);
+        Pose stop = raisedHand(-1.67f, -.08f);
+        stop.bodyYaw = .21f;
+        add(library, "halt", "Signal Stop", 1.2f, Set.of(BODY, RIGHT_ARM), rest, stop, stop, stop, rest);
+        Pose salute = raisedHand(-2.42f, .28f);
+        salute.headPitch = -.08f;
+        add(library, "salute", "Salute", 1.5f, Set.of(HEAD, RIGHT_ARM),
+                rest, raisedHand(-1.4f, -.35f), salute, salute, salute, raisedHand(-1.4f, -.35f), rest);
+        Pose welcome = arms(-1.14f, .94f);
+        welcome.bodyPitch = -.12f;
+        welcome.headPitch = -.13f;
+        add(library, "welcome", "Open Arms", 1.7f, UPPER, rest, arms(-.89f, .21f), welcome, welcome, welcome, rest);
+        Pose right = raisedHand(-1.14f, -.97f);
+        right.headYaw = .41f;
+        right.bodyYaw = .24f;
+        add(library, "show_way", "Show the Way", 1.6f, Set.of(HEAD, BODY, RIGHT_ARM),
+                rest, beckon, right, right, right, rest);
+    }
+
+    private static void combat(AnimationLibrary library) {
+        Pose rest = new Pose();
+        Pose guard = arms(-1.57f, -.25f);
+        guard.leftArmPitch = -1.94f;
+        guard.bodyYaw = .27f;
+        guard.headYaw = -.23f;
+        guard.bodyPitch = .16f;
+        Pose brace = guard.copy();
+        brace.bodyPitch = .32f;
+        brace.headPitch = .17f;
+        add(library, "guard", "Guard", 1.2f, UPPER, rest, guard, brace, guard, guard, rest);
+
+        Pose hit = arms(-.47f, .64f);
+        hit.bodyPitch = -.39f;
+        hit.bodyYaw = -.38f;
+        hit.headPitch = -.37f;
+        Pose recover = look(.22f, .08f, .25f, -.14f);
+        add(library, "recoil", "Hit Reaction", .9f, UPPER, rest, hit, hit, recover, recover, rest);
+
+        Pose dodge = look(.1f, -.31f, .27f, .44f);
+        dodge.bodyRoll = -.55f;
+        dodge.leftArmRoll = .51f;
+        dodge.rightArmPitch = -.89f;
+        add(library, "dodge", "Dodge", .85f, UPPER, rest, dodge, dodge, guard, rest);
+
+        Pose wind = raisedHand(-2.26f, -.63f);
+        wind.bodyYaw = -.61f;
+        wind.headYaw = .48f;
+        wind.leftArmPitch = -1.12f;
+        Pose swing = raisedHand(-1.21f, .41f);
+        swing.bodyYaw = .51f;
+        swing.headYaw = -.36f;
+        swing.bodyPitch = .28f;
+        swing.leftArmPitch = .37f;
+        add(library, "power_swing", "Power Swing", 1.3f, UPPER, rest, guard, wind, wind, swing, swing, rest);
+
+        Pose thrust = raisedHand(-1.49f, .08f);
+        thrust.bodyPitch = .17f;
+        thrust.bodyYaw = .42f;
+        thrust.headYaw = -.39f;
+        thrust.leftArmPitch = .26f;
+        add(library, "jab", "Quick Jab", .6f, UPPER, rest, guard, thrust, guard, rest);
+    }
+
+    private static Pose raisedHand(float pitch, float roll) {
+        Pose p = new Pose();
+        p.rightArmPitch = pitch;
+        p.rightArmRoll = roll;
+        return p;
     }
 
     private static Pose look(float pitch, float yaw, float lean, float turn) {

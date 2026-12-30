@@ -29,6 +29,15 @@ final class PerformanceCards {
         }
     }
 
+    static List<ActorPerformance> findSolo(String query, java.util.function.Function<ActorPerformance,String> label) {
+        String needle=query.strip().toLowerCase(Locale.ROOT);
+        if (needle.isEmpty()) return List.of(ActorPerformance.values());
+        return Arrays.stream(ActorPerformance.values()).filter(preset->
+                preset.name().toLowerCase(Locale.ROOT).contains(needle)
+                || label.apply(preset).toLowerCase(Locale.ROOT).contains(needle)
+                || preset.motionIds().stream().anyMatch(id->id.contains(needle))).toList();
+    }
+
     static Demo solo(ActorPerformance.Recipe recipe,float speed) {
         float duration=recipe.duration()/speed;
         return new Demo(1,speed,List.of(new Cue(0,0,duration,recipe,null)),duration);
