@@ -147,7 +147,7 @@ public final class ActorAnimationAssetPanel {
             performancePreview=new ActorPackPreview(List.of(demo));
             performanceKey=key;
         }
-        performancePreview.draw(tempo[0],false,sequence.active());
+        performancePreview.draw(tempo[0],false,sequence.active(),sequence.previewRange(fadeIn[0]));
         ImGui.beginDisabled(readOnly || library.isReadOnlySnapshot());
         boolean save=sequence.active() && ImGui.button(label("sequence_save"),-1,0);
         boolean add=ImGui.button(label("performance_add"),-1,0);

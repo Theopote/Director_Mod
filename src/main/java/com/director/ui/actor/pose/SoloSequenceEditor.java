@@ -24,6 +24,12 @@ final class SoloSequenceEditor {
     private final SequenceHistory history=new SequenceHistory();
     private String issue="";
     private boolean sliding;
+    private final SequenceStrip strip=new SequenceStrip();
+    private final imgui.type.ImBoolean solo=new imgui.type.ImBoolean(false);
+
+    SequenceStrip.Range previewRange(float fadeIn) {
+        return active && solo.get()?SequenceStrip.range(steps,current,fadeIn):null;
+    }
 
     static void move(List<Step> steps,int from,int to) {
         if (from!=to && from>=0 && from<steps.size() && to>=0 && to<steps.size())
@@ -39,6 +45,8 @@ final class SoloSequenceEditor {
     void clear() {
         dragging=null;
         history.reset();
+        strip.reset();
+        solo.set(false);
         issue="";
         steps.clear();
         current=0;
@@ -55,7 +63,7 @@ final class SoloSequenceEditor {
         active=true;
     }
 
-    private static String text(String key) {
+    static String text(String key) {
         return I18n.translate("gui.director.actor.assets.sequence_"+key);
     }
 
@@ -95,6 +103,18 @@ final class SoloSequenceEditor {
         var motions=ActorPerformance.availableMotions();
         String[] labels=motions.stream().map(m->Language.getInstance().get(
                 "gui.director.actor.motion."+m.getId(),m.getName())).toArray(String[]::new);
+        java.util.function.IntFunction<String> stepName=i->{
+            var s=steps.get(i);
+            return s.waiting()?text("wait"):s.embedded()!=null?s.embedded().name():labels[motions.indexOf(s.action())];
+        };
+        ImGui.textWrapped(text("strip"));
+        int selected=strip.draw(steps,current,stepName);
+        sliding=strip.dragging();
+        if (selected!=current) {
+            current=selected;
+            reveal=true;
+        }
+        ImGui.checkbox(text("solo"),solo);
         float height=ImGui.getTextLineHeightWithSpacing()*Math.min(6,steps.size())+6;
         int previous=current,from=-1,to=-1;
         boolean visible=ImGui.beginChild("##sequenceSteps",0,height,true);
@@ -102,7 +122,7 @@ final class SoloSequenceEditor {
             if (visible) for (int i=0;i<steps.size();i++) {
                 var step=steps.get(i);
                 String row=String.format(java.util.Locale.ROOT,"%02d  %s   %.2f s",i+1,
-                        step.waiting()?text("wait"):step.embedded()!=null?step.embedded().name():labels[motions.indexOf(step.action())],step.duration()+step.hold());
+                        stepName.apply(i),step.duration()+step.hold());
                 if (ImGui.selectable(row+"###step"+i,i==current)) current=i;
                 if (ImGui.beginDragDropSource()) {
                     try {

@@ -11,7 +11,9 @@ final class ActorPackPreview {
     private final List<AnimationAsset> motions;
     private final String[] names;
     private final ImInt choice=new ImInt();
-    private int selected=-1, tick=-1;
+    private int selected=-1;
+    private float sampled=Float.NaN;
+    private SequenceStrip.Range range;
     private double start;
     private boolean paused;
     private float cursor;
@@ -22,11 +24,19 @@ final class ActorPackPreview {
         names=motions.stream().map(m -> m.name()+" · "+m.id()).toArray(String[]::new);
     }
 
+    static float sampleTime(double elapsed,float speed,float offset,float length,boolean paused,float cursor) {
+        // Quantize the clock before looping so sub-frame steps do not freeze at their first pose.
+        double local=paused?cursor:(Math.floor(elapsed*12)/12d)%length;
+        return offset+(float)local*speed;
+    }
+
     void draw() { draw(1,true); }
 
     void draw(float speed,boolean selector) { draw(speed,selector,false); }
 
-    void draw(float speed,boolean selector,boolean controls) {
+    void draw(float speed,boolean selector,boolean controls) { draw(speed,selector,controls,null); }
+
+    void draw(float speed,boolean selector,boolean controls,SequenceStrip.Range nextRange) {
         if (motions.isEmpty()) return;
         if (selector) {
             ImGui.setNextItemWidth(-1);
@@ -34,13 +44,18 @@ final class ActorPackPreview {
         }
         var motion=motions.get(choice.get());
         double now=ImGui.getTime();
-        if (selected!=choice.get()) {
+        if (selected!=choice.get() || !java.util.Objects.equals(range,nextRange)) {
+            range=nextRange;
+            paused=false;
+            cursor=0;
             selected=choice.get();
             start=now;
-            tick=-1;
+            sampled=Float.NaN;
         }
-        float length=motion.duration()/speed;
-        if (controls && length>0) {
+        float offset=range==null?0:range.start();
+        float length=((range==null?motion.duration():range.end())-offset)/speed;
+        if (!(length>0)) return;
+        if (controls) {
             if (!paused) cursor=(float)((now-start)%length);
             String key=paused?"sequence_play":"sequence_pause";
             if (ImGui.smallButton(net.minecraft.client.resource.language.I18n.translate("gui.director.actor.assets."+key))) {
@@ -60,17 +75,18 @@ final class ActorPackPreview {
         float x=ImGui.getCursorScreenPosX(), y=ImGui.getCursorScreenPosY();
         ImGui.dummy(size,size);
         if (!ImGui.isItemVisible()) return;
-        int next=paused?Float.floatToIntBits(-cursor):(int)((now-start)*12);
-        if (tick!=next) {
-            tick=next;
+        float next=sampleTime(Math.max(0,now-start),speed,offset,length,paused,cursor);
+        if (sampled!=next) {
+            sampled=next;
             try {
-                frame=ActorMotionThumbnail.project(motion.sampleScaled(paused?cursor:tick/12f,speed,paused?AnimationLoopMode.ONCE:AnimationLoopMode.LOOP));
+                frame=ActorMotionThumbnail.project(motion.sample(next,AnimationLoopMode.ONCE));
             } catch (RuntimeException invalid) {
                 frame=ActorMotionThumbnail.project(null);
             }
         }
         ActorMotionThumbnail.drawFrame(frame,x,y,size);
         ImGui.sameLine();
-        ImGui.textWrapped(motion.rigId()+" · "+String.format(java.util.Locale.ROOT,"%.2f s",motion.duration()/speed));
+        String title=range==null?motion.rigId():SoloSequenceEditor.text("solo");
+        ImGui.textWrapped(title+" · "+String.format(java.util.Locale.ROOT,"%.2f s",length));
     }
 }
