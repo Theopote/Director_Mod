@@ -540,8 +540,16 @@ public final class TimelineClipDragHandler {
             if (handle.clip instanceof com.director.timeline.model.entity.EntityTimelineClip entity
                     && (entity.getEntityClip() instanceof com.director.timeline.model.entity.EntitySpawnClip
                         || entity.getEntityClip() instanceof com.director.timeline.model.entity.EntityAnimationClip)) {
-                snappedStart=Math.max(snappedStart,handle.clip.getStartTime()-entity.getEntityClip().getSourceOffset());
-                entity.trimTimeRange(snappedStart,originalEnd);
+                float minTrimStart = handle.clip.getStartTime() - entity.getEntityClip().getSourceOffset();
+                if (snappedStart >= minTrimStart - 1e-5f) {
+                    entity.trimTimeRange(Math.max(snappedStart, minTrimStart), originalEnd);
+                } else if (entity.getEntityClip() instanceof com.director.timeline.model.entity.EntitySpawnClip spawn) {
+                    // Extending an actor Spawn clip earlier than its current start (sourceOffset==0)
+                    // should move the spawn start earlier cleanly instead of blocking the left edge.
+                    spawn.restoreSourceRange(snappedStart, originalEnd, 0f, null);
+                } else {
+                    entity.trimTimeRange(minTrimStart, originalEnd);
+                }
             } else handle.clip.setStartTime(snappedStart);
         } else {
             float candidateEnd = Math.max(originalStart + minLength, originalEnd + delta);

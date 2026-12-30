@@ -87,10 +87,17 @@ public class ResizeClipCommand extends BaseTimelineCommand {
                         clip, oldStartTime, oldEndTime, newStartTime, newEndTime);
             }
             if (clip instanceof com.director.timeline.model.entity.EntityTimelineClip entity
-                    && oldStartTime!=newStartTime && (entity.getEntityClip() instanceof com.director.timeline.model.entity.EntitySpawnClip
-                    || entity.getEntityClip() instanceof com.director.timeline.model.entity.EntityAnimationClip))
-                entity.trimTimeRange(newStartTime,newEndTime);
-            else clip.setTimeRange(newStartTime, newEndTime);
+                    && oldStartTime != newStartTime && (entity.getEntityClip() instanceof com.director.timeline.model.entity.EntitySpawnClip
+                    || entity.getEntityClip() instanceof com.director.timeline.model.entity.EntityAnimationClip)) {
+                float minTrimStart = oldStartTime - entity.getEntityClip().getSourceOffset();
+                if (newStartTime >= minTrimStart - 1e-5f) {
+                    entity.trimTimeRange(Math.max(newStartTime, minTrimStart), newEndTime);
+                } else if (entity.getEntityClip() instanceof com.director.timeline.model.entity.EntitySpawnClip spawn) {
+                    spawn.restoreSourceRange(newStartTime, newEndTime, 0f, null);
+                } else {
+                    entity.trimTimeRange(minTrimStart, newEndTime);
+                }
+            } else clip.setTimeRange(newStartTime, newEndTime);
             newState = clip.snapshot();
         } else {
             clip.restoreStateFrom(newState);
