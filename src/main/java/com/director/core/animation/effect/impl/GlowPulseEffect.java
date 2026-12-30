@@ -65,18 +65,24 @@ public class GlowPulseEffect implements IBlockEffect {
         int base = (int) Math.round((2.0 + 5.0 * pulse) * intensity);
         int count = Math.clamp(Math.max(1, Math.min(base, 12)), 0, 40);
 
+        if (!com.director.core.animation.effect.BlockParticleBudget.canAcquire(world)) {
+            com.director.client.debug.DirectorPerformanceDiagnostics.get().recordEffectBudgetFastSkip();
+            return;
+        }
+
         MinecraftClient client = MinecraftClient.getInstance();
         if (client == null || client.particleManager == null) {
             return;
         }
         ParticleManager particleManager = client.particleManager;
 
-        Random deterministicRandom = EffectPositionResolver.deterministicRandom(pos, t, inst);
+        Random deterministicRandom = EffectPositionResolver.reusableDeterministicRandom(pos, t, inst);
         var center = EffectPositionResolver.resolveBlockCenter(snapshot);
         double cx = center.x;
         double cy = center.y;
         double cz = center.z;
 
+        boolean exhausted = false;
         for (int i = 0; i < count; i++) {
             double ox = cx + (deterministicRandom.nextDouble() - 0.5) * radius * 2.0;
             double oy = cy + (deterministicRandom.nextDouble() - 0.5) * radius * 1.2;
@@ -87,17 +93,24 @@ public class GlowPulseEffect implements IBlockEffect {
             double vz = (deterministicRandom.nextDouble() - 0.5) * 0.01;
 
             // ✅ 修复：使用 TOTEM_OF_UNDYING 粒子来模拟脉冲发光效果（绿色发光粒子，更适合脉冲效果）
-            if (com.director.core.animation.effect.BlockParticleBudget.acquire(world)) particleManager.addParticle(ParticleTypes.TOTEM_OF_UNDYING, ox, oy, oz, vx, vy, vz);
+            if (!com.director.core.animation.effect.BlockParticleBudget.acquire(world)) {
+                exhausted = true;
+                break;
+            }
+            particleManager.addParticle(ParticleTypes.TOTEM_OF_UNDYING, ox, oy, oz, vx, vy, vz);
         }
 
         // 额外雾化：非常克制
-        if (cloud && pulse > 0.55) {
+        if (!exhausted && cloud && pulse > 0.55) {
             int cloudCount = Math.max(0, Math.min(1, Math.round(intensity)));
             for (int i = 0; i < cloudCount; i++) {
                 double ox = cx + (deterministicRandom.nextDouble() - 0.5) * 0.3;
                 double oy = cy + (deterministicRandom.nextDouble() - 0.5) * 0.3;
                 double oz = cz + (deterministicRandom.nextDouble() - 0.5) * 0.3;
-                if (com.director.core.animation.effect.BlockParticleBudget.acquire(world)) particleManager.addParticle(ParticleTypes.CLOUD, ox, oy, oz, 0.0, 0.0, 0.0);
+                if (!com.director.core.animation.effect.BlockParticleBudget.acquire(world)) {
+                    break;
+                }
+                particleManager.addParticle(ParticleTypes.CLOUD, ox, oy, oz, 0.0, 0.0, 0.0);
             }
         }
     }

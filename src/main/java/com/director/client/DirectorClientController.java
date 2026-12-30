@@ -85,6 +85,7 @@ public class DirectorClientController {
         com.director.client.camera.CameraDepthOfField.requestCloseOnRenderThread(client);
         com.director.ui.util.EffectClipboardManager.clear();
         com.director.ui.properties.adapters.TimelineClipEditSession.cancelAllPending();
+        com.director.client.debug.DirectorPerformanceDiagnostics.get().setEnabled(false);
         DirectorModeSession.CleanupAttempt attempt = session.beginForceDeactivate();
         if (!attempt.shouldRun()) {
             return;

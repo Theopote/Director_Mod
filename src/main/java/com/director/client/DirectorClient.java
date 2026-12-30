@@ -529,6 +529,7 @@ public class DirectorClient implements ClientModInitializer {
         com.director.ui.commands.impl.ProjectCommandsImpl.clearActiveProjectArchive();
         com.director.ui.util.EffectClipboardManager.clear();
         com.director.ui.properties.adapters.TimelineClipEditSession.cancelAllPending();
+        com.director.client.debug.DirectorPerformanceDiagnostics.get().setEnabled(false);
         try {
             com.director.ui.timeline.playback.PlaybackOrchestrator.get().bindModel(null);
         } catch (Exception e) {

@@ -72,6 +72,17 @@ public class DustBurstEffect implements IBlockEffect {
             return;
         }
 
+        if (!com.director.core.animation.effect.BlockParticleBudget.canAcquire(world)) {
+            com.director.client.debug.DirectorPerformanceDiagnostics.get().recordEffectBudgetFastSkip();
+            return;
+        }
+
+        MinecraftClient client = MinecraftClient.getInstance();
+        if (client == null || client.particleManager == null) {
+            return;
+        }
+        ParticleManager particleManager = client.particleManager;
+
         // 使用方块本身材质的粒子效果，如果取不到就退回 POOF
         ParticleEffect effect;
         try {
@@ -82,13 +93,7 @@ public class DustBurstEffect implements IBlockEffect {
             effect = ParticleTypes.POOF;
         }
 
-        MinecraftClient client = MinecraftClient.getInstance();
-        if (client == null || client.particleManager == null) {
-            return;
-        }
-        ParticleManager particleManager = client.particleManager;
-
-        Random deterministicRandom = EffectPositionResolver.deterministicRandom(pos, t, inst);
+        Random deterministicRandom = EffectPositionResolver.reusableDeterministicRandom(pos, t, inst);
         var base = EffectPositionResolver.resolveBlockBase(snapshot, 0.01);
         double baseX = base.x;
         double baseY = base.y;
@@ -106,7 +111,10 @@ public class DustBurstEffect implements IBlockEffect {
             double vy = 0.1 + deterministicRandom.nextDouble() * 0.1;
             double vz = (oz - baseZ) * 0.15;
 
-            if (com.director.core.animation.effect.BlockParticleBudget.acquire(world)) particleManager.addParticle(effect, ox, oy, oz, vx, vy, vz);
+            if (!com.director.core.animation.effect.BlockParticleBudget.acquire(world)) {
+                break;
+            }
+            particleManager.addParticle(effect, ox, oy, oz, vx, vy, vz);
         }
     }
 

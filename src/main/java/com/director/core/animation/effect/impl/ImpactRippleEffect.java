@@ -57,12 +57,17 @@ public class ImpactRippleEffect implements IBlockEffect {
         if (count <= 0)
             return;
 
+        if (!com.director.core.animation.effect.BlockParticleBudget.canAcquire(world)) {
+            com.director.client.debug.DirectorPerformanceDiagnostics.get().recordEffectBudgetFastSkip();
+            return;
+        }
+
         MinecraftClient client = MinecraftClient.getInstance();
         if (client == null || client.particleManager == null)
             return;
         ParticleManager particleManager = client.particleManager;
 
-        Random deterministicRandom = EffectPositionResolver.deterministicRandom(pos, t, inst);
+        Random deterministicRandom = EffectPositionResolver.reusableDeterministicRandom(pos, t, inst);
         var base = EffectPositionResolver.resolveBlockBase(snapshot, heightOffset);
         double cx = base.x;
         double cy = base.y;
@@ -82,7 +87,10 @@ public class ImpactRippleEffect implements IBlockEffect {
             double vz = Math.sin(angle) * (burst ? radius * .15 : .01);
             double vy = 0.01;
 
-            if (com.director.core.animation.effect.BlockParticleBudget.acquire(world)) particleManager.addParticle(ParticleTypes.CLOUD, ox, cy, oz, vx, vy, vz);
+            if (!com.director.core.animation.effect.BlockParticleBudget.acquire(world)) {
+                break;
+            }
+            particleManager.addParticle(ParticleTypes.CLOUD, ox, cy, oz, vx, vy, vz);
         }
     }
 

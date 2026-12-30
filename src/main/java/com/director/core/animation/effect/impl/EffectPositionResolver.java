@@ -25,6 +25,8 @@ import java.util.UUID;
  */
 public final class EffectPositionResolver {
 
+    private static final ThreadLocal<Random> REUSABLE_RANDOM = ThreadLocal.withInitial(() -> new Random(0L));
+
     private EffectPositionResolver() {}
 
     /**
@@ -109,5 +111,16 @@ public final class EffectPositionResolver {
      */
     public static Random deterministicRandom(BlockPos pos, float t, EffectInstance instance) {
         return new Random(deterministicSeed(pos, t, instance));
+    }
+
+    /**
+     * Returns a thread-local {@link Random} re-seeded with {@link #deterministicSeed(BlockPos, float, EffectInstance)}.
+     * Produces the exact same bit-for-bit sequence as {@link #deterministicRandom(BlockPos, float, EffectInstance)}
+     * without per-block heap allocation (for synchronous single-effect render calls only).
+     */
+    public static Random reusableDeterministicRandom(BlockPos pos, float t, EffectInstance instance) {
+        Random rng = REUSABLE_RANDOM.get();
+        rng.setSeed(deterministicSeed(pos, t, instance));
+        return rng;
     }
 }

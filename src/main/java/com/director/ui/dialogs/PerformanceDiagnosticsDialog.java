@@ -83,12 +83,15 @@ public final class PerformanceDiagnosticsDialog {
                         s.particleRequested(),
                         DirectorI18n.translate("gui.director.perf.accepted"), s.particleAccepted(),
                         DirectorI18n.translate("gui.director.perf.rejected"), s.particleRejected()));
+                ImGui.text(String.format(Locale.ROOT,
+                        "Effects: exec=%d | fastSkip=%d",
+                        s.effectExecutions(), s.effectBudgetFastSkips()));
                 ImGui.separator();
 
                 ImGui.text(DirectorI18n.translate("gui.director.perf.cpu_header"));
                 ImGui.text(String.format(Locale.ROOT,
-                        "Actor %.2f ms | Light %.2f ms | UI %.2f ms",
-                        s.actorSampleMs(), s.lightSampleMs(), s.uiMs()));
+                        "Actor %.2f ms | Light %.2f ms | Effects %.2f ms",
+                        s.actorSampleMs(), s.lightSampleMs(), s.effectsMs()));
                 ImGui.separator();
 
                 ImGui.text(DirectorI18n.translate("gui.director.perf.resources_header"));

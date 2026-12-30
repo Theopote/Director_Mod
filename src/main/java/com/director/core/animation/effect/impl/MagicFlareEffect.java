@@ -60,13 +60,18 @@ public class MagicFlareEffect implements IBlockEffect {
         // 轻量：每帧只刷少量粒子（连续触发也不会炸）
         int count = Math.clamp(Math.max(1, Math.min(3, (int) Math.ceil(1.5f * intensity))), 0, 40);
 
+        if (!com.director.core.animation.effect.BlockParticleBudget.canAcquire(world)) {
+            com.director.client.debug.DirectorPerformanceDiagnostics.get().recordEffectBudgetFastSkip();
+            return;
+        }
+
         MinecraftClient client = MinecraftClient.getInstance();
         if (client == null || client.particleManager == null) {
             return;
         }
         ParticleManager particleManager = client.particleManager;
 
-        Random deterministicRandom = EffectPositionResolver.deterministicRandom(pos, t, inst);
+        Random deterministicRandom = EffectPositionResolver.reusableDeterministicRandom(pos, t, inst);
         var center = EffectPositionResolver.resolveBlockCenter(snapshot);
         double cx = center.x;
         double cy = center.y;
@@ -90,7 +95,10 @@ public class MagicFlareEffect implements IBlockEffect {
             double vy = 0.01 + deterministicRandom.nextDouble() * 0.01;
 
             // ✅ 修复：使用 ENCHANT 粒子来模拟魔法光焰效果（紫色魔法粒子）
-            if (com.director.core.animation.effect.BlockParticleBudget.acquire(world)) particleManager.addParticle(ParticleTypes.ENCHANT, ox, oy, oz, vx, vy, vz);
+            if (!com.director.core.animation.effect.BlockParticleBudget.acquire(world)) {
+                break;
+            }
+            particleManager.addParticle(ParticleTypes.ENCHANT, ox, oy, oz, vx, vy, vz);
         }
     }
 

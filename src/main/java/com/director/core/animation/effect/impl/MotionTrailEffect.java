@@ -44,20 +44,25 @@ public class MotionTrailEffect implements IBlockEffect {
         if (!snapshot.isVisible() || snapshot.getAlpha() < 0.1f)
             return;
 
-        Random deterministicRandom = EffectPositionResolver.deterministicRandom(snapshot.getPos(), t, inst);
-        var center = EffectPositionResolver.resolveBlockCenter(snapshot);
-        double worldX = center.x;
-        double worldY = center.y;
-        double worldZ = center.z;
-
         int count = Math.clamp((int) (3 * intensity * density), 0, 12);
         if (count <= 0)
             return;
+
+        if (!com.director.core.animation.effect.BlockParticleBudget.canAcquire(world)) {
+            com.director.client.debug.DirectorPerformanceDiagnostics.get().recordEffectBudgetFastSkip();
+            return;
+        }
 
         MinecraftClient client = MinecraftClient.getInstance();
         if (client == null || client.particleManager == null)
             return;
         ParticleManager particleManager = client.particleManager;
+
+        Random deterministicRandom = EffectPositionResolver.reusableDeterministicRandom(snapshot.getPos(), t, inst);
+        var center = EffectPositionResolver.resolveBlockCenter(snapshot);
+        double worldX = center.x;
+        double worldY = center.y;
+        double worldZ = center.z;
 
         for (int i = 0; i < count; i++) {
             // 在中心附近随机偏移
@@ -70,9 +75,15 @@ public class MotionTrailEffect implements IBlockEffect {
             double vy = (deterministicRandom.nextDouble() - 0.5) * 0.02;
             double vz = (deterministicRandom.nextDouble() - 0.5) * 0.02;
 
-            if (com.director.core.animation.effect.BlockParticleBudget.acquire(world)) particleManager.addParticle(ParticleTypes.ELECTRIC_SPARK, ox, oy, oz, vx, vy, vz);
+            if (!com.director.core.animation.effect.BlockParticleBudget.acquire(world)) {
+                break;
+            }
+            particleManager.addParticle(ParticleTypes.ELECTRIC_SPARK, ox, oy, oz, vx, vy, vz);
             if (deterministicRandom.nextDouble() < 0.3) {
-                if (com.director.core.animation.effect.BlockParticleBudget.acquire(world)) particleManager.addParticle(ParticleTypes.ASH, ox, oy, oz, 0, 0.01, 0);
+                if (!com.director.core.animation.effect.BlockParticleBudget.acquire(world)) {
+                    break;
+                }
+                particleManager.addParticle(ParticleTypes.ASH, ox, oy, oz, 0, 0.01, 0);
             }
         }
     }

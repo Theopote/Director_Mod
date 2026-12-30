@@ -43,6 +43,8 @@ public final class DirectorPerformanceDiagnostics {
             long particleRequested,
             long particleAccepted,
             long particleRejected,
+            long effectExecutions,
+            long effectBudgetFastSkips,
             double containerSampleMs,
             double actorSampleMs,
             double lightSampleMs,
@@ -70,10 +72,15 @@ public final class DirectorPerformanceDiagnostics {
     private final AtomicInteger sampledBlocks = new AtomicInteger();
     private final AtomicInteger virtualBlocks = new AtomicInteger();
 
-    // Particle budget counters
+    // Particle budget counters (per-particle unit)
     private final AtomicLong particleRequested = new AtomicLong();
     private final AtomicLong particleAccepted = new AtomicLong();
     private final AtomicLong particleRejected = new AtomicLong();
+
+    // Emitter-level effect execution & fast-skip counters (distinct unit from per-particle counters)
+    private final AtomicLong effectExecutions = new AtomicLong();
+    private final AtomicLong effectBudgetFastSkips = new AtomicLong();
+    private final AtomicLong frameEffectsAccumNanos = new AtomicLong();
 
     // CPU section timings (nanoseconds, last recorded frame)
     private volatile long containerSampleNanos;
@@ -114,6 +121,7 @@ public final class DirectorPerformanceDiagnostics {
         long prev = lastFrameTimestampNanos;
         lastFrameTimestampNanos = now;
         if (prev > 0L && now > prev) {
+            effectsNanos = frameEffectsAccumNanos.getAndSet(0L);
             recordFrameNanos(now - prev);
         }
     }
@@ -153,6 +161,23 @@ public final class DirectorPerformanceDiagnostics {
         containerSampleNanos = Math.max(0L, sampleNanos);
     }
 
+    public void recordEffectExecution(long nanos) {
+        if (!enabled) {
+            return;
+        }
+        effectExecutions.incrementAndGet();
+        if (nanos > 0L) {
+            frameEffectsAccumNanos.addAndGet(nanos);
+        }
+    }
+
+    public void recordEffectBudgetFastSkip() {
+        if (!enabled) {
+            return;
+        }
+        effectBudgetFastSkips.incrementAndGet();
+    }
+
     public void recordEffectsNanos(long nanos) {
         if (!enabled) return;
         effectsNanos = Math.max(0L, nanos);
@@ -188,6 +213,9 @@ public final class DirectorPerformanceDiagnostics {
         particleRequested.set(0);
         particleAccepted.set(0);
         particleRejected.set(0);
+        effectExecutions.set(0);
+        effectBudgetFastSkips.set(0);
+        frameEffectsAccumNanos.set(0);
         containerSampleNanos = 0L;
         effectsNanos = 0L;
         cameraSampleNanos = 0L;
@@ -247,6 +275,8 @@ public final class DirectorPerformanceDiagnostics {
                 particleRequested.get(),
                 particleAccepted.get(),
                 particleRejected.get(),
+                effectExecutions.get(),
+                effectBudgetFastSkips.get(),
                 containerSampleNanos / 1_000_000.0,
                 actorMs,
                 lightDiag.sampleMillis(),

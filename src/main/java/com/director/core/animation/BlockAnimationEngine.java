@@ -49,6 +49,7 @@ public final class BlockAnimationEngine {
 
     private static final ThreadLocal<Random> SEED_SOURCE = ThreadLocal.withInitial(() -> Random.create(0L));
     private static final ThreadLocal<java.util.Random> TRANSFORM_RANDOM = ThreadLocal.withInitial(() -> new java.util.Random(0L));
+    private static final ThreadLocal<java.util.Random> EFFECT_RANDOM = ThreadLocal.withInitial(() -> new java.util.Random(0L));
 
     private static final Logger LOGGER = LoggerFactory.getLogger(BlockAnimationEngine.class);
 
@@ -69,32 +70,109 @@ public final class BlockAnimationEngine {
             boolean initialized;
         }
 
-        // ✅ 修复：使用 ConcurrentHashMap 保证线程安全
-        private static final java.util.concurrent.ConcurrentHashMap<Key, State> STATES = new java.util.concurrent.ConcurrentHashMap<>();
-        private static volatile float lastCleanupNow = Float.NEGATIVE_INFINITY;
+        private static final class EffectBucket {
+            final it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap<State> byPos =
+                    new it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap<>();
 
-        private record Key(Object scope, long posLong, java.util.UUID effectId) {
+            synchronized State getOrCreate(long posLong, float now) {
+                State s = byPos.get(posLong);
+                if (s == null) {
+                    s = new State();
+                    s.initialized = false;
+                    s.lastTRaw = 0.0f;
+                    s.lastSeenNow = now;
+                    byPos.put(posLong, s);
+                } else {
+                    s.lastSeenNow = now;
+                }
+                return s;
+            }
+
+            synchronized State peek(long posLong) {
+                return byPos.get(posLong);
+            }
+
+            synchronized boolean pruneExpired(float expireBefore) {
+                var it = byPos.long2ObjectEntrySet().fastIterator();
+                while (it.hasNext()) {
+                    var entry = it.next();
+                    State s = entry.getValue();
+                    if (s == null || s.lastSeenNow < expireBefore) {
+                        it.remove();
+                    }
+                }
+                return byPos.isEmpty();
+            }
         }
 
-        static State get(Object scope, long posLong, java.util.UUID effectId, float now) {
-            Key k = new Key(scope, posLong, effectId);
-            State s = STATES.get(k);
-            if (s == null) {
-                s = new State();
-                s.initialized = false;
-                s.lastTRaw = 0.0f;
-                s.lastSeenNow = now;
-                STATES.put(k, s);
-            } else {
-                s.lastSeenNow = now;
+        // Phase 2.10-G.1 (G0-P3-01): 3-level collision-free lookup (scope -> effectId -> primitive long pos)
+        // eliminates per-block Key record and boxed Long allocations on ONE_SHOT lookups.
+        private static final java.util.concurrent.ConcurrentHashMap<Object, java.util.concurrent.ConcurrentHashMap<java.util.UUID, EffectBucket>> SCOPES =
+                new java.util.concurrent.ConcurrentHashMap<>();
+        private static volatile float lastCleanupNow = Float.NEGATIVE_INFINITY;
+
+        /**
+         * Read-only flat view over {@link #SCOPES} kept strictly for backward compatibility with
+         * existing reflection-based audit tests. Never read on hot runtime paths.
+         */
+        @SuppressWarnings("unused")
+        private static final Map<Object, State> STATES = new java.util.AbstractMap<>() {
+            private record ViewKey(Object scope, long posLong, java.util.UUID effectId) {}
+
+            @Override
+            public java.util.Set<Entry<Object, State>> entrySet() {
+                java.util.LinkedHashSet<Entry<Object, State>> entries = new java.util.LinkedHashSet<>();
+                for (var scopeEntry : SCOPES.entrySet()) {
+                    var effects = scopeEntry.getValue();
+                    if (effects == null) continue;
+                    for (var effEntry : effects.entrySet()) {
+                        EffectBucket bucket = effEntry.getValue();
+                        if (bucket == null) continue;
+                        synchronized (bucket) {
+                            for (var posEntry : bucket.byPos.long2ObjectEntrySet()) {
+                                entries.add(new SimpleImmutableEntry<>(
+                                        new ViewKey(scopeEntry.getKey(), posEntry.getLongKey(), effEntry.getKey()),
+                                        posEntry.getValue()));
+                            }
+                        }
+                    }
+                }
+                return java.util.Collections.unmodifiableSet(entries);
             }
-            // 简单清理：每 2s 扫一次，移除 10s 没见到的 key
+        };
+
+        static State get(Object scope, long posLong, java.util.UUID effectId, float now) {
+            if (scope == null || effectId == null) {
+                return null;
+            }
+            var byEffect = SCOPES.computeIfAbsent(scope, k -> new java.util.concurrent.ConcurrentHashMap<>());
+            var bucket = byEffect.computeIfAbsent(effectId, k -> new EffectBucket());
+            State s = bucket.getOrCreate(posLong, now);
+            // 简单清理：每 2s 扫一次，移除 10s 没见到的条目并回收空桶
             if (now - lastCleanupNow > 2.0f) {
                 lastCleanupNow = now;
                 float expire = now - 10.0f;
-                STATES.entrySet().removeIf(e -> e.getValue() == null || e.getValue().lastSeenNow < expire);
+                SCOPES.entrySet().removeIf(scopeEntry -> {
+                    var effects = scopeEntry.getValue();
+                    if (effects == null) return true;
+                    effects.entrySet().removeIf(effEntry -> effEntry.getValue() == null || effEntry.getValue().pruneExpired(expire));
+                    return effects.isEmpty();
+                });
             }
             return s;
+        }
+
+        static State peek(Object scope, long posLong, java.util.UUID effectId) {
+            if (scope == null || effectId == null) return null;
+            var byEffect = SCOPES.get(scope);
+            if (byEffect == null) return null;
+            var bucket = byEffect.get(effectId);
+            return bucket == null ? null : bucket.peek(posLong);
+        }
+
+        static void clear() {
+            SCOPES.clear();
+            lastCleanupNow = Float.NEGATIVE_INFINITY;
         }
     }
 
@@ -120,7 +198,7 @@ public final class BlockAnimationEngine {
         for (var effect : config.getEffects()) {
             if (effect == null || !effect.isEnabled()
                     || effect.getTriggerMode() != EffectInstance.TriggerMode.ONE_SHOT) continue;
-            var state = EffectRuntimeGate.STATES.get(new EffectRuntimeGate.Key(config.effectScope(), posLong, effect.getId()));
+            var state = EffectRuntimeGate.peek(config.effectScope(), posLong, effect.getId());
             if (state == null || !state.initialized) return false;
         }
         return true;
@@ -128,8 +206,7 @@ public final class BlockAnimationEngine {
 
     /** Clear frame-dependent effects when switching projects, seeking backward or restarting playback. */
     public static void resetEffects() {
-        EffectRuntimeGate.STATES.clear();
-        EffectRuntimeGate.lastCleanupNow = Float.NEGATIVE_INFINITY;
+        EffectRuntimeGate.clear();
     }
 
     /**
@@ -623,7 +700,14 @@ public final class BlockAnimationEngine {
             }
 
             try {
-                renderer.render(effectImpl, snapshot, effectT, inst, randomSeed);
+                var diag = com.director.client.debug.DirectorPerformanceDiagnostics.get();
+                if (diag.isEnabled()) {
+                    long startNs = System.nanoTime();
+                    renderer.render(effectImpl, snapshot, effectT, inst, randomSeed);
+                    diag.recordEffectExecution(System.nanoTime() - startNs);
+                } else {
+                    renderer.render(effectImpl, snapshot, effectT, inst, randomSeed);
+                }
             } catch (Exception e) {
                 LOGGER.error("应用特效失败: type={} pos={} err={}",
                         inst.getType(),
@@ -635,8 +719,10 @@ public final class BlockAnimationEngine {
     private static void renderLiveEffect(IBlockEffect effect, BlockAnimationSnapshot snapshot,
                                          float progress, EffectInstance instance, long seed) {
         var client = MinecraftClient.getInstance();
-        if (client != null && client.world != null && snapshot != null)
-            effect.render(client.world, snapshot, progress, instance,
-                    new java.util.Random(seed ^ instance.getId().getLeastSignificantBits()));
+        if (client != null && client.world != null && snapshot != null) {
+            java.util.Random rng = EFFECT_RANDOM.get();
+            rng.setSeed(seed ^ instance.getId().getLeastSignificantBits());
+            effect.render(client.world, snapshot, progress, instance, rng);
+        }
     }
 }

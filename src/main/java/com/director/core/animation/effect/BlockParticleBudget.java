@@ -19,6 +19,15 @@ public final class BlockParticleBudget {
     public static final int LIMIT = 2048;
     public static final double WINDOW_SECONDS = 0.05d;
 
+    /** Non-consuming availability status for fast-path effect skipping (Phase 2.10-G.1). */
+    public enum Availability {
+        AVAILABLE,
+        EMITTER_EXHAUSTED,
+        GLOBAL_EXHAUSTED,
+        AUXILIARY_PASS,
+        UNAVAILABLE
+    }
+
     private static final class BudgetState {
         WeakReference<Object> world = new WeakReference<>(null);
         long window = Long.MIN_VALUE;
@@ -38,6 +47,23 @@ public final class BlockParticleBudget {
             waveShare = 0;
             emitterUsed = 0;
             waveEmitters = 1;
+        }
+
+        Availability checkAvailability(Object current, long currentWindow) {
+            if (current == null) {
+                return Availability.UNAVAILABLE;
+            }
+            // A new world or rolled-over window will reset used/emitterUsed on the next acquire().
+            if (!initialized || current != world.get() || window != currentWindow) {
+                return Availability.AVAILABLE;
+            }
+            if (used >= LIMIT) {
+                return Availability.GLOBAL_EXHAUSTED;
+            }
+            if (wave && emitterUsed >= waveShare) {
+                return Availability.EMITTER_EXHAUSTED;
+            }
+            return Availability.AVAILABLE;
         }
 
         boolean acquire(Object current, long currentWindow) {
@@ -146,6 +172,36 @@ public final class BlockParticleBudget {
 
     public static boolean isExportSessionActive() {
         return activeExportSessionId != 0L;
+    }
+
+    /**
+     * Non-consuming budget availability check matching {@link #acquire(net.minecraft.client.world.ClientWorld)}
+     * window, world, wave-share, and auxiliary-pass semantics. Never mutates budget counters.
+     */
+    public static Availability checkAvailability(net.minecraft.client.world.ClientWorld current) {
+        return checkAvailabilityObject(current);
+    }
+
+    /** Convenience non-consuming check: {@code true} iff at least one particle can currently be acquired. */
+    public static boolean canAcquire(net.minecraft.client.world.ClientWorld current) {
+        return checkAvailabilityObject(current) == Availability.AVAILABLE;
+    }
+
+    /** Package-private testable non-consuming check matching {@link #acquireObject(Object)}. */
+    static Availability checkAvailabilityObject(Object current) {
+        if (current == null) return Availability.UNAVAILABLE;
+        if (activeExportSessionId != 0L) {
+            if (exportAuxiliaryPass) return Availability.AUXILIARY_PASS;
+            if (!exportWindowValid) return Availability.UNAVAILABLE;
+            return EXPORT.checkAvailability(current, exportWindowIndex);
+        }
+        return LIVE.checkAvailability(current, System.nanoTime() / 50_000_000L);
+    }
+
+    /** Package-private deterministic wall-clock non-consuming check for unit tests. */
+    static Availability checkAvailability(Object current, long now) {
+        if (current == null) return Availability.UNAVAILABLE;
+        return LIVE.checkAvailability(current, now);
     }
 
     public static boolean acquire(net.minecraft.client.world.ClientWorld current) {

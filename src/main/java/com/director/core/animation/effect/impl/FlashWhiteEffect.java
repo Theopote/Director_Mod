@@ -50,15 +50,20 @@ public class FlashWhiteEffect implements IBlockEffect {
             return;
         }
 
-        // 🚀 统一确定性随机种子
-        Random deterministicRandom = EffectPositionResolver.deterministicRandom(pos, t, inst);
-
         // t 越接近 0，闪得越猛
         float fade = 1.0f - (t / 0.3f);
         if (fade <= 0)
             return;
 
         int baseCount = Math.clamp(Math.max(1, (int) (4 * intensity * fade)), 0, 40);
+        if (baseCount <= 0) {
+            return;
+        }
+
+        if (!com.director.core.animation.effect.BlockParticleBudget.canAcquire(world)) {
+            com.director.client.debug.DirectorPerformanceDiagnostics.get().recordEffectBudgetFastSkip();
+            return;
+        }
 
         MinecraftClient client = MinecraftClient.getInstance();
         if (client == null || client.particleManager == null) {
@@ -66,13 +71,17 @@ public class FlashWhiteEffect implements IBlockEffect {
         }
         ParticleManager particleManager = client.particleManager;
 
+        Random deterministicRandom = EffectPositionResolver.reusableDeterministicRandom(pos, t, inst);
         var center = EffectPositionResolver.resolveBlockCenter(snapshot);
         for (int i = 0; i < baseCount; i++) {
             double ox = center.x + (deterministicRandom.nextDouble() - 0.5) * 0.6;
             double oy = center.y + (deterministicRandom.nextDouble() - 0.5) * 0.6;
             double oz = center.z + (deterministicRandom.nextDouble() - 0.5) * 0.6;
 
-            if (com.director.core.animation.effect.BlockParticleBudget.acquire(world)) particleManager.addParticle(
+            if (!com.director.core.animation.effect.BlockParticleBudget.acquire(world)) {
+                break;
+            }
+            particleManager.addParticle(
                     ParticleTypes.CRIT,
                     ox, oy, oz,
                     0.0, 0.02, 0.0);
