@@ -184,6 +184,20 @@ public record ActorMotionDrop(TimelineModel owner,String id,Object source,float 
             throw new IllegalArgumentException("无法更新表演，请检查片段状态和时间范围");
     }
 
+    static void appendClip(TimelineModel model,TimelineTrack track,EntityClip clip,java.util.UUID batch,
+                           List<ActorAnimationAssetCommand.Change> changes) {
+        var payload=track.getActorTrackPayload();
+        clip.setGroupBatchId(batch);
+        var wrapper=new EntityTimelineClip(clip,payload.getColorRgba());
+        changes.add(new ActorAnimationAssetCommand.Change(()->payload.removeClip(clip.getId()),()->payload.addClip(clip)));
+        changes.add(new ActorAnimationAssetCommand.Change(()->{
+            track.removeClip(wrapper);
+            if (model.isSelected(wrapper)) model.selectItem(track,false);
+        },()->{
+            if (!track.addClip(wrapper)) throw new IllegalArgumentException("轨道无法接收表演片段");
+        }));
+    }
+
     private static void commit(TimelineModel model,TimelineTrack track,ActorTrack payload,EntityAnimationClip clip,
                                Runnable check,ActorAnimationAssetCommand.Change creation) {
         var wrapper=new EntityTimelineClip(clip,payload.getColorRgba());

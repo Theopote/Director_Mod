@@ -9,7 +9,11 @@ public enum ActorPerformance {
     GREETING("nod","wave"),
     BRIEFING("point","nod","point"),
     CELEBRATION("cheer","wave","cheer"),
-    FAREWELL("wave","bow");
+    FAREWELL("wave","bow"),
+    APPLAUSE("cheer","cheer"),
+    WATCH("nod","nod"),
+    REACT("nod","point"),
+    FESTIVAL("wave","cheer");
 
     private static final AnimationLibrary BUILTINS=new AnimationLibrary(true);
     private static final float TRANSITION=.2f;
@@ -24,6 +28,19 @@ public enum ActorPerformance {
             if (!(amplitude>=.1f && amplitude<=1.5f) || repeats<1 || repeats>8 ||
                     !(fadeIn>=0 && fadeIn<=2 && fadeOut>=0 && fadeOut<=2) || seed<0 || seed>9999)
                 throw new IllegalArgumentException("表演参数超出范围");
+        }
+
+        /** Same accumulation order as baking so the preview can check exact clip boundaries. */
+        public float duration() {
+            float time=0;
+            for (int cycle=0;cycle<repeats;cycle++) {
+                for (int i=0;i<preset.steps.size();i++) {
+                    time+=i==0 ? fadeIn : TRANSITION;
+                    time+=BUILTINS.get(preset.steps.get(i)).orElseThrow().getDuration();
+                }
+                time+=fadeOut;
+            }
+            return time;
         }
 
         public AnimationAsset bake(String id,String name,RigDefinition rig) {

@@ -96,17 +96,6 @@ final class ActorDuet {
             return !item.isMuted() && item.getStartTime()<plan.end && item.getEndTime()>plan.start;
         }
 
-        void append(TimelineModel model,EntityClip clip,UUID batch,List<ActorAnimationAssetCommand.Change> changes) {
-            clip.setGroupBatchId(batch);
-            var wrapper=new EntityTimelineClip(clip,payload.getColorRgba());
-            changes.add(new ActorAnimationAssetCommand.Change(()->payload.removeClip(clip.getId()),()->payload.addClip(clip)));
-            changes.add(new ActorAnimationAssetCommand.Change(()->{
-                track.removeClip(wrapper);
-                if (model.isSelected(wrapper)) model.selectItem(track,false);
-            },()->{
-                if (!track.addClip(wrapper)) throw new IllegalArgumentException("轨道无法接收表演片段");
-            }));
-        }
     }
 
     static void insert(TimelineModel model,TimelineTrack first,TimelineTrack second,Plan plan) {
@@ -130,14 +119,14 @@ final class ActorDuet {
             var base=PoseBlendSettings.DEFAULT;
             float fade=Math.min(.15f,(cue.end-cue.start)*.2f);
             clip.setBlendSettings(new PoseBlendSettings(base.mode(),1,base.channels(),true,Set.of(),fade,fade));
-            (cue.second ? b : a).append(model,clip,batch,changes);
+            ActorMotionDrop.appendClip(model,cue.second ? second : first,clip,batch,changes);
         }
         if (plan.gaze) for (var role:List.of(a,b)) {
             var look=EntityLookAtClip.authored("LookAt",plan.start,plan.end);
             look.setMode(EntityLookAtClip.TargetMode.ENTITY_UUID);
             look.setTargetEntityUuid(role.second ? a.id : b.id);
             look.setStrength(.75f);
-            role.append(model,look,batch,changes);
+            ActorMotionDrop.appendClip(model,role.track,look,batch,changes);
         }
         var command=new ActorAnimationAssetCommand(model,"插入双人表演",check,changes);
         if (TimelineCommandBridge.execute(command)!=TimelineCommand.Result.APPLIED)
