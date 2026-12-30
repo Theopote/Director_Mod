@@ -123,19 +123,21 @@ class Phase210F3DepthOfFieldTest {
 
         CameraTrackSampler sampler = new CameraTrackSampler();
 
-        // At t=1.0 (25% of clipA): DoF ON, logarithmic focus = 10 * (30/10)^0.25, aperture = 2 * (8/2)^0.25
+        // At t=1.0 (25% of clipA, ON->OFF fade-out): DoF stays active, holds source focus=10,
+        // and smoothly widens f-stop (reduces blur strength 1/aperture) without midpoint pop.
         CameraSample s1 = sampler.sampleSnapshot(track, List.of(), 1.0f).orElseThrow();
         assertTrue(s1.depthOfFieldEnabled());
         assertTrue(s1.hasValidDepthOfField());
-        assertEquals((float) (10.0 * Math.pow(3.0, 0.25)), s1.focusDistance(), 1e-3f);
-        assertEquals((float) (2.0 * Math.pow(4.0, 0.25)), s1.aperture(), 1e-3f);
+        assertEquals(10.0f, s1.focusDistance(), 1e-3f);
+        assertTrue(s1.aperture() > 2.0f, "Aperture should increase as blur fades out");
 
-        // At t=3.0 (75% of clipA): discrete switch -> DoF OFF, logarithmic focus & aperture
+        // At t=3.0 (75% of clipA, ON->OFF fade-out): still fading smoothly with even weaker blur
+        // (larger f-stop than at t=1.0) rather than snapping off at t=2.0.
         CameraSample s3 = sampler.sampleSnapshot(track, List.of(), 3.0f).orElseThrow();
-        assertFalse(s3.depthOfFieldEnabled());
-        assertFalse(s3.hasValidDepthOfField());
-        assertEquals((float) (10.0 * Math.pow(3.0, 0.75)), s3.focusDistance(), 1e-3f);
-        assertEquals((float) (2.0 * Math.pow(4.0, 0.75)), s3.aperture(), 1e-3f);
+        assertTrue(s3.depthOfFieldEnabled());
+        assertTrue(s3.hasValidDepthOfField());
+        assertEquals(10.0f, s3.focusDistance(), 1e-3f);
+        assertTrue(s3.aperture() > s1.aperture(), "Blur strength must monotonically decrease toward OFF keyframe");
 
         // At t=4.0 (cut into clipB): DoF ON with clipB params
         CameraSample s4 = sampler.sampleSnapshot(track, List.of(), 4.0f).orElseThrow();
@@ -146,6 +148,77 @@ class Phase210F3DepthOfFieldTest {
         // Random backward jump to t=1.0 must produce identical result
         CameraSample s1Again = sampler.sampleSnapshot(track, List.of(), 1.0f).orElseThrow();
         assertEquals(s1, s1Again);
+    }
+
+    @Test
+    void offToOnAndOnToOffDoFTransitionsFadeSmoothlyWithoutMidpointJump() {
+        TimelineTrack track = new TimelineTrack("SmoothDofFade", TrackType.CAMERA);
+        CustomPathClip clip = new CustomPathClip("FadeShot", 0f, 7f);
+
+        CameraKeyframe k0 = new CameraKeyframe("K0", 0f);
+        k0.setPosition(new Vector3f(0f, 64f, 0f));
+        k0.setDepthOfFieldEnabled(false);
+        k0.setFocusDistance(99f); // unused default on OFF keyframe; must not pull focus
+        k0.setAperture(2.8f);
+        k0.setSegmentPathType(CameraKeyframe.SegmentPathType.LINEAR);
+
+        CameraKeyframe k1 = new CameraKeyframe("K1", 3f);
+        k1.setPosition(new Vector3f(10f, 64f, 0f));
+        k1.setDepthOfFieldEnabled(true);
+        k1.setFocusDistance(12f);
+        k1.setAperture(1.8f);
+        k1.setSegmentPathType(CameraKeyframe.SegmentPathType.CATMULL_ROM);
+
+        CameraKeyframe k2 = new CameraKeyframe("K2", 6f);
+        k2.setPosition(new Vector3f(20f, 64f, 0f));
+        k2.setDepthOfFieldEnabled(false);
+        k2.setFocusDistance(77f); // unused default on OFF keyframe
+        k2.setAperture(5.6f);
+        k2.setSegmentPathType(CameraKeyframe.SegmentPathType.BEZIER);
+
+        CameraKeyframe k3 = new CameraKeyframe("K3", 7f);
+        k3.setPosition(new Vector3f(25f, 64f, 0f));
+        k3.setDepthOfFieldEnabled(false);
+
+        clip.addKeyframe(k0);
+        clip.addKeyframe(k1);
+        clip.addKeyframe(k2);
+        clip.addKeyframe(k3);
+        track.addCameraPathClip(clip);
+
+        CameraTrackSampler sampler = new CameraTrackSampler();
+
+        // Exact OFF keyframe K0: disabled (zero GPU pass)
+        CameraSample atStart = sampler.sampleSnapshot(track, List.of(), 0.0f).orElseThrow();
+        assertFalse(atStart.depthOfFieldEnabled());
+
+        // Off -> On fade-in: focus locks to K1 (12.0), blur strength (1 / aperture) rises monotonically
+        // from ~0 at t=0.05 through midpoint t=1.5 to full 1/1.8 at t=3.0 without any jump at t=1.5.
+        float prevStrength = 0f;
+        for (int i = 1; i <= 30; i++) {
+            float t = i * 0.1f;
+            CameraSample s = sampler.sampleSnapshot(track, List.of(), t).orElseThrow();
+            assertTrue(s.depthOfFieldEnabled(), "Expected DoF active during fade-in at t=" + t);
+            assertEquals(12.0f, s.focusDistance(), 1e-4f, "OFF endpoint default focus must not leak");
+            float strength = 1f / s.aperture();
+            assertTrue(strength > prevStrength, "Blur strength must increase smoothly at t=" + t);
+            prevStrength = strength;
+        }
+        CameraSample atPeak = sampler.sampleSnapshot(track, List.of(), 3.0f).orElseThrow();
+        assertEquals(1.8f, atPeak.aperture(), 1e-4f);
+
+        // On -> Off fade-out: focus stays at K1 (12.0), blur strength decreases monotonically to 0
+        for (int i = 1; i < 30; i++) {
+            float t = 3.0f + i * 0.1f;
+            CameraSample s = sampler.sampleSnapshot(track, List.of(), t).orElseThrow();
+            assertTrue(s.depthOfFieldEnabled(), "Expected DoF active during fade-out at t=" + t);
+            assertEquals(12.0f, s.focusDistance(), 1e-4f, "OFF endpoint default focus must not leak");
+            float strength = 1f / s.aperture();
+            assertTrue(strength < prevStrength, "Blur strength must decrease smoothly at t=" + t);
+            prevStrength = strength;
+        }
+        CameraSample atEnd = sampler.sampleSnapshot(track, List.of(), 6.0f).orElseThrow();
+        assertFalse(atEnd.depthOfFieldEnabled());
     }
 
     @Test

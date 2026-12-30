@@ -447,11 +447,12 @@ public final class TimelineCameraPathManager {
                 t
         );
 
-        boolean dofEnabled = t > 0.5f ? k1.isDepthOfFieldEnabled() : k0.isDepthOfFieldEnabled();
-        float focus = lerpFocusDistance(k0.getFocusDistance(), k1.getFocusDistance(), t);
-        float aperture = lerpAperture(k0.getAperture(), k1.getAperture(), t);
+        DofState dof = interpolateDof(
+                k0.isDepthOfFieldEnabled(), k0.getFocusDistance(), k0.getAperture(),
+                k1.isDepthOfFieldEnabled(), k1.getFocusDistance(), k1.getAperture(),
+                t);
 
-        return new CameraSample(pos, rot.y, rot.x, rot.z, fov, near, far, dofEnabled, focus, aperture);
+        return new CameraSample(pos, rot.y, rot.x, rot.z, fov, near, far, dof.enabled(), dof.focus(), dof.aperture());
     }
 
     /**
@@ -502,11 +503,12 @@ public final class TimelineCameraPathManager {
                 t
         ));
 
-        boolean dofEnabled = t > 0.5f ? p2.isDepthOfFieldEnabled() : p1.isDepthOfFieldEnabled();
-        float focus = lerpFocusDistance(p1.getFocusDistance(), p2.getFocusDistance(), t);
-        float aperture = lerpAperture(p1.getAperture(), p2.getAperture(), t);
+        DofState dof = interpolateDof(
+                p1.isDepthOfFieldEnabled(), p1.getFocusDistance(), p1.getAperture(),
+                p2.isDepthOfFieldEnabled(), p2.getFocusDistance(), p2.getAperture(),
+                t);
 
-        return new CameraSample(pos, rot.y, rot.x, rot.z, fov, near, far, dofEnabled, focus, aperture);
+        return new CameraSample(pos, rot.y, rot.x, rot.z, fov, near, far, dof.enabled(), dof.focus(), dof.aperture());
     }
 
     /**
@@ -553,11 +555,12 @@ public final class TimelineCameraPathManager {
                 t
         );
 
-        boolean dofEnabled = t > 0.5f ? p2.isDepthOfFieldEnabled() : p1.isDepthOfFieldEnabled();
-        float focus = lerpFocusDistance(p1.getFocusDistance(), p2.getFocusDistance(), t);
-        float aperture = lerpAperture(p1.getAperture(), p2.getAperture(), t);
+        DofState dof = interpolateDof(
+                p1.isDepthOfFieldEnabled(), p1.getFocusDistance(), p1.getAperture(),
+                p2.isDepthOfFieldEnabled(), p2.getFocusDistance(), p2.getAperture(),
+                t);
 
-        return new CameraSample(pos, rot.y, rot.x, rot.z, fov, near, far, dofEnabled, focus, aperture);
+        return new CameraSample(pos, rot.y, rot.x, rot.z, fov, near, far, dof.enabled(), dof.focus(), dof.aperture());
     }
 
     // ======================= 调试轨迹采样 =======================
@@ -754,7 +757,7 @@ public final class TimelineCameraPathManager {
         return Float.isFinite(far) ? Math.max(far, safeN + 0.1f) : Math.max(1000f, safeN + 0.1f);
     }
 
-    private float clamp01(float v) {
+    private static float clamp01(float v) {
         return Math.max(0f, Math.min(1f, v));
     }
 
@@ -762,11 +765,66 @@ public final class TimelineCameraPathManager {
         return a + (b - a) * clamp01(t);
     }
 
+    record DofState(boolean enabled, float focus, float aperture) {}
+
+    private static final float DOF_FADE_EPSILON = 1e-4f;
+
+    /**
+     * Smoothly interpolates depth-of-field parameters across two endpoints.
+     * <ul>
+     *   <li>Both enabled: logarithmic rack-focus and f-stop interpolation.</li>
+     *   <li>Both disabled: disabled, preserving sanitized parameter values.</li>
+     *   <li>Disabled &lt;-&gt; Enabled: keeps the enabled endpoint's focus distance and fades optical
+     *       blur strength ({@code 1 / aperture}) smoothly via Hermite smoothstep so there is no
+     *       abrupt midpoint pop.</li>
+     * </ul>
+     */
+    static DofState interpolateDof(
+            boolean aEnabled, float aFocus, float aAperture,
+            boolean bEnabled, float bFocus, float bAperture,
+            float t
+    ) {
+        float u = clamp01(t);
+        if (aEnabled && bEnabled) {
+            return new DofState(true, lerpFocusDistance(aFocus, bFocus, u), lerpAperture(aAperture, bAperture, u));
+        }
+        if (!aEnabled && !bEnabled) {
+            return new DofState(false, lerpFocusDistance(aFocus, bFocus, u), lerpAperture(aAperture, bAperture, u));
+        }
+        float smooth = u * u * (3f - 2f * u);
+        if (!aEnabled) {
+            // Off -> On smooth fade-in using target focus distance
+            float targetFocus = sanitizeFocusDistance(bFocus);
+            float targetAperture = sanitizeAperture(bAperture);
+            if (smooth <= DOF_FADE_EPSILON) {
+                return new DofState(false, targetFocus, targetAperture);
+            }
+            return new DofState(true, targetFocus, targetAperture / smooth);
+        } else {
+            // On -> Off smooth fade-out using source focus distance
+            float sourceFocus = sanitizeFocusDistance(aFocus);
+            float sourceAperture = sanitizeAperture(aAperture);
+            float weight = 1f - smooth;
+            if (weight <= DOF_FADE_EPSILON) {
+                return new DofState(false, sourceFocus, sourceAperture);
+            }
+            return new DofState(true, sourceFocus, sourceAperture / weight);
+        }
+    }
+
+    private static float sanitizeFocusDistance(float v) {
+        return Float.isFinite(v) && v >= 0f ? v : 10f;
+    }
+
+    private static float sanitizeAperture(float v) {
+        return Float.isFinite(v) && v >= 0.01f ? v : 2.8f;
+    }
+
     /**
      * Optical rack-focus interpolation in logarithmic distance space so near-to-far transitions
      * move at a uniform perceptual rate without Catmull-Rom overshoot.
      */
-    private float lerpFocusDistance(float a, float b, float t) {
+    private static float lerpFocusDistance(float a, float b, float t) {
         float clampedT = clamp01(t);
         boolean aFinite = Float.isFinite(a) && a >= 0f;
         boolean bFinite = Float.isFinite(b) && b >= 0f;
@@ -787,7 +845,7 @@ public final class TimelineCameraPathManager {
     /**
      * Geometric/logarithmic f-stop interpolation matching photographic aperture stops.
      */
-    private float lerpAperture(float a, float b, float t) {
+    private static float lerpAperture(float a, float b, float t) {
         float clampedT = clamp01(t);
         boolean aValid = Float.isFinite(a) && a >= 0.01f;
         boolean bValid = Float.isFinite(b) && b >= 0.01f;

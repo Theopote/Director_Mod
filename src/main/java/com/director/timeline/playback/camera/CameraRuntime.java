@@ -279,11 +279,12 @@ public final class CameraRuntime {
         float fov = lerpFloat(a.fov(), b.fov(), t);
         float near = lerpFloat(a.nearPlane(), b.nearPlane(), t);
         float far = lerpFloat(a.farPlane(), b.farPlane(), t);
-        boolean dof = t < 0.5f ? a.depthOfFieldEnabled() : b.depthOfFieldEnabled();
-        float focus = lerpFloat(a.focusDistance(), b.focusDistance(), t);
-        float aperture = lerpFloat(a.aperture(), b.aperture(), t);
+        TimelineCameraPathManager.DofState dof = TimelineCameraPathManager.interpolateDof(
+                a.depthOfFieldEnabled(), a.focusDistance(), a.aperture(),
+                b.depthOfFieldEnabled(), b.focusDistance(), b.aperture(),
+                t);
 
-        return new CameraSample(pos, yaw, pitch, roll, fov, near, far, dof, focus, aperture);
+        return new CameraSample(pos, yaw, pitch, roll, fov, near, far, dof.enabled(), dof.focus(), dof.aperture());
     }
 
     private double lerpDouble(double a, double b, float t) {
