@@ -162,6 +162,12 @@ public final class ActorRuntimeController {
     private boolean editorSessionActive;
     /** Export session retain — keeps runtime enabled after the editor exits mid-export. */
     private boolean exportSessionActive;
+    private ActorRehearsalFrame rehearsal;
+    private boolean previouslyRehearsing;
+
+    private float actorSceneTime() {
+        return rehearsal==null?timelineSource.getCurrentTime():rehearsal.time();
+    }
 
     /** 每条 ActorTrack 一个 Sampler Runtime（LinkedHashMap：与轨道列表一致的确定性顺序） */
     private final Map<TimelineTrack, TrackRuntime> runtimes = new LinkedHashMap<>();
@@ -635,8 +641,11 @@ public final class ActorRuntimeController {
             diagnostics.clear(); return;
         }
 
-        preparePlaybackEvents(windows);
-        float time = timelineSource.getCurrentTime();
+        var staged=!exportSessionActive && windows.isEmpty()
+                && com.director.timeline.playback.TimelineSamplingContext.current().isPreview()
+                ? ActorEditorOverrides.get().rehearsal(timelineSource) : null;
+        if (staged==null) preparePlaybackEvents(windows);
+        float time = staged==null?timelineSource.getCurrentTime():staged.time();
         int timeBits = Float.floatToIntBits(time);
         long editRevision = timelineSource.getActorEditContextRevision();
         long samplingRevision = com.director.timeline.model.entity.ActorTrack.globalSamplingRevision();
@@ -644,7 +653,7 @@ public final class ActorRuntimeController {
         long assetRevision = com.director.actor.animation.asset.AnimationAssetLibrary.getInstance().revision();
         long groupClipsRevision = com.director.actor.ActorGroup.globalGroupClipsRevision();
         int appearance = appearanceFingerprint();
-        boolean frameDirty = !windows.isEmpty() || !hasUpdateSnapshot
+        boolean frameDirty = staged!=null || previouslyRehearsing || !windows.isEmpty() || !hasUpdateSnapshot
                 || lastUpdateTimeBits != timeBits
                 || lastUpdateEditRevision != editRevision
                 || lastUpdateSamplingRevision != samplingRevision
@@ -680,7 +689,7 @@ public final class ActorRuntimeController {
         }
         lastUpdateTime = time;
 
-        pruneDeadTracks();
+        pruneDeadTracks(time);
 
         // ① Sample + root placement for every track (single winning owner per actorId at this time).
         var owners = com.director.timeline.actor.ActorTrackOwnership.resolveOwnersAt(timelineSource.getTracks(), time);
@@ -700,6 +709,8 @@ public final class ActorRuntimeController {
         cachedOwnerTimeBits = timeBits;
         cachedOwnerEditRevision = editRevision;
         cachedOwnerSamplingRevision = samplingRevision;
+        rehearsal=staged;
+        previouslyRehearsing=staged!=null;
         try {
             var activePassRuntimes = new java.util.ArrayList<TrackRuntime>(runtimes.size());
             for (TrackRuntime rt : runtimes.values()) {
@@ -723,6 +734,7 @@ public final class ActorRuntimeController {
                 perf.recordFrameNanos(System.nanoTime() - frameT0);
             }
         } finally {
+            rehearsal=null;
             currentFrameOwners = null;
             currentFrameActiveTracksByActor = null;
         }
@@ -862,6 +874,10 @@ public final class ActorRuntimeController {
      * 清理已删除的轨道
      */
     private void pruneDeadTracks() {
+        pruneDeadTracks(timelineSource==null?0:timelineSource.getCurrentTime());
+    }
+
+    private void pruneDeadTracks(float sceneTime) {
         if (timelineSource == null) {
             previewResources.clearEntitiesAndModels();
             return;
@@ -875,7 +891,7 @@ public final class ActorRuntimeController {
             var payload = track.getActorTrackPayload();
             if (isActorTrack(track) && !track.isMuted() && payload != null && payload.getActorRef() != null
                     && actorRegistry != null && actorRegistry.resolve(payload.getActorRef()).isPresent()
-                    && payload.isPresentAt(timelineSource.getCurrentTime()))
+                    && payload.isPresentAt(sceneTime))
                 liveActors.add(payload.getActorRef().getActorId());
         }
         previewResources.retainActors(liveActors);
@@ -963,6 +979,8 @@ public final class ActorRuntimeController {
         }
 
         private EntitySample sampleClips(float time, boolean emitEvents) {
+            if (!emitEvents && rehearsal != null && rehearsal.track() == ownerTrack)
+                return sampler.sampleRehearsal(time, rehearsal.routes(), rehearsal.looks());
             return sampleCache.sampleClips(time, pathGeometryRevision(), emitEvents);
         }
 
@@ -1008,7 +1026,9 @@ public final class ActorRuntimeController {
             }
 
             // 2️⃣ 采样
-            EntitySample sample = sampleCache.sampleClips(time, pathGeometryRevision(), true, windows);
+            EntitySample sample = rehearsal==null ? sampleCache.sampleClips(time,pathGeometryRevision(),true,windows)
+                    : rehearsal.track()==ownerTrack ? sampler.sampleRehearsal(time,rehearsal.routes(),rehearsal.looks())
+                    : sampler.sampleSnapshot(time);
             if (sample == null) {
                 handleSpawnLifecycle(EntitySample.disabled());
                 previewResources.removeProps(actor.getActorId());
@@ -1052,7 +1072,7 @@ public final class ActorRuntimeController {
             if (!spawned) {
                 previewResources.removeProps(actor.getActorId());
             }
-            applyActionEvents(sample, !windows.isEmpty());
+            if (rehearsal==null) applyActionEvents(sample, !windows.isEmpty());
             lastSample = sample;
             lastTime = time;
         }
@@ -1385,7 +1405,7 @@ public final class ActorRuntimeController {
                 }
             }
             if(entity instanceof com.director.actor.preview.ActorPosePreview preview && preview.getFinalRigPose()!=null) {
-                var held=ActorPropTimelineSampler.heldAt(actorTrack,timelineSource.getCurrentTime());
+                var held=ActorPropTimelineSampler.heldAt(actorTrack,actorSceneTime());
                 var grip=held.get(ActorPropSlot.BOTH_HANDS);
                 if(grip!=null && grip.grip().enabled() && grip.grip().weight() > 0f) {
                     gazeFrame.markProcessed();
@@ -1405,7 +1425,7 @@ public final class ActorRuntimeController {
                 }
             }
             CustomModelPreviewRenderer.getInstance().syncActor(actor, entity, lastSample.visibility > 0.01f);
-            float time = timelineSource.getCurrentTime();
+            float time = actorSceneTime();
             ActorPropRuntime propRuntime = previewResources.propsFor(actor.getActorId());
             propRuntime.setActorEntity(entity);
             var propState = sampleCache.propSnapshot(time, pathGeometryRevision(), appearanceStamp(actor),
@@ -1434,8 +1454,9 @@ public final class ActorRuntimeController {
          */
         private void applyRigProfile(EntitySample s, float deltaTime) {
             if(actor==null) return;
-            applyRigProfile(s,deltaTime,ActorEditorOverrides.get()
-                    .boneDraft(actor.getActorId(),timelineSource.getCurrentTime()));
+            var draft=rehearsal==null ? ActorEditorOverrides.get().boneDraft(actor.getActorId(),timelineSource.getCurrentTime())
+                    : rehearsal.track()==ownerTrack ? rehearsal.pose() : null;
+            applyRigProfile(s,deltaTime,draft);
         }
         private void applyRigProfile(EntitySample s,float deltaTime,ActorAnimationDraftView boneDraft) {
             poseFeedback=null;
@@ -1534,7 +1555,7 @@ public final class ActorRuntimeController {
                         if(s.secondaryPresetAnimation != null && secondary == null) issues.add("第二动作预设不存在或无法适配当前骨架");
                         if(primaryClock.id()!=null && !primaryClock.id().isBlank() && rigAsset.isEmpty() && legacyPose==null && boneDraft==null)
                             issues.add("手工动画引用不存在或无法适配当前骨架");
-                        poseFeedback=new ActorPoseFeedback(timelineSource.getCurrentTime(),timelineSource.getActorEditContextRevision(),
+                        poseFeedback=new ActorPoseFeedback(actorSceneTime(),timelineSource.getActorEditContextRevision(),
                                 evaluated.sources(),issues,
                                 s.lookAtEnabled?"注视等待求解":"注视未启用",false,0,
                                 new ActorCoordinationFeedback(ActorCoordinationFeedback.Motion.capture(s),s.animationIsPreset?primaryClock.id():presetId,
@@ -1615,7 +1636,7 @@ public final class ActorRuntimeController {
             if(ActorEditorOverrides.get().isDraggingActor(actor.getActorId())) return pose;
             // The sampled base never contains the prior frame's bone root offset.
             var result=resolveRootPlacement(actor.getActorId(),pose,new Vec3d(sample.position.x,sample.position.y,sample.position.z),
-                    sample.rotation.x,sample,timelineSource.getCurrentTime());
+                    sample.rotation.x,sample,actorSceneTime());
             if(!result.warning().isEmpty() && sample.routeClip!=null) sample.routeClip.setTerrainWarning(result.warning());
             if(result.position()==null) {sample.visibility=0;sample.speed=0;entity.setInvisible(true);return result.pose();}
             var feet=result.position();entity.refreshPositionAndAngles(feet.x,feet.y,feet.z,entity.getYaw(),entity.getPitch());
@@ -1691,7 +1712,7 @@ public final class ActorRuntimeController {
             var draft = ActorEditorOverrides.get().previewLookAtPoint(actor.getActorId());
             var point = draft == null ? lastSample.lookAtPoint
                     : new org.joml.Vector3f((float)draft.x, (float)draft.y, (float)draft.z);
-            float gazeTime = timelineSource.getCurrentTime();
+            float gazeTime = actorSceneTime();
             resolvedGaze = ActorLookAtTargetResolver.resolveClient(lastSample.lookAtMode, point,
                     lastSample.lookAtEntityUuid, actor.getActorId(), gazeTime);
             if (resolvedGaze == null) {

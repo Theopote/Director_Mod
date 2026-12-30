@@ -11,6 +11,7 @@ public final class ActorAnimationEditingLifecycle {
         ActorKeyframeInterpolationPanel.cancelAll();
         ActorBonePropertiesPanel.cancelNumericDraft();
         ActorAnimationTryOnSession.getInstance().stop();
+        SoloRehearsal.stop();
         com.director.ui.actor.sound.ActorSoundPreviewPlayer.getInstance().stop();
         com.director.ui.properties.adapters.EntityLookAtClipPropertyAdapter.cancelActiveWorldPick();
         var gizmo=ActorBoneGizmoController.getInstance();

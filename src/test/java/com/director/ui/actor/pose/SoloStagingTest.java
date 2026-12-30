@@ -372,4 +372,86 @@ class SoloStagingTest {
         AnimationPackIO.importPack(file,library,AnimationPackIO.ConflictPolicy.RENAME);
         assertEquals(recipe,library.find(asset.id()).orElseThrow().recipe());
     }
+
+    @Test void rehearsalMatchesCommittedWalkWithoutTouchingThePlayheadOrHistory() {
+        var payload=first.getActorTrackPayload();
+        payload.findSpawnClipAt(0).setPosition(10,64,3);
+        model.setCurrentTime(1);
+        long revision=model.getEditRevision();
+        long sampling=payload.samplingRevision();
+        var clock=new java.util.concurrent.atomic.AtomicLong();
+        var asset=walk();
+        var gaze=new ActorCrowd.Gaze(second.getActorTrackPayload().getActorId(),.8f);
+        var session=new SoloRehearsal(model,payload.getActorId(),asset,2,PLAYHEAD,gaze,true,clock::get);
+        var sampler=new EntityClipSampler(payload);
+        var frames=new java.util.ArrayList<com.director.timeline.playback.entity.EntitySample>();
+        float[] times={0,.25f,.95f,1.2f,1.5f,2.2f,2.75f};
+        for (float seconds:times) {
+            session.seek(seconds,true);
+            var frame=session.sample(model);
+            assertNotNull(frame);
+            var sample=sampler.sampleRehearsal(frame.time(),frame.routes(),frame.looks());
+            assertTrue(sample.actionOccurrences.isEmpty());
+            frames.add(sample);
+            assertEquals(asset.sample(seconds*2).localTransform("right_arm").rotation(),
+                    frame.pose().authoredPose().localTransform("right_arm").rotation());
+        }
+        assertEquals(1,model.getCurrentTime());
+        assertEquals(revision,model.getEditRevision());
+        assertEquals(sampling,payload.samplingRevision());
+        assertEquals(1,first.getClips().size());
+        assertEquals(1,payload.getClips().size());
+        assertTrue(library.all().isEmpty());
+        assertFalse(history.undo());
+        assertNull(sampler.sampleSnapshot(1.5f).routeClip);
+        assertFalse(sampler.sampleSnapshot(2.5f).lookAtEnabled);
+        ActorMotionDrop.stage(model,first,1,library,asset,2,null,PLAYHEAD,gaze,true);
+        assertNull(session.sample(model));
+        for (int i=0;i<times.length;i++) {
+            var real=sampler.sampleSnapshot(1+times[i]);
+            var preview=frames.get(i);
+            assertEquals(real.position,preview.position);
+            assertEquals(real.rotation,preview.rotation);
+            assertEquals(real.speed,preview.speed);
+            assertEquals(real.lookAtEnabled,preview.lookAtEnabled);
+            assertEquals(real.lookAtEntityUuid,preview.lookAtEntityUuid);
+            assertEquals(real.lookAtStrength,preview.lookAtStrength,.0001f);
+        }
+    }
+
+    @Test void rehearsalTransportIsIndependentAndExcludedFromExport() {
+        var clock=new java.util.concurrent.atomic.AtomicLong();
+        var session=new SoloRehearsal(model,first.getActorTrackPayload().getActorId(),
+                motion,1,PLAYHEAD,null,false,clock::get);
+        clock.set(500_000_000L);
+        assertEquals(.5f,session.sample(model).time(),.0001f);
+        session.seek(.25f,true);
+        clock.set(8_000_000_000L);
+        assertEquals(.25f,session.seconds());
+        session.seek(0,false);
+        clock.addAndGet((long)(session.duration()*1e9)+100_000_000L);
+        assertEquals(.1f,session.seconds(),.0001f);
+        var context=com.director.timeline.playback.TimelineSamplingContext.EXPORT_SEQUENCE;
+        com.director.timeline.playback.TimelineSamplingContext.run(context,()->assertNull(session.sample(model)));
+        assertNull(session.sample(new TimelineModel(new TimelineViewportState())));
+        model.setCurrentTime(.4f);
+        assertNull(session.sample(model));
+    }
+
+    @Test void rehearsalMatchesRouteSpeedAndStopsOnPlayPause() {
+        route(1,5);
+        model.setCurrentTime(3);
+        var session=new SoloRehearsal(model,first.getActorTrackPayload().getActorId(),
+                motion,1,FIT_ROUTE,null,false,()->0);
+        assertEquals(4,session.duration());
+        session.seek(2,true);
+        var frame=session.sample(model);
+        assertEquals(3,frame.time());
+        assertTrue(frame.routes().isEmpty());
+        assertEquals(motion.sample(motion.duration()/2).localTransform("right_arm").rotation(),
+                frame.pose().authoredPose().localTransform("right_arm").rotation());
+        model.setPlaying(true);
+        model.setPlaying(false);
+        assertNull(session.sample(model));
+    }
 }

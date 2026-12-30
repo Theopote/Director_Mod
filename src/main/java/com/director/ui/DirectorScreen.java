@@ -274,10 +274,12 @@ public class DirectorScreen extends Screen {
             if (uiManager != null) {
                 InputFocusManager.getInstance().beginFrame();
                 try (DirectorStyleScope scope = DirectorStyleScope.enter()) {
+                    com.director.ui.actor.pose.SoloRehearsal.beginPass();
                     com.director.ui.actor.pose.SequenceRoutePreview.clear();
                     com.director.ui.properties.adapters.VoxelAnimationPreview.beginPanelPass();
                     try { uiManager.render(); panelsRendered = true; }
                     finally {
+                        com.director.ui.actor.pose.SoloRehearsal.endPass();
                         com.director.ui.properties.adapters.VoxelAnimationPreview.endPanelPass();
                         com.director.ui.properties.tool.SelectionReplacementPanel.endPanelPass();
                     }

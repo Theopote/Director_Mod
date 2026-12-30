@@ -53,6 +53,7 @@ public final class ActorAnimationAssetPanel {
     private static final float[] magnitude={1}, tempo={1};
     private static final int[] cycles={1};
     private static ActorPackPreview performancePreview;
+    private static AnimationAsset rehearsalAsset;
     private record PreviewKey(String rig,ActorPerformance.Recipe recipe,float speed) {}
     private static PreviewKey performanceKey;
     private static final int[] seed={0};
@@ -146,10 +147,17 @@ public final class ActorAnimationAssetPanel {
         var key=new PreviewKey(rig.id(),recipe,previewSpeed);
         if (!key.equals(performanceKey)) {
             var demo=recipe.bake("preview:performance",assetName,rig);
+            rehearsalAsset=demo;
             performancePreview=new ActorPackPreview(List.of(demo));
             performanceKey=key;
         }
-        performancePreview.draw(previewSpeed,false,sequence.active(),sequence.previewRange(fadeIn[0]));
+        try {
+            if (!SoloRehearsal.draw(model,actorId,rehearsalAsset,previewSpeed,staging,readOnly))
+                performancePreview.draw(previewSpeed,false,sequence.active(),sequence.previewRange(fadeIn[0]));
+        } catch (IllegalArgumentException ex) {
+            SoloRehearsal.stop();
+            ImGui.textWrapped(ex.getMessage());
+        }
         ImGui.beginDisabled(readOnly || library.isReadOnlySnapshot());
         boolean save=sequence.active() && ImGui.button(label("sequence_save"),-1,0);
         ImGui.beginDisabled(!staging.valid());
@@ -159,6 +167,7 @@ public final class ActorAnimationAssetPanel {
         boolean update=target!=null && ImGui.button(label("update_clip"),-1,0);
         ImGui.endDisabled();
         if (save || add || update) run(()->{
+            SoloRehearsal.stop();
             String id=ActorAnimationAssetEditing.uniqueId(library,"project:"+preset.name().toLowerCase(java.util.Locale.ROOT));
             var motion=recipe.bake(id,assetName,rig);
             if (save) ActorAnimationAssetEditing.savePerformanceAsset(model,library,motion);
@@ -674,6 +683,8 @@ public final class ActorAnimationAssetPanel {
             navigation.reset();
             sequence.clear();
             staging.clear();
+            SoloRehearsal.stop();
+            rehearsalAsset=null;
             performancePreview=null;
             performanceKey=null;
             performanceSearch.set("");

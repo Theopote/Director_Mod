@@ -138,6 +138,15 @@ public class EntityClipSampler {
     public EntitySample sampleSnapshot(float timeSeconds) { return sampleAt(timeSeconds,false); }
 
     private EntitySample sampleAt(float timeSeconds,boolean emitEvents) {
+        return sampleAt(timeSeconds,emitEvents,List.of(),List.of());
+    }
+
+    public EntitySample sampleRehearsal(float seconds,List<ActorRouteClip> routes,List<EntityLookAtClip> looks) {
+        return sampleAt(seconds,false,routes,looks);
+    }
+
+    private EntitySample sampleAt(float timeSeconds,boolean emitEvents,List<ActorRouteClip> routes,
+                                  List<EntityLookAtClip> looks) {
         if(emitEvents) {
             eventFrom=Float.isFinite(lastEventSample) && timeSeconds>=lastEventSample?lastEventSample:Math.nextDown(timeSeconds);
             if(!Float.isFinite(lastEventSample)) eventFrom=Float.NEGATIVE_INFINITY;
@@ -241,8 +250,13 @@ public class EntityClipSampler {
                 }
             }
         }
-        if (activeRoute != null) {
-            applyActorRoute(result, activeRoute, timeSeconds);
+        ActorRouteClip staged=null;
+        for (var route:routes) if (route.getStartTime()<=timeSeconds) staged=route;
+        if (staged!=null && timeSeconds>staged.getEndTime()) {
+            applyCompletedActorRoute(result,staged);
+            result.rootControl=EntitySample.RootControl.ROUTE;
+        } else if (staged!=null || activeRoute != null) {
+            applyActorRoute(result, staged!=null?staged:activeRoute, timeSeconds);
             result.rootControl = EntitySample.RootControl.ROUTE;
         } else if (presetOwner != null) {
             ActorRouteClip memberCompleted = track.findLastCompletedRouteClipInSpawn(timeSeconds, presetOwner);
@@ -310,6 +324,8 @@ public class EntityClipSampler {
                 }
             }
         }
+        for (var look:looks)
+            if (look.getStartTime()<=timeSeconds && timeSeconds<=look.getEndTime()) activeLookAt=look;
         applyLookAt(result, activeLookAt, timeSeconds);
 
         // ========== 处理 Despawn Clip（离场）==========

@@ -69,6 +69,11 @@ public final class UiActorEditorOverrideProvider implements ActorEditorOverrideP
     }
 
     @Override
+    public com.director.actor.runtime.ActorRehearsalFrame rehearsal(com.director.timeline.actor.ActorTimelineSource source) {
+        return com.director.ui.actor.pose.SoloRehearsal.frame(source);
+    }
+
+    @Override
     public void clearTransientPreviews() {
         com.director.ui.actor.pose.ActorAnimationEditingLifecycle.cancelTransientWork();
     }
