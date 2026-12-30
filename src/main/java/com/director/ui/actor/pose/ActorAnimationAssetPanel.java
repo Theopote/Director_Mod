@@ -220,7 +220,30 @@ public final class ActorAnimationAssetPanel {
         });
     }
 
-    private static UUID crowdGroup;
+    private static UUID crowdGroup,crowdTarget;
+    private static boolean crowdCamera;
+    private static final float[] crowdStrength={.75f};
+
+    private static ActorCrowd.Gaze crowdGaze() {
+        var actors=com.director.actor.ActorRegistryManager.getInstance().getAllActors();
+        String[] options=new String[actors.size()+2];
+        options[0]=label("crowd_existing");
+        options[1]=label("crowd_camera");
+        var choice=new imgui.type.ImInt(crowdCamera ? 1 : 0);
+        for (int i=0;i<actors.size();i++) {
+            var actor=actors.get(i);
+            options[i+2]=label("crowd_focus")+" · "+actor.getName()+" ("+(i+1)+")";
+            if (actor.getActorId().equals(crowdTarget)) choice.set(i+2);
+        }
+        ImGui.setNextItemWidth(-1);
+        ImGui.combo("##crowdFocus",choice,options);
+        crowdCamera=choice.get()==1;
+        crowdTarget=choice.get()<2 ? null : actors.get(choice.get()-2).getActorId();
+        if (choice.get()==0) return null;
+        ImGui.sliderFloat(label("crowd_strength"),crowdStrength,.05f,1,"%.2f",imgui.flag.ImGuiSliderFlags.AlwaysClamp);
+        if (crowdTarget!=null) ImGui.textWrapped(label("crowd_exclude"));
+        return new ActorCrowd.Gaze(crowdTarget,crowdStrength[0]);
+    }
     private static final imgui.type.ImInt crowdScene=new imgui.type.ImInt();
     private static final imgui.type.ImBoolean crowdMix=new imgui.type.ImBoolean(true);
     private static final int[] crowdSeed={42},crowdCycles={1};
@@ -231,6 +254,15 @@ public final class ActorAnimationAssetPanel {
     }
 
     private static void crowdControls(TimelineModel model,AnimationAssetLibrary library,boolean readOnly) {
+        if (ImGui.treeNode(label("stage_title")+"##stage")) {
+            try {
+                var groupId=CrowdStagePanel.draw(model,ownerActor,readOnly);
+                if (groupId!=null) {
+                    crowdGroup=groupId;
+                    setStatus(com.director.ui.feedback.InlineNotice.Level.INFO,label("stage_ready"));
+                }
+            } finally { ImGui.treePop(); }
+        }
         var groups=com.director.actor.ActorRegistryManager.getInstance().getAllGroups();
         String[] names=new String[groups.size()+1];
         names[0]=label("crowd_tracks");
@@ -259,14 +291,16 @@ public final class ActorAnimationAssetPanel {
         ImGui.sliderFloat(label("rate")+"##crowd",crowdSpeed,.25f,4,"%.2fx",imgui.flag.ImGuiSliderFlags.AlwaysClamp);
         ImGui.sliderInt(label("cycles")+"##crowd",crowdCycles,1,8);
         crowdCycles[0]=Math.clamp(crowdCycles[0],1,8);
+        var gaze=crowdGaze();
         List<ActorCrowd.Part> parts;
         try {
             var tracks=ActorCrowd.tracks(model,group);
+            if (gaze!=null) tracks=gaze.excludeTarget(tracks);
             if (tracks.size()<2) { ImGui.textWrapped(label("crowd_need")); return; }
             var settings=new ActorCrowd.Settings(ActorCrowd.Scene.values()[crowdScene.get()],crowdSeed[0],
                     crowdDelay[0],crowdSpread[0],crowdSpeed[0],crowdCycles[0],crowdMix.get());
             parts=ActorCrowd.plan(tracks,model.getCurrentTime(),settings);
-            ActorCrowd.check(model,parts);
+            ActorCrowd.check(model,parts,gaze);
         } catch (IllegalArgumentException e) { ImGui.textWrapped(e.getMessage()); return; }
         ImGui.textUnformatted(label("crowd_plan")+" · "+parts.size());
         ImGui.beginChild("##crowdList",0,Math.min(172,parts.size()*ImGui.getTextLineHeightWithSpacing()*3+12),true);
@@ -282,7 +316,7 @@ public final class ActorAnimationAssetPanel {
         boolean insert=ImGui.button(label("crowd_add"),-1,0);
         ImGui.endDisabled();
         if (insert) run(()->{
-            ActorCrowd.insert(model,library,parts,ActorAnimationAssetPanel::performanceName);
+            ActorCrowd.insert(model,library,parts,ActorAnimationAssetPanel::performanceName,gaze);
             ActorAnimationTryOnSession.getInstance().stop();
         });
     }
@@ -565,7 +599,9 @@ public final class ActorAnimationAssetPanel {
         var settings = ActorAnimationAuthoringSettings.getInstance();
         if (ownerModel != model) {
             ownerModel = model;
-            crowdGroup=partnerTrack=editingDuet=editingLead=null;
+            CrowdStagePanel.reset();
+            crowdCamera=false;
+            crowdTarget=crowdGroup=partnerTrack=editingDuet=editingLead=null;
             thumbnails.clear();
             dragging=null;
             shelfView.set(0);

@@ -91,10 +91,67 @@ final class ActorCrowd {
         return List.copyOf(parts);
     }
 
-    static void check(TimelineModel model,List<Part> parts) {
+    record Gaze(UUID target,float strength) {
+        Gaze {
+            if (!(strength>0 && strength<=1)) throw new IllegalArgumentException("注视强度无效");
+        }
+
+        List<TimelineTrack> excludeTarget(List<TimelineTrack> tracks) {
+            if (target==null) return tracks;
+            return tracks.stream().filter(t->t.getActorTrackPayload()==null ||
+                    !target.equals(t.getActorTrackPayload().getActorId())).toList();
+        }
+
+        void validateTarget(TimelineModel model,List<Part> parts) {
+            if (target==null) return;
+            var matches=model.getAllTracks().stream().filter(t->t.getType()==TrackType.ACTOR && !t.isMuted()
+                    && t.getActorTrackPayload()!=null && t.getActorTrackPayload().isEnabled()
+                    && target.equals(t.getActorTrackPayload().getActorId())).toList();
+            if (matches.size()!=1 || ActorRegistryManager.getInstance().getActor(target).isEmpty())
+                throw new IllegalArgumentException("注视目标需要唯一启用的演员轨道");
+            var payload=matches.getFirst().getActorTrackPayload();
+            for (var part:parts) {
+                if (target.equals(part.actor)) throw new IllegalArgumentException("注视目标不能同时参与群演");
+                var spawn=payload.findSpawnClipAt(part.start);
+                if (spawn==null || !spawn.isVisibleOnSpawn() || spawn.getEndTime()<part.end ||
+                        !payload.isPresentAt(part.start) ||
+                        payload.hasCompletedDespawn(part.start,spawn,EntityDespawnClip.DespawnMode.HIDE))
+                    throw new IllegalArgumentException("注视目标在表演期间不可见");
+                for (var item:payload.getClips())
+                    if ((item instanceof EntityDespawnClip || item instanceof EntitySpawnClip && item!=spawn)
+                            && overlaps(item,part)) throw new IllegalArgumentException("注视目标在表演期间切换或退场");
+            }
+        }
+
+        private boolean overlaps(EntityClip item,Part part) {
+            return !item.isMuted() && item.getStartTime()<part.end && item.getEndTime()>part.start;
+        }
+
+        void checkMember(Part part) {
+            for (var item:part.payload.getClips()) {
+                if (!overlaps(item,part)) continue;
+                if (item instanceof EntityLookAtClip ||
+                        item instanceof EntitySpawnClip spawn && spawn.getLookTargets().stream().anyMatch(t->overlaps(t,part)) ||
+                        item instanceof ActorRelationClip relation && relation.isMaintainLookAt())
+                    throw new IllegalArgumentException("已有注视，请保留原注视或更换时段");
+            }
+        }
+
+        EntityLookAtClip create(Part part) {
+            var look=EntityLookAtClip.authored("LookAt",part.start,part.end);
+            look.setMode(target==null ? EntityLookAtClip.TargetMode.CAMERA : EntityLookAtClip.TargetMode.ENTITY_UUID);
+            look.setTargetEntityUuid(target);
+            look.setStrength(strength);
+            return look;
+        }
+    }
+
+    static void check(TimelineModel model,List<Part> parts,Gaze gaze) {
+        if (gaze!=null) gaze.validateTarget(model,parts);
         for (var p:parts) {
             try {
                 ActorMotionDrop.validateTrack(model,p.track,p.payload,p.actor,p.start,p.end,null);
+                if (gaze!=null) gaze.checkMember(p);
                 var actor=ActorRegistryManager.getInstance().getActor(p.actor).orElse(null);
                 if (ActorRigCompatibility.resolveRig(actor).orElse(null)!=p.rig)
                     throw new IllegalArgumentException("演员或骨骼已变化");
@@ -106,13 +163,18 @@ final class ActorCrowd {
 
     static void insert(TimelineModel model,AnimationAssetLibrary library,List<Part> parts,
                        Function<ActorPerformance,String> label) {
+        insert(model,library,parts,label,null);
+    }
+
+    static void insert(TimelineModel model,AnimationAssetLibrary library,List<Part> parts,
+                       Function<ActorPerformance,String> label,Gaze gaze) {
         var batch=UUID.randomUUID();
         var changes=new ArrayList<ActorAnimationAssetCommand.Change>();
         var ids=new ArrayList<String>();
         Runnable preflight=()->{
             ActorMotionDrop.requireEditable(model);
             if (parts.size()<2 || library.isReadOnlySnapshot()) throw new IllegalArgumentException("无法编辑群演");
-            check(model,parts);
+            check(model,parts,gaze);
             for (String id:ids) if (library.contains(id) || AnimationLibrary.getInstance().get(id).isPresent())
                 throw new IllegalArgumentException("动作 ID 已被占用 "+id);
         };
@@ -132,6 +194,7 @@ final class ActorCrowd {
                 if (!library.addIfAbsent(motion)) throw new IllegalArgumentException("群演动作 ID 冲突");
             }));
             ActorMotionDrop.appendClip(model,p.track,clip,batch,changes);
+            if (gaze!=null) ActorMotionDrop.appendClip(model,p.track,gaze.create(p),batch,changes);
         }
         var command=new ActorAnimationAssetCommand(model,"插入群体表演",preflight,changes);
         if (TimelineCommandBridge.execute(command)!=TimelineCommand.Result.APPLIED)

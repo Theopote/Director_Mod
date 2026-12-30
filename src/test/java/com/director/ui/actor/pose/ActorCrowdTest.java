@@ -100,6 +100,48 @@ class ActorCrowdTest {
         }
     }
 
+    @Test void focusExcludesLeadAndFollowsEachStaggeredInterval() {
+        var lead=tracks.getFirst().getActorTrackPayload();
+        var gaze=new ActorCrowd.Gaze(lead.getActorId(),.6f);
+        var plan=ActorCrowd.plan(gaze.excludeTarget(tracks),3,settings(32));
+        assertEquals(5,plan.size());
+        ActorCrowd.insert(model,library,plan,Enum::name,gaze);
+        assertEquals(1,lead.getClipCount());
+        for (var part:plan) {
+            var look=part.payload().findLookAtClipAt(part.start()+.1f);
+            assertEquals(EntityLookAtClip.TargetMode.ENTITY_UUID,look.getMode());
+            assertEquals(lead.getActorId(),look.getTargetEntityUuid());
+            assertEquals(.6f,look.getStrength());
+            assertEquals(part.start(),look.getStartTime());
+            assertEquals(part.end(),look.getEndTime());
+        }
+        assertTrue(history.undo());
+        empty();
+        assertTrue(history.redo());
+        assertEquals(5,library.all().size());
+    }
+
+    @Test void targetExitAndOwnedGazeBlockTheBatch() {
+        var lead=tracks.getFirst().getActorTrackPayload();
+        var gaze=new ActorCrowd.Gaze(lead.getActorId(),1);
+        var plan=ActorCrowd.plan(gaze.excludeTarget(tracks),3,settings(42));
+        lead.findSpawnClipAt(1).setTimeRange(0,4);
+        assertThrows(IllegalArgumentException.class,()->ActorCrowd.insert(model,library,plan,Enum::name,gaze));
+        empty();
+        var camera=new ActorCrowd.Gaze(null,.8f);
+        var spawn=plan.getLast().payload().findSpawnClipAt(1);
+        var existing=EntityLookAtClip.authored("Existing",2,20);
+        spawn.addLookTarget(existing);
+        assertThrows(IllegalArgumentException.class,()->ActorCrowd.insert(model,library,plan,Enum::name,camera));
+        empty();
+        spawn.removeLookTarget(existing);
+        ActorCrowd.insert(model,library,plan,Enum::name,camera);
+        for (var part:plan) assertEquals(EntityLookAtClip.TargetMode.CAMERA,
+                part.payload().findLookAtClipAt(part.start()+.1f).getMode());
+        assertTrue(history.undo());
+        empty();
+    }
+
     @Test void failedLastWriteRollsBackEveryAssetAndWrapper() {
         failAt=6;
         var plan=ActorCrowd.plan(tracks,3,settings(7));
