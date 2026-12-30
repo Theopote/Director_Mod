@@ -52,7 +52,12 @@ class ActorAnimationAssetEditingTest {
             payload.addClip(spawn);
             track.addClip(new com.director.timeline.model.entity.EntityTimelineClip(spawn,0));
             var drop=ActorMotionDrop.capture(model,"wave",2);
+            assertEquals(3+drop.duration()/2,drop.previewEnd(model,track,3),.0001);
+            assertThrows(IllegalArgumentException.class,()->drop.previewEnd(model,track,9.99f));
+            assertEquals(1,track.getClips().size());
+            assertEquals(1,payload.getClips().size());
             drop.apply(model,track,3);
+            assertThrows(IllegalArgumentException.class,()->drop.previewEnd(model,track,3));
             assertEquals(2,track.getClips().size());
             var motion=payload.getClips().stream().filter(com.director.timeline.model.entity.EntityAnimationClip.class::isInstance)
                     .map(com.director.timeline.model.entity.EntityAnimationClip.class::cast).findFirst().orElseThrow();

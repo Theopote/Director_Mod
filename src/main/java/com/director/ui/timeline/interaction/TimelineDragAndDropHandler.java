@@ -49,12 +49,32 @@ public class TimelineDragAndDropHandler {
                 boolean canAutoCreateTrack = !isValidTrack && shouldAutoCreateContainerTrack(model);
                 dropTargetIndex = isValidTrack ? targetTrackIndex : -1;
 
-                if (ImGui.acceptDragDropPayload(com.director.ui.actor.pose.ActorMotionDrop.TYPE)
+                if (ImGui.getDragDropPayload(com.director.ui.actor.pose.ActorMotionDrop.TYPE)
                         instanceof com.director.ui.actor.pose.ActorMotionDrop motion) {
+                    var rows=math.getRowLayout();
+                    int actorRow=rows==null ? targetTrackIndex : rows.ownerAt(ImGui.getMousePosY()-trackRegionTop+scrollY);
+                    var track=model.getTrackAt(actorRow);
+                    float start=model.screenToTime(mouseX,contentX);
+                    float end=start+motion.span();
+                    String problem=null;
                     try {
-                        var rows=math.getRowLayout();
-                        int actorRow=rows==null ? targetTrackIndex : rows.ownerAt(ImGui.getMousePosY()-trackRegionTop+scrollY);
-                        motion.insert(model,model.getTrackAt(actorRow),model.screenToTime(mouseX,contentX));
+                        if (mouseX<contentX) throw new IllegalArgumentException("请拖到时间线内容区域");
+                        end=motion.previewEnd(model,track,start);
+                    } catch (IllegalArgumentException failure) { problem=failure.getMessage(); }
+                    if (track!=null && mouseX>=contentX && Float.isFinite(end)) {
+                        var draw=ImGui.getWindowDrawList();
+                        float top=trackRegionTop+math.trackContentY(actorRow)-scrollY+1;
+                        float bottom=top+Math.max(4,math.trackHeaderHeight(actorRow)-2);
+                        float right=Math.max(mouseX+3,math.timeToX(end));
+                        int fill=problem==null ? ImGui.getColorU32(.15f,.8f,.56f,.45f) : ImGui.getColorU32(1,.27f,.3f,.45f);
+                        draw.addRectFilled(mouseX,top,right,bottom,fill,3);
+                        draw.addRect(mouseX,top,right,bottom,ImGui.getColorU32(1,1,1,.75f),3);
+                    }
+                    if (problem!=null) ImGui.setTooltip(problem);
+                    if (ImGui.acceptDragDropPayload(com.director.ui.actor.pose.ActorMotionDrop.TYPE)==null) return -1;
+                    try {
+                        if (problem!=null) throw new IllegalArgumentException(problem);
+                        motion.insert(model,track,start);
                         if (onDataChangedCallback!=null) onDataChangedCallback.run();
                     } catch (IllegalArgumentException failure) {
                         var client=net.minecraft.client.MinecraftClient.getInstance();

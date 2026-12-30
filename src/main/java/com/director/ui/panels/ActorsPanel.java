@@ -118,8 +118,13 @@ public final class ActorsPanel extends AbstractPanel implements ICommandsAware {
             ImGui.textDisabled(diagnosticText("no_model"));
             return;
         }
+        com.director.ui.actor.pose.ActorAnimationAssetPanel.renderInTab(model,animationActorId());
+    }
+
+    public static java.util.UUID animationActorId() {
         java.util.UUID selectedActorId = null;
         Object sel = DirectorServices.get().uiSelection().getCurrentSelection();
+        if (sel instanceof com.director.timeline.model.TimelineClip clip) sel=clip.getParentTrack();
         if (sel instanceof com.director.actor.Actor actor) {
             selectedActorId = actor.getActorId();
         } else if (sel instanceof com.director.timeline.model.TimelineTrack track
@@ -127,7 +132,7 @@ public final class ActorsPanel extends AbstractPanel implements ICommandsAware {
                 && track.getActorTrackPayload().getActorRef() != null) {
             selectedActorId = track.getActorTrackPayload().getActorRef().getActorId();
         }
-        com.director.ui.actor.pose.ActorAnimationAssetPanel.renderInTab(model, selectedActorId);
+        return selectedActorId;
     }
 
     private static String diagnosticText(String key) {

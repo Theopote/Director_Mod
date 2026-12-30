@@ -38,7 +38,16 @@ public final class GlobalAnimationPackStore {
     }
 
     private final Path overrideDir;
-    private String lastFingerprint = "";
+    public record Slot(Path file,AnimationPackManifest manifest,boolean active,long bytes,
+                       java.nio.file.attribute.FileTime modified,List<String> warnings) {}
+    private static final String DISABLED=".disabled";
+    private List<Slot> slots=List.of();
+    private String lastFingerprint;
+    public synchronized List<Slot> slots() { return slots; }
+    public synchronized Slot active(String id) {
+        return slots.stream().filter(p->p.active() && p.manifest().packId().equals(id)).findFirst().orElse(null);
+    }
+
     private List<AnimationAsset> cachedAssets = List.of();
     private int cachedPackCount = 0;
     private List<AnimationPackManifest> manifests=List.of();
@@ -65,7 +74,7 @@ public final class GlobalAnimationPackStore {
     }
 
     public synchronized void invalidateCache() {
-        lastFingerprint = "";
+        lastFingerprint = null;
     }
 
     /**
@@ -105,31 +114,144 @@ public final class GlobalAnimationPackStore {
             Path sourcePackFile,
             AnimationAssetLibrary activeLibrary,
             AnimationPackIO.ConflictPolicy policy) throws IOException {
-        Objects.requireNonNull(sourcePackFile, "sourcePackFile");
-        // Validate before copying into global directory
-        AnimationPackIO.inspectPack(sourcePackFile);
+        return install(sourcePackFile,null,null,activeLibrary,policy);
+    }
 
-        Path dir = getPacksDirectory().toAbsolutePath().normalize();
+    /** Supplying the exact reviewed slot is required to replace an installed version. */
+    public synchronized AnimationPackIO.ImportReport install(Path source,AnimationPackManifest reviewed,
+            Slot previous,AnimationAssetLibrary library,AnimationPackIO.ConflictPolicy policy) throws IOException {
+        if (library!=null && library.isReadOnlySnapshot()) throw new IOException("不能修改只读动画库");
+        if (policy==AnimationPackIO.ConflictPolicy.OVERWRITE) throw new IOException("全局安装不能覆盖工程动作");
+        Path dir=getPacksDirectory().toAbsolutePath().normalize();
         Files.createDirectories(dir);
-        Path fileNamePath = sourcePackFile.getFileName();
-        String rawName = fileNamePath == null ? "pack" : fileNamePath.toString();
-        String baseName = sanitizeFileBase(rawName.replaceAll("(?i)\\.dirpack$", ""));
-        Path dest = dir.resolve(baseName + AnimationPackIO.FILE_EXTENSION).normalize();
-        if (!dest.startsWith(dir)) {
-            throw new IOException("非法动作包文件名: " + rawName);
+        if (Files.size(source)>40L*1024*1024) throw new IOException("资源包超过安装大小限制");
+        Path temp=Files.createTempFile(dir,".install-",".tmp");
+        try {
+            Files.copy(source,temp,StandardCopyOption.REPLACE_EXISTING);
+            var checked=AnimationPackIO.inspectPack(temp);
+            var manifest=checked.manifest();
+            if (reviewed!=null && !reviewed.equals(manifest)) throw new IOException("资源包已变化，请重新选择");
+            rescan();
+            if (previous!=null) {
+                requireCurrent(previous);
+                if (!previous.active() || !previous.manifest().packId().equals(manifest.packId())
+                        || !newer(manifest.version(),previous.manifest().version()))
+                    throw new IOException("升级需要相同包 ID 和更高的数字版本号");
+            }
+            validateInstall(checked,previous);
+            Path dest=previous!=null ? previous.file() : available(dir,sanitizeFileBase(
+                    source.getFileName().toString().replaceFirst("(?i)\\.dirpack$","")),AnimationPackIO.FILE_EXTENSION);
+            var staged=new AnimationAssetLibrary();
+            if (library!=null) for (var existing:library.all()) staged.addIfAbsent(existing);
+            AnimationPackIO.ImportReport report;
+            try {
+                report=AnimationPackIO.importInspected(checked,staged,policy==null ? AnimationPackIO.ConflictPolicy.RENAME : policy);
+            } finally {
+                if (library!=null) for (var existing:library.all()) staged.remove(existing.id());
+            }
+            Path backup=previous==null ? null : archive(previous.file());
+            boolean moved=false;
+            try {
+                Files.move(temp,dest);
+                moved=true;
+                if (library!=null) for (var asset:staged.all()) {
+                    if (!library.addIfAbsent(asset)) throw new IOException("工程资产已变化，请重新导入");
+                }
+            } catch (IOException | RuntimeException failure) {
+                if (library!=null) for (var asset:staged.all()) {
+                    try {
+                        if (library.find(asset.id()).orElse(null)==asset) library.remove(asset.id());
+                    } catch (RuntimeException rollback) { failure.addSuppressed(rollback); }
+                }
+                if (moved) {
+                    try { Files.move(dest,temp); }
+                    catch (IOException rollback) { failure.addSuppressed(rollback); }
+                }
+                if (backup!=null) {
+                    try { Files.move(backup,dest); }
+                    catch (IOException restore) { failure.addSuppressed(restore); }
+                }
+                invalidateCache();
+                throw failure;
+            } finally { staged.clear(); }
+            invalidateCache();
+            refreshIfNeeded();
+            return report;
+        } finally { Files.deleteIfExists(temp); }
+    }
+
+    public static boolean newer(String candidate,String current) {
+        if (!candidate.matches("[0-9]{1,9}(?:[.][0-9]{1,9}){0,3}") ||
+                !current.matches("[0-9]{1,9}(?:[.][0-9]{1,9}){0,3}")) return false;
+        String[] a=candidate.split("[.]"), b=current.split("[.]");
+        for (int i=0;i<Math.max(a.length,b.length);i++) {
+            int x=i<a.length ? Integer.parseInt(a[i]) : 0;
+            int y=i<b.length ? Integer.parseInt(b[i]) : 0;
+            if (x!=y) return x>y;
         }
-        if (!sourcePackFile.toAbsolutePath().normalize().equals(dest.toAbsolutePath().normalize())) {
-            Files.copy(sourcePackFile, dest, StandardCopyOption.REPLACE_EXISTING);
+        return false;
+    }
+
+    private void validateInstall(AnimationPackIO.InspectedPack checked,Slot previous) throws IOException {
+        var m=checked.manifest();
+        if (checked.assets().isEmpty() || !checked.warnings().isEmpty() || checked.assets().size()!=m.entries().size())
+            throw new IOException("包中存在缺失或无效的动作，未安装");
+        var ids=new java.util.HashSet<String>();
+        for (int i=0;i<checked.assets().size();i++) {
+            var asset=checked.assets().get(i);
+            var entry=m.entries().get(i);
+            if (!entry.assetId().equals(asset.id()) || !entry.rigId().equals(asset.rigId()) || !ids.add(asset.id()))
+                throw new IOException("清单与动作 ID、骨骼不一致或 ID 重复");
+            if (com.director.actor.animation.AnimationLibrary.getInstance().get(asset.id()).isPresent())
+                throw new IOException("与内置动作 ID 冲突 "+asset.id());
+        }
+        checkConflicts(m.packId(),ids,previous);
+    }
+
+    private void checkConflicts(String packId,java.util.Set<String> ids,Slot previous) throws IOException {
+        for (var slot:slots) {
+            if (!slot.active() || slot.equals(previous)) continue;
+            if (slot.manifest().packId().equals(packId)) throw new IOException("已安装同 ID 资源包，请先检查版本");
+            for (var entry:slot.manifest().entries())
+                if (ids.contains(entry.assetId())) throw new IOException("动作 ID 已被其他全局包使用 "+entry.assetId());
+        }
+    }
+
+    private void rescan() throws IOException {
+        invalidateCache();
+        refreshIfNeeded();
+        if (lastFingerprint==null) throw new IOException("无法读取全局资源包目录");
+    }
+    private void requireCurrent(Slot slot) throws IOException {
+        if (!slots.contains(slot) || Files.isSymbolicLink(slot.file())) throw new IOException("安装状态已变化，请刷新后重试");
+    }
+    private static Path available(Path dir,String stem,String suffix) {
+        var target=dir.resolve(stem+suffix);
+        for (int n=2;Files.exists(target,java.nio.file.LinkOption.NOFOLLOW_LINKS);n++)
+            target=dir.resolve(stem+"_"+n+suffix);
+        return target;
+    }
+    private static Path archive(Path file) throws IOException {
+        String name=file.getFileName().toString();
+        String ext=AnimationPackIO.FILE_EXTENSION;
+        return Files.move(file,available(file.getParent(),name.substring(0,name.length()-ext.length()),ext+DISABLED));
+    }
+
+    /** Only change global availability. Never remove local copies or edit timeline bindings. */
+    public synchronized void setActive(Slot slot,boolean enabled) throws IOException {
+        rescan();
+        requireCurrent(slot);
+        if (slot.active()==enabled) throw new IOException("安装状态已变化");
+        if (!enabled) archive(slot.file());
+        else {
+            validateInstall(AnimationPackIO.inspectPack(slot.file()),null);
+            String name=slot.file().getFileName().toString();
+            String ext=AnimationPackIO.FILE_EXTENSION;
+            String stem=name.substring(0,name.length()-DISABLED.length()-ext.length());
+            Files.move(slot.file(),available(slot.file().getParent(),stem,ext));
         }
         invalidateCache();
         refreshIfNeeded();
-        if (activeLibrary != null) {
-            return AnimationPackIO.importPack(dest, activeLibrary, policy);
-        }
-        var inspected = AnimationPackIO.inspectPack(dest);
-        return new AnimationPackIO.ImportReport(inspected.manifest(),
-                inspected.assets().stream().map(AnimationAsset::id).toList(),
-                List.of(), List.of(), inspected.warnings());
     }
 
     /**
@@ -144,22 +266,31 @@ public final class GlobalAnimationPackStore {
             List<String> tags,
             AnimationAsset asset,
             AnimationAssetLibrary activeLibrary) throws IOException {
-        Objects.requireNonNull(asset, "asset");
-        Path dir = getPacksDirectory();
-        Files.createDirectories(dir);
+        return saveAssetAsGlobalPack(packName,category,author,description,tags,asset,activeLibrary,"1.0.0");
+    }
 
-        String safeName = sanitizeFileBase(packName == null || packName.isBlank() ? asset.name() : packName);
-        Path target = dir.resolve(safeName + AnimationPackIO.FILE_EXTENSION);
-        int suffix = 2;
-        while (Files.exists(target)) {
-            target = dir.resolve(safeName + "_" + (suffix++) + AnimationPackIO.FILE_EXTENSION);
-        }
-        String packId = "pack:" + safeName.toLowerCase(Locale.ROOT);
+    public synchronized Path saveAssetAsGlobalPack(String packName,String category,String author,
+            String description,List<String> tags,AnimationAsset asset,AnimationAssetLibrary activeLibrary,
+            String version) throws IOException {
+        Objects.requireNonNull(asset, "asset");
+        Path dir=getPacksDirectory().toAbsolutePath().normalize();
+        Files.createDirectories(dir);
+        rescan();
+        String safeName=sanitizeFileBase(packName==null || packName.isBlank() ? asset.name() : packName);
+        String stem=safeName;
+        for (int n=2;active(packIdForName(stem))!=null || Files.exists(dir.resolve(stem+AnimationPackIO.FILE_EXTENSION),
+                java.nio.file.LinkOption.NOFOLLOW_LINKS);n++) stem=safeName+"_"+n;
+        Path target=dir.resolve(stem+AnimationPackIO.FILE_EXTENSION);
+        String packId=packIdForName(stem);
+        if (activeLibrary!=null && activeLibrary.isReadOnlySnapshot()) throw new IOException("不能修改只读动画库");
+        if (com.director.actor.animation.AnimationLibrary.getInstance().get(asset.id()).isPresent())
+            throw new IOException("与内置动作 ID 冲突 "+asset.id());
+        checkConflicts(packId,java.util.Set.of(asset.id()),null);
         AnimationPackIO.exportPack(
                 target, packId,
                 packName == null || packName.isBlank() ? asset.name() : packName.trim(),
                 author == null ? "" : author.trim(),
-                "1.0.0",
+                version,
                 category == null ? "" : category.trim(),
                 description == null ? "" : description.trim(),
                 tags == null ? List.of() : tags,
@@ -174,19 +305,21 @@ public final class GlobalAnimationPackStore {
     }
 
     private void refreshIfNeeded() {
-        Path dir = getPacksDirectory();
+        Path dir = getPacksDirectory().toAbsolutePath().normalize();
         if (!Files.isDirectory(dir)) {
             cachedAssets = List.of();
             cachedPackCount = 0;
             manifests=List.of();
-            lastFingerprint = "";
+            slots=List.of();
+            lastFingerprint = null;
             return;
         }
         List<Path> packFiles = new ArrayList<>();
         StringBuilder fp = new StringBuilder();
         try (var stream = Files.list(dir)) {
-            stream.filter(Files::isRegularFile)
-                    .filter(p -> p.getFileName().toString().toLowerCase(Locale.ROOT).endsWith(AnimationPackIO.FILE_EXTENSION))
+            stream.filter(p->Files.isRegularFile(p,java.nio.file.LinkOption.NOFOLLOW_LINKS))
+                    .filter(p -> p.getFileName().toString().toLowerCase(Locale.ROOT).endsWith(AnimationPackIO.FILE_EXTENSION)
+                            || p.getFileName().toString().toLowerCase(Locale.ROOT).endsWith(AnimationPackIO.FILE_EXTENSION+DISABLED))
                     .sorted(Comparator.comparing(p -> p.getFileName().toString()))
                     .forEach(p -> {
                         packFiles.add(p);
@@ -208,11 +341,16 @@ public final class GlobalAnimationPackStore {
         }
 
         List<AnimationAsset> loaded = new ArrayList<>();
+        var scanned=new ArrayList<Slot>();
         int validPacks = 0;
         var summaries=new ArrayList<AnimationPackManifest>();
         for (Path packFile : packFiles) {
             try {
                 var inspected = AnimationPackIO.inspectPack(packFile);
+                boolean enabled=!packFile.getFileName().toString().toLowerCase(Locale.ROOT).endsWith(DISABLED);
+                scanned.add(new Slot(packFile,inspected.manifest(),enabled,Files.size(packFile),
+                        Files.getLastModifiedTime(packFile),inspected.warnings()));
+                if (!enabled || !inspected.warnings().isEmpty()) continue;
                 loaded.addAll(inspected.assets());
                 summaries.add(inspected.manifest());
                 validPacks++;
@@ -220,10 +358,15 @@ public final class GlobalAnimationPackStore {
                 LOGGER.warn("[GlobalAnimationPackStore] Skipping invalid pack {}: {}", packFile.getFileName(), e.getMessage());
             }
         }
+        slots=List.copyOf(scanned);
         cachedAssets = List.copyOf(loaded);
         cachedPackCount = validPacks;
         manifests=List.copyOf(summaries);
         lastFingerprint = currentFp;
+    }
+
+    public static String packIdForName(String name) {
+        return "pack:"+sanitizeFileBase(name).toLowerCase(Locale.ROOT);
     }
 
     private static String sanitizeFileBase(String raw) {

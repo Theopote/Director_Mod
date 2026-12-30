@@ -1,6 +1,7 @@
 package com.director.ui.actor.pose;
 
 import com.director.actor.animation.AnimationData;
+import com.director.actor.animation.pack.GlobalAnimationPackStore;
 import com.director.actor.animation.asset.AnimationAsset;
 import com.director.actor.animation.asset.AnimationAssetLibrary;
 import com.director.actor.animation.asset.AnimationMarker;
@@ -22,9 +23,16 @@ public final class ActorAnimationAssetPanel {
     private static final float[] rate={1};
     private static String rateOwner;
     private static boolean cards=true;
+    private static final ActorMotionThumbnail thumbnails=new ActorMotionThumbnail();
+    private static final imgui.type.ImBoolean detached=new imgui.type.ImBoolean(false);
+    private static TimelineModel browserOwner;
+    // The ImGui binding only holds a weak reference, including on the delivery frame.
+    private static ActorMotionDrop dragging;
     private record PendingPack(java.nio.file.Path file,long size,java.nio.file.attribute.FileTime modified,
-                               com.director.actor.animation.pack.AnimationPackManifest manifest,List<String> warnings) {}
+                               com.director.actor.animation.pack.AnimationPackManifest manifest,List<String> warnings,ActorPackPreview demo) {}
     private static PendingPack pendingPack;
+    private static GlobalAnimationPackStore.Slot pendingToggle;
+    private static final ImString packVersion=new ImString("1.0.0",48);
     private static ActorAssetShelf shelf;
 
     private static String label(String key) { return I18n.translate("gui.director.actor.assets."+key); }
@@ -103,7 +111,39 @@ public final class ActorAnimationAssetPanel {
 
     /** 在演员面板独立“动画”标签页中直接展开渲染，避免二次折叠。 */
     public static void renderInTab(TimelineModel model, UUID actorId) {
+        if (detached.get() && browserOwner==model) {
+            if (ImGui.button(label("dock_browser"),-1,0)) detached.set(false);
+            return;
+        }
+        if (ImGui.button(label("open_browser"),-1,0)) {
+            browserOwner=model;
+            detached.set(true);
+            return;
+        }
         render(model, actorId, true);
+    }
+
+    public static void renderDetached() {
+        if (dragging!=null && !ImGui.isMouseDown(0)) dragging=null;
+        if (!detached.get()) { browserOwner=null; return; }
+        var model=com.director.core.DirectorServices.get().containerTimeline().getTimelineModel();
+        if (model==null || model!=browserOwner) {
+            ActorAnimationTryOnSession.getInstance().stop();
+            thumbnails.clear();
+            detached.set(false);
+            browserOwner=null;
+            return;
+        }
+        ImGui.setNextWindowSize(com.director.ui.theme.UITheme.scaled(720),
+                com.director.ui.theme.UITheme.scaled(610),imgui.flag.ImGuiCond.FirstUseEver);
+        boolean show=ImGui.begin(label("browser_title")+"###directorMotionBrowser",detached);
+        try {
+            if (show) render(model,com.director.ui.panels.ActorsPanel.animationActorId(),true);
+        } finally { ImGui.end(); }
+        if (!detached.get()) {
+            browserOwner=null;
+            ActorAnimationTryOnSession.getInstance().stop();
+        }
     }
 
     private static void render(TimelineModel model, UUID actorId, boolean standaloneTab) {
@@ -273,10 +313,13 @@ public final class ActorAnimationAssetPanel {
         var settings = ActorAnimationAuthoringSettings.getInstance();
         if (ownerModel != model) {
             ownerModel = model;
+            thumbnails.clear();
+            dragging=null;
             shelfView.set(0);
             categoryView.set(0);
             rateOwner=null;
             pendingPack=null;
+            pendingToggle=null;
             ownerActor = actorId;
             ActorAnimationTryOnSession.getInstance().onContextChanged(model, actorId);
             actorFilterStates.clear();
@@ -297,6 +340,7 @@ public final class ActorAnimationAssetPanel {
             }
             rateOwner=null;
             pendingPack=null;
+            pendingToggle=null;
             ownerActor = actorId;
             ActorAnimationTryOnSession.getInstance().onContextChanged(model, actorId);
             selected = null;
@@ -401,12 +445,25 @@ public final class ActorAnimationAssetPanel {
             if (visible.isEmpty()) {
                 ImGui.textDisabled("没有匹配的动画；可清空搜索或调整用途、兼容筛选。");
             } else {
-                float maxListH = com.director.ui.theme.UITheme.scaled(180f);
-                boolean showRows=ImGui.beginChild("assetResults", 0,
-                        Math.min(maxListH, visible.size() * (cards ? 2 : 1) * ImGui.getTextLineHeightWithSpacing() + com.director.ui.theme.UITheme.scaled(8f)), true);
+                float gap=ImGui.getStyle().getItemSpacing().x;
+                float cardHeight=com.director.ui.theme.UITheme.scaled(126);
+                float rowHeight=cards ? cardHeight+ImGui.getStyle().getItemSpacing().y : ImGui.getTextLineHeightWithSpacing();
+                float listHeight=detached.get() ? Math.max(cardHeight,ImGui.getContentRegionAvailY()*.54f)
+                        : com.director.ui.theme.UITheme.scaled(cards?278:180);
+                boolean showRows=ImGui.beginChild("assetResults",0,Math.min(listHeight,
+                        rowHeight*visible.size()+com.director.ui.theme.UITheme.scaled(12)),true);
                 try {
                     if (showRows) {
+                        float width=ImGui.getContentRegionAvailX();
+                        int columns=cards ? Math.max(1,(int)((width+gap)/(com.director.ui.theme.UITheme.scaled(138)+gap))) : 1;
+                        float cell=Math.max(1,(width-gap*(columns-1))/columns);
+                        int index=0;
                         for (var entry : visible) {
+                            if (index++%columns!=0) ImGui.sameLine(0,gap);
+                            if (cards && !ImGui.isRectVisible(cell,cardHeight)) {
+                                ImGui.dummy(cell,cardHeight);
+                                continue;
+                            }
                             var asset = library.find(entry.id()).orElse(null);
                             boolean isSelected = asset != null ? selected == asset
                                     : selectedBuiltin != null && entry.id().equals(selectedBuiltin.id());
@@ -415,19 +472,27 @@ public final class ActorAnimationAssetPanel {
                                 case PLAYBACK_MAPPED -> " · " + I18n.translate("gui.director.actor.assets.compat_mapped_short");
                                 case INCOMPATIBLE -> " · " + I18n.translate("gui.director.actor.assets.compat_incompat_short");
                             };
-                            if (ImGui.smallButton((shelf().favorite(entry.id()) ? "[*]" : "[ ]")+"##favorite"+entry.id())
-                                    && !shelf().toggle(entry.id()))
-                                setStatus(com.director.ui.feedback.InlineNotice.Level.WARNING,label("prefs_error"));
-                            if (ImGui.isItemHovered()) ImGui.setTooltip(label("favorites"));
-                            ImGui.sameLine();
-                            String detail=entry.purpose().label()+compatTag;
-                            if (cards && !entry.isPose()) {
-                                float seconds=ActorMotionDrop.capture(model,entry.id(),1).duration();
-                                detail=Math.round(seconds*100)/100f+" s · "+detail;
+                            boolean clicked;
+                            boolean favorite=shelf().favorite(entry.id());
+                            boolean onStar=false;
+                            if (cards) {
+                                float x=ImGui.getCursorScreenPosX(),y=ImGui.getCursorScreenPosY();
+                                clicked=ImGui.invisibleButton("##asset:"+entry.id(),cell,cardHeight);
+                                boolean hover=ImGui.isItemHovered();
+                                float star=com.director.ui.theme.UITheme.scaled(25);
+                                onStar=hover && ImGui.getMousePosX()>=x+cell-star && ImGui.getMousePosY()<=y+star;
+                                if (onStar && clicked) {
+                                    toggleFavorite(entry.id());
+                                    clicked=false;
+                                }
+                                drawMotionCard(entry,asset,x,y,cell,cardHeight,isSelected,hover,onStar,favorite);
+                            } else {
+                                if (ImGui.smallButton((favorite ? "[*]" : "[ ]")+"##favorite"+entry.id())) toggleFavorite(entry.id());
+                                if (ImGui.isItemHovered()) ImGui.setTooltip(label("favorites"));
+                                ImGui.sameLine();
+                                clicked=ImGui.selectable(entry.name()+" · "+entry.purpose().label()+compatTag+"##asset:"+entry.id(),isSelected);
                             }
-                            String row=entry.name()+(cards ? "\n" : " · ")+detail;
-                            boolean clicked=ImGui.selectable(row+"##asset:"+entry.id(),isSelected);
-                            boolean twice=ImGui.isItemHovered() && ImGui.isMouseDoubleClicked(0);
+                            boolean twice=!onStar && ImGui.isItemHovered() && ImGui.isMouseDoubleClicked(0);
                             if (clicked || twice) {
                                 if (!isSelected) ActorAnimationTryOnSession.getInstance().stop();
                                 if (asset != null) {
@@ -440,10 +505,11 @@ public final class ActorAnimationAssetPanel {
                                 clearStatus();
                                 if (twice && !readOnly && actorId!=null) beginTry(model,actorId,entry.id());
                             }
-                            if (!readOnly && !entry.isPose() && ImGui.beginDragDropSource()) {
+                            if (!onStar && !readOnly && !entry.isPose() && ImGui.beginDragDropSource()) {
                                 try {
-                                    var drop=ActorMotionDrop.capture(model,entry.id(),entry.id().equals(rateOwner)?rate[0]:1);
-                                    ImGui.setDragDropPayload(ActorMotionDrop.TYPE,drop);
+                                    if (dragging==null || dragging.owner()!=model || !entry.id().equals(dragging.id()))
+                                        dragging=ActorMotionDrop.capture(model,entry.id(),entry.id().equals(rateOwner)?rate[0]:1);
+                                    ImGui.setDragDropPayload(ActorMotionDrop.TYPE,dragging);
                                     ImGui.textUnformatted(entry.name());
                                 } finally { ImGui.endDragDropSource(); }
                             }
@@ -453,7 +519,7 @@ public final class ActorAnimationAssetPanel {
                                     case PLAYBACK_MAPPED -> I18n.translate("gui.director.actor.assets.compat_mapped_tip");
                                     case INCOMPATIBLE -> I18n.translate("gui.director.actor.assets.compat_incompat_tip");
                                 };
-                                ImGui.setTooltip(entry.id() + " · " + entry.rigName() + compatTip);
+                                ImGui.setTooltip(onStar ? label("favorites") : entry.name()+" · "+entry.id()+" · "+entry.rigName()+compatTip);
                             }
                         }
                     }
@@ -672,6 +738,7 @@ public final class ActorAnimationAssetPanel {
                         String defaultName = actor != null ? actor.getName() + "_Action" : "ActorAction";
                         if (selected != null && !selected.name().isBlank()) defaultName = selected.name();
                         packNameDraft.set(defaultName);
+                        packVersion.set("1.0.0");
                         savePackError = "";
                         openSavePackModal = true;
                     }
@@ -684,24 +751,7 @@ public final class ActorAnimationAssetPanel {
                 try { reviewPack(model,library); }
                 finally { ImGui.endDisabled(); }
             }
-            int globalPackCount = com.director.actor.animation.pack.GlobalAnimationPackStore.getInstance().getCachedPackCount();
-            if (globalPackCount > 0) {
-                ImGui.textDisabled(I18n.translate("gui.director.actor.assets.global_pack_count", globalPackCount));
-            }
-            int packIndex=0;
-            for (var pack:com.director.actor.animation.pack.GlobalAnimationPackStore.getInstance().manifests()) {
-                ImGui.pushID(packIndex++);
-                if (ImGui.treeNode(pack.name()+" · "+pack.version()+"##installed")) {
-                    ImGui.textWrapped(pack.author()+" · "+pack.category());
-                    if (!pack.description().isBlank()) ImGui.textWrapped(pack.description());
-                    for (var item:pack.entries()) {
-                        ImGui.textUnformatted(item.name()+" · "+item.rigId());
-                        if (ImGui.isItemHovered()) ImGui.setTooltip(item.assetId());
-                    }
-                    ImGui.treePop();
-                }
-                ImGui.popID();
-            }
+            managePacks(model,library,readOnly);
             ImGui.checkbox(I18n.translate("gui.director.actor.assets.install_global") + "##installGlobalPack", installImportedPackGlobally);
             float halfW = halfButtonWidth();
             ImGui.beginDisabled(readOnly);
@@ -712,14 +762,15 @@ public final class ActorAnimationAssetPanel {
                         String file = choosePackFile(false);
                         if (file != null) {
                             if (com.director.core.DirectorServices.get().containerTimeline().getTimelineModel() != model
-                                    || !java.util.Objects.equals(actorId, com.director.ui.actor.selection.ActorSelectionHub.getSelectedActorId())
+                                    || !java.util.Objects.equals(actorId, com.director.ui.panels.ActorsPanel.animationActorId())
                                     || Float.compare(time, model.getCurrentTime()) != 0)
                                 throw new IllegalArgumentException(I18n.translate("gui.director.actor.assets.import_context_changed"));
                             pendingPack=null;
                             var path=java.nio.file.Path.of(file);
                             var inspected=com.director.actor.animation.pack.AnimationPackIO.inspectPack(path);
                             pendingPack=new PendingPack(path,java.nio.file.Files.size(path),
-                                    java.nio.file.Files.getLastModifiedTime(path),inspected.manifest(),inspected.warnings());
+                                    java.nio.file.Files.getLastModifiedTime(path),inspected.manifest(),inspected.warnings(),
+                                    new ActorPackPreview(inspected.assets()));
                             clearStatus();
                         }
                     } catch (java.io.IOException | RuntimeException e) {
@@ -744,7 +795,7 @@ public final class ActorAnimationAssetPanel {
                                 path = path.resolveSibling(fileName + com.director.actor.animation.pack.AnimationPackIO.FILE_EXTENSION);
                             }
                             String packName = path.getFileName().toString().replaceAll("(?i)\\.dirpack$", "");
-                            String packId = "pack:" + packName.toLowerCase(java.util.Locale.ROOT).replaceAll("[^a-z0-9_.-]+", "_");
+                            String packId = GlobalAnimationPackStore.packIdForName(packName);
                             var manifest = com.director.actor.animation.pack.AnimationPackIO.exportPack(
                                     path, packId, packName, "", "1.0.0", "", "", List.of(), projectAssets);
                             setStatus(com.director.ui.feedback.InlineNotice.Level.INFO, I18n.translate("gui.director.actor.assets.export_pack_done",
@@ -771,7 +822,7 @@ public final class ActorAnimationAssetPanel {
                         String file = chooseFile(false);
                         if (file != null) {
                             if (com.director.core.DirectorServices.get().containerTimeline().getTimelineModel() != model
-                                    || !java.util.Objects.equals(actorId, com.director.ui.actor.selection.ActorSelectionHub.getSelectedActorId())
+                                    || !java.util.Objects.equals(actorId, com.director.ui.panels.ActorsPanel.animationActorId())
                                     || Float.compare(time, model.getCurrentTime()) != 0)
                                 throw new IllegalArgumentException(I18n.translate("gui.director.actor.assets.import_context_changed"));
                             selectAsset(ActorAnimationAssetEditing.importFile(model, library,
@@ -816,6 +867,109 @@ public final class ActorAnimationAssetPanel {
         if (!standaloneTab) ImGui.treePop();
     }
 
+    private static void toggleFavorite(String id) {
+        if (!shelf().toggle(id)) setStatus(com.director.ui.feedback.InlineNotice.Level.WARNING,label("prefs_error"));
+    }
+
+    private static void drawMotionCard(ActorAnimationCatalog.Entry entry,AnimationAsset asset,
+            float x,float y,float w,float h,boolean selected,boolean hover,boolean onStar,boolean favorite) {
+        var draw=ImGui.getWindowDrawList();
+        float pad=com.director.ui.theme.UITheme.scaled(6);
+        float line=ImGui.getTextLineHeightWithSpacing();
+        float size=Math.max(1,Math.min(w-2*pad,h-2*line-2*pad));
+        int accent=ImGui.getColorU32(.26f,.82f,.76f,1);
+        int text=ImGui.getColorU32(imgui.flag.ImGuiCol.Text);
+        int muted=ImGui.getColorU32(imgui.flag.ImGuiCol.TextDisabled);
+        draw.addRectFilled(x,y,x+w,y+h,ImGui.getColorU32(hover ? imgui.flag.ImGuiCol.FrameBgHovered : imgui.flag.ImGuiCol.FrameBg),5);
+        if (selected) draw.addRect(x,y,x+w,y+h,accent,5);
+        draw.pushClipRect(x+pad,y,x+w-pad,y+h,true);
+        try {
+            thumbnails.draw(entry,asset,x+(w-size)/2,y+pad,size,hover && !onStar);
+            float title=y+h-2*line-pad;
+            draw.addText(x+pad,title,text,entry.name());
+            String detail=entry.purpose().label();
+            if (!entry.isPose()) {
+                float duration=asset!=null ? asset.duration() : com.director.actor.animation.AnimationLibrary.getInstance()
+                        .get(entry.id()).map(AnimationData::getDuration).orElse(0f);
+                detail+=" · "+Math.round(duration*100)/100f+" s";
+            }
+            draw.addText(x+pad,title+line,muted,detail);
+            if (ownerActor!=null && !entry.compatible()) draw.addText(x+pad,y+pad,ImGui.getColorU32(1,.55f,.3f,1),"!");
+            float cx=x+w-2*pad,cy=y+2*pad;
+            int color=favorite ? ImGui.getColorU32(1,.77f,.28f,1) : onStar ? text : muted;
+            for (int i=0;i<5;i++) {
+                double angle=i*Math.PI*.4-Math.PI*.5;
+                float ax=cx+pad*(float)Math.cos(angle),ay=cy+pad*(float)Math.sin(angle);
+                float bx=cx+pad*.45f*(float)Math.cos(angle+.2*Math.PI),by=cy+pad*.45f*(float)Math.sin(angle+.2*Math.PI);
+                float dx=cx+pad*(float)Math.cos(angle+.4*Math.PI),dy=cy+pad*(float)Math.sin(angle+.4*Math.PI);
+                draw.addTriangleFilled(cx,cy,ax,ay,bx,by,color);
+                draw.addTriangleFilled(cx,cy,bx,by,dx,dy,color);
+            }
+        } finally { draw.popClipRect(); }
+    }
+
+    private static String version() {
+        String value=packVersion.get().strip();
+        if (!value.matches("[0-9]{1,9}(?:[.][0-9]{1,9}){0,3}")) throw new IllegalArgumentException(label("invalid_version"));
+        return value;
+    }
+
+    private static int references(TimelineModel model,GlobalAnimationPackStore.Slot slot) {
+        return slot.manifest().entries().stream().mapToInt(e->ActorAnimationAssetEditing.referenceCount(model,e.assetId())).sum();
+    }
+
+    private static void managePacks(TimelineModel model,AnimationAssetLibrary library,boolean readOnly) {
+        var store=GlobalAnimationPackStore.getInstance();
+        if (!ImGui.treeNode(label("pack_manager")+" ("+store.getCachedPackCount()+")###installedPacks")) return;
+        try {
+            if (ImGui.smallButton(label("refresh_packs"))) store.invalidateCache();
+            ImGui.textWrapped(label("pack_keep"));
+            if (pendingToggle!=null && !store.slots().contains(pendingToggle)) pendingToggle=null;
+            for (var slot:store.slots()) {
+                var pack=slot.manifest();
+                ImGui.pushID(slot.file().toString());
+                try {
+                    String title=(slot.active()?"":label("removed_pack")+" · ")+pack.name()+" · "+pack.version();
+                    if (!ImGui.treeNode(title+"###installed")) continue;
+                    try {
+                        ImGui.textUnformatted(pack.packId()+" · "+pack.author());
+                        ImGui.textUnformatted(slot.file().getFileName().toString());
+                        if (!pack.description().isBlank()) ImGui.textWrapped(pack.description());
+                        for (var warning:slot.warnings()) ImGui.textWrapped(warning);
+                        int refs=references(model,slot);
+                        ImGui.textWrapped(I18n.translate("gui.director.actor.assets.pack_refs",pack.entries().size(),refs));
+                        for (var item:pack.entries()) {
+                            ImGui.textUnformatted(item.name()+" · "+item.rigId()+" · "+item.duration()+" s");
+                            if (ImGui.isItemHovered()) ImGui.setTooltip(item.assetId());
+                        }
+                        boolean blocked=!slot.active() && store.active(pack.packId())!=null;
+                        if (blocked) ImGui.textWrapped(label("restore_blocked"));
+                        ImGui.beginDisabled(readOnly || blocked);
+                        try {
+                            if (!slot.equals(pendingToggle)) {
+                                if (ImGui.button(label(slot.active()?"remove_pack":"restore_pack"))) pendingToggle=slot;
+                            } else {
+                                ImGui.textWrapped(label(slot.active()?"remove_question":"restore_question"));
+                                if (ImGui.button(label("confirm_pack_change"))) {
+                                    try {
+                                        store.setActive(slot,!slot.active());
+                                        store.syncInto(library);
+                                        setStatus(com.director.ui.feedback.InlineNotice.Level.INFO,label("pack_done"));
+                                    } catch (java.io.IOException | RuntimeException e) {
+                                        setStatus(com.director.ui.feedback.InlineNotice.Level.ERROR,e.getMessage());
+                                    }
+                                    pendingToggle=null;
+                                }
+                                ImGui.sameLine();
+                                if (ImGui.button(I18n.translate("gui.director.properties.adapter.actor.common.cancel"))) pendingToggle=null;
+                            }
+                        } finally { ImGui.endDisabled(); }
+                    } finally { ImGui.treePop(); }
+                } finally { ImGui.popID(); }
+            }
+        } finally { ImGui.treePop(); }
+    }
+
     private static void reviewPack(TimelineModel model,AnimationAssetLibrary library) {
         var pack=pendingPack.manifest();
         ImGui.textUnformatted(pack.name()+" · "+pack.version()+" · "+pack.author());
@@ -826,8 +980,25 @@ public final class ActorAnimationAssetPanel {
             for (var item:pack.entries()) ImGui.textUnformatted(item.name()+" · "+item.rigId()+" · "+item.duration()+" s");
             ImGui.treePop();
         }
+        pendingPack.demo().draw();
         for (var warning:pendingPack.warnings()) ImGui.textWrapped(warning);
-        if (ImGui.button(label(installImportedPackGlobally.get()?"confirm_install":"confirm_import"))) {
+        boolean global=installImportedPackGlobally.get();
+        var prior=global ? GlobalAnimationPackStore.getInstance().active(pack.packId()) : null;
+        boolean blocked=global && !pendingPack.warnings().isEmpty();
+        if (prior!=null) {
+            ImGui.textWrapped(prior.manifest().version()+" → "+pack.version());
+            if (!GlobalAnimationPackStore.newer(pack.version(),prior.manifest().version())) {
+                ImGui.textWrapped(label("version_blocked"));
+                blocked=true;
+            } else {
+                ImGui.textWrapped(label("pack_keep"));
+                ImGui.textWrapped(I18n.translate("gui.director.actor.assets.pack_refs",prior.manifest().entries().size(),references(model,prior)));
+            }
+        }
+        ImGui.beginDisabled(blocked);
+        boolean confirm=ImGui.button(label(prior!=null?"confirm_upgrade":global?"confirm_install":"confirm_import"));
+        ImGui.endDisabled();
+        if (confirm) {
             try {
                 var file=pendingPack.file();
                 if (java.nio.file.Files.size(file)!=pendingPack.size() ||
@@ -836,7 +1007,7 @@ public final class ActorAnimationAssetPanel {
                 com.director.actor.animation.pack.AnimationPackIO.ImportReport result;
                 if (installImportedPackGlobally.get()) {
                     result = com.director.actor.animation.pack.GlobalAnimationPackStore.getInstance()
-                            .installPack(pendingPack.file(), library,
+                            .install(pendingPack.file(),pack,prior,library,
                                     com.director.actor.animation.pack.AnimationPackIO.ConflictPolicy.RENAME);
                 } else {
                     result = ActorAnimationAssetEditing.importPack(model, library, pendingPack.file());
@@ -916,6 +1087,8 @@ public final class ActorAnimationAssetPanel {
             ImGui.separator();
             com.director.ui.properties.PropertyRow.field(I18n.translate("gui.director.actor.assets.pack_name"));
             ImGui.inputText("##savePackName", packNameDraft);
+            com.director.ui.properties.PropertyRow.field(label("pack_version"));
+            ImGui.inputText("##savePackVersion",packVersion);
             String[] catLabels = new String[PACK_CATEGORIES.length];
             for (int i = 0; i < PACK_CATEGORIES.length; i++) {
                 catLabels[i] = I18n.translate("gui.director.actor.assets.pack_cat_" + PACK_CATEGORIES[i]);
@@ -940,7 +1113,7 @@ public final class ActorAnimationAssetPanel {
                             model, library, actorId, packNameDraft.get(), category, packAuthorDraft.get(), tags);
                     var savedPath = com.director.actor.animation.pack.GlobalAnimationPackStore.getInstance()
                             .saveAssetAsGlobalPack(packNameDraft.get(), category, packAuthorDraft.get(),
-                                    packDescDraft.get(), tags, extracted.asset(), library);
+                                    packDescDraft.get(), tags, extracted.asset(), library,version());
                     selectAsset(extracted.asset(), library);
                     savePackError = "";
                     setStatus(com.director.ui.feedback.InlineNotice.Level.INFO, I18n.translate("gui.director.actor.assets.save_global_done",
@@ -963,9 +1136,9 @@ public final class ActorAnimationAssetPanel {
                             path = path.resolveSibling(fileName + com.director.actor.animation.pack.AnimationPackIO.FILE_EXTENSION);
                         }
                         String packTitle = packNameDraft.get().isBlank() ? extracted.asset().name() : packNameDraft.get().trim();
-                        String packId = "pack:" + packTitle.toLowerCase(java.util.Locale.ROOT).replaceAll("[^a-z0-9_.-]+", "_");
+                        String packId = GlobalAnimationPackStore.packIdForName(packTitle);
                         com.director.actor.animation.pack.AnimationPackIO.exportPack(
-                                path, packId, packTitle, packAuthorDraft.get().trim(), "1.0.0",
+                                path, packId, packTitle, packAuthorDraft.get().trim(), version(),
                                 category, packDescDraft.get().trim(), tags, List.of(extracted.asset()));
                         savePackError = "";
                         setStatus(com.director.ui.feedback.InlineNotice.Level.INFO, I18n.translate("gui.director.actor.assets.export_pack_done", 1, path.toString()));

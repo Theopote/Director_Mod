@@ -606,6 +606,7 @@ public class DirectorUIManager {
 
             // 2. 除菜单栏外的所有面板（UIPanelManager）
             panelManager.renderPanels();
+            com.director.ui.actor.pose.ActorAnimationAssetPanel.renderDetached();
 
             // 3) 全局弹窗/Overlay（不属于某个 Dock 面板）
             var actorAdapter = com.director.ui.properties.PropertyAdapterRegistry.getAdapterFor((Object) "ACTOR_PROJECT");

@@ -171,7 +171,11 @@ public final class AnimationPackIO {
             ConflictPolicy policy) throws IOException {
         Objects.requireNonNull(targetLibrary, "targetLibrary");
         ConflictPolicy effectivePolicy = policy == null ? ConflictPolicy.RENAME : policy;
-        InspectedPack inspected = inspectPack(packFile);
+        return importInspected(inspectPack(packFile),targetLibrary,effectivePolicy);
+    }
+
+    static ImportReport importInspected(InspectedPack inspected,AnimationAssetLibrary targetLibrary,
+                                       ConflictPolicy effectivePolicy) {
         List<String> imported = new ArrayList<>();
         List<String> skipped = new ArrayList<>();
         List<String> renamed = new ArrayList<>();
