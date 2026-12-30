@@ -1,12 +1,17 @@
 package com.director.lighting;
 
+import com.director.client.debug.DirectorPerformanceDiagnostics;
 import com.director.mixin.accessor.LightWorldRendererAccessor;
 import com.director.timeline.model.TimelineModel;
+import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.render.chunk.ChunkRenderData;
 import net.minecraft.client.world.ClientWorld;
 import net.minecraft.util.math.ChunkSectionPos;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.UUID;
 
 /** Live entity lighting and batched terrain lighting have separate immutable snapshots. */
 public final class PointLightRuntime {
@@ -15,7 +20,7 @@ public final class PointLightRuntime {
     private static final LightTerrainRefresh refresh = new LightTerrainRefresh(builds);
     private static long sampleNanos,pendingSince;
     private static int rebuiltSections;
-    /** DIR-072-03: Separate logic sampling cache from per-frame runtime flush/maintenance. */
+    /** DIR-072-03 & Phase 2.10-G.2: Two-stage incremental sampling cache separated from runtime maintenance. */
     private static TimelineModel cachedModel;
     private static boolean lightModelDirty = true;
     private static boolean cachedLogicValid = false;
@@ -24,10 +29,18 @@ public final class PointLightRuntime {
     private static long cachedEditRevision = Long.MIN_VALUE;
     private static long cachedActorEditRevision = Long.MIN_VALUE;
     private static long cachedWorldSessionGen = Long.MIN_VALUE;
+    private static boolean cachedExportCoverage = false;
     private static boolean cachedHasAttachments = false;
+    private static List<PointLight> cachedSampledLights = List.of();
+    private static Map<UUID, LightAttachments.ResolvedPose> cachedAttachmentPoses = Map.of();
     private static List<PointLight> cachedResolvedLights = List.of();
     private static long logicalSampleCount = 0L;
+    private static long timelineSampleCount = 0L;
     private static long logicCacheHitCount = 0L;
+    private static long attachmentPoseSampleCount = 0L;
+    private static long attachmentPoseReuseCount = 0L;
+    private static long attachmentTransformCount = 0L;
+    private static long lightCacheRebuildCount = 0L;
     private static final TimelineModel.ModelChangeListener LIGHT_MODEL_LISTENER = changeType -> {
         if ("marker_added".equals(changeType) || "marker_removed".equals(changeType)) {
             return;
@@ -40,15 +53,20 @@ public final class PointLightRuntime {
                 pendingSince==0?0:(System.nanoTime()-pendingSince)/1e6);
     }
     public static long logicalSampleCount() { return logicalSampleCount; }
+    public static long timelineSampleCount() { return timelineSampleCount; }
     public static long logicCacheHitCount() { return logicCacheHitCount; }
+    public static long attachmentPoseSampleCount() { return attachmentPoseSampleCount; }
+    public static long attachmentPoseReuseCount() { return attachmentPoseReuseCount; }
+    public static long attachmentTransformCount() { return attachmentTransformCount; }
+    public static long lightCacheRebuildCount() { return lightCacheRebuildCount; }
     public static void invalidateLogicCache() { cachedLogicValid = false; lightModelDirty = true; }
     private PointLightRuntime() {}
     public static LightBuildSnapshots buildSnapshots() { return builds; }
     public static int sample(int vanilla, double x, double y, double z) {
-        return PointLightSampler.packed(builds.sampling(refresh.requested()), vanilla, x, y, z);
+        return PointLightSampler.packed(builds.samplingPrepared(refresh.requestedPrepared()), vanilla, x, y, z);
     }
     public static boolean hasLights() {
-        return builds.sampling(refresh.requested()).stream().anyMatch(light -> light.enabled() && light.brightness() > 0);
+        return builds.samplingPrepared(refresh.requestedPrepared()).hasActiveLights();
     }
     static TimelineModel cachedModelForTest() { return cachedModel; }
     private static void bindModelListener(TimelineModel model) {
@@ -60,14 +78,28 @@ public final class PointLightRuntime {
         lightModelDirty = true;
     }
     /**
-     * DIR-072-03 Part A: Incremental logic evaluation separated from runtime maintenance.
-     * Reuses resolved lights when time, model, revisions, world session, and attachments are unchanged.
+     * DIR-072-03 & Phase 2.10-G.2 Part A: Two-stage incremental logic evaluation separated from runtime maintenance.
+     * <ul>
+     *   <li>Stage 1 caches timeline light sampling ({@link LightTimelineSampler#sample}) independently of live attachment poses.</li>
+     *   <li>Stage 2 deduplicates per-pass attachment target pose resolution (resolving each unique actor/camera at most once per pass)
+     *       and compares resolved poses bit-for-bit against the previous evaluation, avoiding redundant transforms and cache rebuilds
+     *       when attached actors/camera are stationary while updating immediately on any 1-ULP movement.</li>
+     * </ul>
      */
     static List<PointLight> evaluateLightsIncremental(TimelineModel model, boolean worldAvailable) {
+        return evaluateLightsIncremental(model, worldAvailable,
+                LightAttachments.LIVE_POSE_RESOLVER, LightAttachments.isExportCoverageActive());
+    }
+
+    static List<PointLight> evaluateLightsIncremental(TimelineModel model, boolean worldAvailable,
+                                                      LightAttachments.PoseResolver poseResolver,
+                                                      boolean useExportCoverage) {
         bindModelListener(model);
         if (!worldAvailable || model == null) {
             cachedLogicValid = false;
             cachedHasAttachments = false;
+            cachedSampledLights = List.of();
+            cachedAttachmentPoses = Map.of();
             cachedResolvedLights = List.of();
             return List.of();
         }
@@ -77,42 +109,133 @@ public final class PointLightRuntime {
         long lightRev = model.getLightEditRevision();
         long actorRev = model.getActorEditContextRevision();
         long worldGen = com.director.client.WorldPlaySession.currentGeneration();
-        // DIR-072-R02: Attached lights depend on live actor preview entity transforms/async spawns
-        // and camera snapshots even while paused, so never skip re-resolving when attachments exist.
-        boolean attachmentMayMove = cachedHasAttachments;
-        if (cachedLogicValid && !lightModelDirty && !attachmentMayMove
+
+        boolean stage1Hit = cachedLogicValid && !lightModelDirty
                 && timeBits == cachedTimeBits
                 && projectRev == cachedProjectRevision
                 && lightRev == cachedEditRevision
-                && actorRev == cachedActorEditRevision
-                && worldGen == cachedWorldSessionGen) {
+                && worldGen == cachedWorldSessionGen;
+
+        if (stage1Hit && !cachedHasAttachments && actorRev == cachedActorEditRevision) {
             logicCacheHitCount++;
+            var diag = DirectorPerformanceDiagnostics.get();
+            if (diag.isEnabled()) {
+                diag.recordLightAttachmentStats(0, 0, 0, 0, false);
+            }
             return cachedResolvedLights;
         }
+
+        List<PointLight> sampled;
+        boolean hasAttachments;
         logicalSampleCount++;
-        List<PointLight> sampled = LightTimelineSampler.sample(model, time);
+        if (stage1Hit) {
+            sampled = cachedSampledLights;
+            hasAttachments = cachedHasAttachments;
+        } else {
+            timelineSampleCount++;
+            sampled = LightTimelineSampler.sample(model, time);
+            hasAttachments = false;
+            for (int i = 0; i < sampled.size(); i++) {
+                PointLight light = sampled.get(i);
+                if (light.rig() != null && light.rig().actorId() != null) {
+                    hasAttachments = true;
+                    break;
+                }
+            }
+        }
+
         List<PointLight> resolved;
-        boolean hasAttachments = false;
+        int attachedCount = 0;
+        int passPoseSamples = 0;
+        int passPoseReuses = 0;
+        int passTransforms = 0;
+        boolean rebuilt = false;
+
         if (sampled.isEmpty()) {
             resolved = List.of();
+            rebuilt = !cachedResolvedLights.isEmpty();
+            cachedAttachmentPoses = Map.of();
+        } else if (!hasAttachments) {
+            resolved = sampled;
+            rebuilt = !stage1Hit || !cachedAttachmentPoses.isEmpty();
+            cachedAttachmentPoses = Map.of();
         } else {
+            // Stage 2: Resolve each unique attachment target at most once in this evaluation pass.
+            Map<UUID, LightAttachments.ResolvedPose> passPoses = new HashMap<>(4);
+            boolean posesUnchanged = stage1Hit && (useExportCoverage == cachedExportCoverage);
+            for (int i = 0; i < sampled.size(); i++) {
+                PointLight light = sampled.get(i);
+                UUID target = light.rig() != null ? light.rig().actorId() : null;
+                if (target == null) continue;
+                attachedCount++;
+                LightAttachments.ResolvedPose pose = passPoses.get(target);
+                if (pose == null) {
+                    pose = poseResolver.resolve(model, target, useExportCoverage);
+                    if (pose == null) pose = LightAttachments.ResolvedPose.ABSENT;
+                    passPoses.put(target, pose);
+                    passPoseSamples++;
+                    if (posesUnchanged) {
+                        LightAttachments.ResolvedPose prev = cachedAttachmentPoses.get(target);
+                        if (prev == null || !pose.sameExact(prev)) {
+                            posesUnchanged = false;
+                        }
+                    }
+                } else {
+                    passPoseReuses++;
+                }
+            }
+            if (posesUnchanged && passPoses.size() == cachedAttachmentPoses.size()) {
+                // Every sampled light and every unique attachment target's exact pose is bit-for-bit identical.
+                cachedActorEditRevision = actorRev;
+                logicCacheHitCount++;
+                attachmentPoseSampleCount += passPoseSamples;
+                attachmentPoseReuseCount += passPoseReuses;
+                var diag = DirectorPerformanceDiagnostics.get();
+                if (diag.isEnabled()) {
+                    diag.recordLightAttachmentStats(attachedCount, passPoseSamples, passPoseReuses, 0, false);
+                }
+                return cachedResolvedLights;
+            }
             var out = new java.util.ArrayList<PointLight>(sampled.size());
-            for (var light : sampled) {
-                if (light.rig() != null && light.rig().actorId() != null) hasAttachments = true;
-                var attached = LightAttachments.resolve(model, light);
-                if (attached != null) out.add(attached);
+            for (int i = 0; i < sampled.size(); i++) {
+                PointLight light = sampled.get(i);
+                UUID target = light.rig() != null ? light.rig().actorId() : null;
+                if (target == null) {
+                    out.add(light);
+                    continue;
+                }
+                LightAttachments.ResolvedPose pose = passPoses.get(target);
+                if (pose != null && pose.present()) {
+                    out.add(LightAttachments.transform(light, pose.x(), pose.y(), pose.z(), pose.yaw(), pose.pitch()));
+                    passTransforms++;
+                }
             }
             resolved = out.isEmpty() ? List.of() : List.copyOf(out);
+            cachedAttachmentPoses = passPoses;
+            rebuilt = true;
         }
+
         cachedTimeBits = timeBits;
         cachedProjectRevision = projectRev;
         cachedEditRevision = lightRev;
         cachedActorEditRevision = actorRev;
         cachedWorldSessionGen = worldGen;
+        cachedExportCoverage = useExportCoverage;
         cachedHasAttachments = hasAttachments;
+        cachedSampledLights = sampled;
         cachedResolvedLights = resolved;
         cachedLogicValid = true;
         lightModelDirty = false;
+        attachmentPoseSampleCount += passPoseSamples;
+        attachmentPoseReuseCount += passPoseReuses;
+        attachmentTransformCount += passTransforms;
+        if (rebuilt) {
+            lightCacheRebuildCount++;
+        }
+        var diag = DirectorPerformanceDiagnostics.get();
+        if (diag.isEnabled()) {
+            diag.recordLightAttachmentStats(attachedCount, passPoseSamples, passPoseReuses, passTransforms, rebuilt);
+        }
         return resolved;
     }
     public static void update(TimelineModel model) {
@@ -124,6 +247,9 @@ public final class PointLightRuntime {
             refresh.reset();
             cachedLogicValid = false;
             lightModelDirty = true;
+            cachedSampledLights = List.of();
+            cachedAttachmentPoses = Map.of();
+            cachedResolvedLights = List.of();
             pendingSince=0;rebuiltSections=0;
         }
         // Part A: Incremental logic evaluation
@@ -140,6 +266,9 @@ public final class PointLightRuntime {
         cachedLogicValid = false;
         lightModelDirty = true;
         cachedHasAttachments = false;
+        cachedExportCoverage = false;
+        cachedSampledLights = List.of();
+        cachedAttachmentPoses = Map.of();
         cachedResolvedLights = List.of();
         sampleNanos = 0L;
         pendingSince = 0L;
@@ -241,7 +370,7 @@ public final class PointLightRuntime {
         int maxAllowedX = camSectionX + Math.max(1, viewDistance);
         int minAllowedZ = camSectionZ - Math.max(1, viewDistance);
         int maxAllowedZ = camSectionZ + Math.max(1, viewDistance);
-        var scheduled = new java.util.HashSet<Long>();
+        var scheduled = new LongOpenHashSet();
         int count = 0;
         for (var b : changed) {
             int x0 = Math.max(minAllowedX, Math.floorDiv(b.minX() - 1, 16));

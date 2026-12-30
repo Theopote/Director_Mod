@@ -177,6 +177,11 @@ public final class ActorRuntimeController {
     private Map<UUID, TimelineTrack> currentFrameOwners;
     private int currentFrameOwnersTimeBits;
     private Map<UUID, List<ActorTrack>> currentFrameActiveTracksByActor;
+    /** Phase 2.10-G.2 (G0-P2-02): O(1) owner cache for external poseFeedback() queries (e.g. attached lights). */
+    private Map<UUID, TimelineTrack> cachedOwnerByActor;
+    private ActorTimelineSource cachedOwnerSource;
+    private int cachedOwnerTimeBits;
+    private long cachedOwnerEditRevision = Long.MIN_VALUE;
     private long lastUpdateEditRevision = Long.MIN_VALUE;
     private long lastUpdateSamplingRevision = Long.MIN_VALUE;
     private long lastUpdatePathRevision = Long.MIN_VALUE;
@@ -210,6 +215,29 @@ public final class ActorRuntimeController {
         for(var runtime:runtimes.values()) runtime.resetWorldResources();
         lastUpdateTime=timelineSource==null?0:timelineSource.getCurrentTime();
         hasUpdateSnapshot=false;
+        invalidateOwnerLookupCache();
+    }
+
+    private void invalidateOwnerLookupCache() {
+        cachedOwnerByActor = null;
+        cachedOwnerSource = null;
+        cachedOwnerEditRevision = Long.MIN_VALUE;
+    }
+
+    private TimelineTrack resolveOwnerTrackCached(ActorTimelineSource source, UUID actorId) {
+        float time = source.getCurrentTime();
+        int timeBits = Float.floatToIntBits(time);
+        long editRev = source.getActorEditContextRevision();
+        Map<UUID, TimelineTrack> owners = cachedOwnerByActor;
+        if (owners == null || cachedOwnerSource != source
+                || cachedOwnerTimeBits != timeBits || cachedOwnerEditRevision != editRev) {
+            owners = com.director.timeline.actor.ActorTrackOwnership.resolveOwnersAt(source.getTracks(), time);
+            cachedOwnerByActor = owners;
+            cachedOwnerSource = source;
+            cachedOwnerTimeBits = timeBits;
+            cachedOwnerEditRevision = editRev;
+        }
+        return owners.get(actorId);
     }
 
 
@@ -221,8 +249,7 @@ public final class ActorRuntimeController {
     /** Read only; never samples animations, creates previews or resolves targets. */
     public ActorPoseFeedback poseFeedback(ActorTimelineSource source,UUID actorId) {
         if(!enabled || source==null || source!=timelineSource || actorId==null) return null;
-        TimelineTrack owner = com.director.timeline.actor.ActorTrackOwnership.resolveOwnerTrack(
-                source.getTracks(), actorId, source.getCurrentTime());
+        TimelineTrack owner = resolveOwnerTrackCached(source, actorId);
         if (owner == null) return null;
         var runtime = runtimes.get(owner);
         if (runtime == null || runtime.actor == null || !actorId.equals(runtime.actor.getActorId())) return null;
@@ -394,6 +421,7 @@ public final class ActorRuntimeController {
         }
         this.timelineSource = source;
         this.actorRegistry = registry;
+        invalidateOwnerLookupCache();
         ActorAnimationEventEffects.getInstance().bind(enabled?source:null);
         if (this.timelineSource != null) {
             trackStructureListener = this::rebuildRuntimes;
@@ -661,6 +689,10 @@ public final class ActorRuntimeController {
         currentFrameOwners = owners;
         currentFrameOwnersTimeBits = timeBits;
         currentFrameActiveTracksByActor = activeByActor;
+        cachedOwnerByActor = owners;
+        cachedOwnerSource = timelineSource;
+        cachedOwnerTimeBits = timeBits;
+        cachedOwnerEditRevision = editRevision;
         try {
             var activePassRuntimes = new java.util.ArrayList<TrackRuntime>(runtimes.size());
             for (TrackRuntime rt : runtimes.values()) {
@@ -791,6 +823,7 @@ public final class ActorRuntimeController {
 
     private void rebuildRuntimes() {
         hasUpdateSnapshot = false;
+        invalidateOwnerLookupCache();
         diagnostics.clear();
         runtimes.entrySet().removeIf(entry -> !isActorTrack(entry.getKey())
                 || entry.getKey().getActorTrackPayload() != entry.getValue().actorTrack);

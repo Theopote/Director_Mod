@@ -86,6 +86,10 @@ public final class PerformanceDiagnosticsDialog {
                 ImGui.text(String.format(Locale.ROOT,
                         "Effects: exec=%d | fastSkip=%d",
                         s.effectExecutions(), s.effectBudgetFastSkips()));
+                ImGui.text(String.format(Locale.ROOT,
+                        "Lights: bound=%d | pose=%d (reuse %d) | rebuild=%d | spatial=%d",
+                        s.attachedLights(), s.actorPoseSamples(), s.actorPoseReuses(),
+                        s.lightCacheRebuilds(), s.lightSpatialSamples()));
                 ImGui.separator();
 
                 ImGui.text(DirectorI18n.translate("gui.director.perf.cpu_header"));

@@ -45,6 +45,12 @@ public final class DirectorPerformanceDiagnostics {
             long particleRejected,
             long effectExecutions,
             long effectBudgetFastSkips,
+            int attachedLights,
+            long actorPoseSamples,
+            long actorPoseReuses,
+            long lightTransformUpdates,
+            long lightCacheRebuilds,
+            long lightSpatialSamples,
             double containerSampleMs,
             double actorSampleMs,
             double lightSampleMs,
@@ -81,6 +87,14 @@ public final class DirectorPerformanceDiagnostics {
     private final AtomicLong effectExecutions = new AtomicLong();
     private final AtomicLong effectBudgetFastSkips = new AtomicLong();
     private final AtomicLong frameEffectsAccumNanos = new AtomicLong();
+
+    // Actor-bound lighting & spatial light sampling counters (Phase 2.10-G.2)
+    private final AtomicInteger attachedLights = new AtomicInteger();
+    private final AtomicLong actorPoseSamples = new AtomicLong();
+    private final AtomicLong actorPoseReuses = new AtomicLong();
+    private final AtomicLong lightTransformUpdates = new AtomicLong();
+    private final AtomicLong lightCacheRebuilds = new AtomicLong();
+    private final AtomicLong lightSpatialSamples = new AtomicLong();
 
     // CPU section timings (nanoseconds, last recorded frame)
     private volatile long containerSampleNanos;
@@ -178,6 +192,25 @@ public final class DirectorPerformanceDiagnostics {
         effectBudgetFastSkips.incrementAndGet();
     }
 
+    public void recordLightAttachmentStats(int attachedCount, int poseSamples, int poseReuses,
+                                           int transformUpdates, boolean cacheRebuilt) {
+        if (!enabled) {
+            return;
+        }
+        attachedLights.set(Math.max(0, attachedCount));
+        if (poseSamples > 0) actorPoseSamples.addAndGet(poseSamples);
+        if (poseReuses > 0) actorPoseReuses.addAndGet(poseReuses);
+        if (transformUpdates > 0) lightTransformUpdates.addAndGet(transformUpdates);
+        if (cacheRebuilt) lightCacheRebuilds.incrementAndGet();
+    }
+
+    public void recordLightSpatialSample() {
+        if (!enabled) {
+            return;
+        }
+        lightSpatialSamples.incrementAndGet();
+    }
+
     public void recordEffectsNanos(long nanos) {
         if (!enabled) return;
         effectsNanos = Math.max(0L, nanos);
@@ -216,6 +249,12 @@ public final class DirectorPerformanceDiagnostics {
         effectExecutions.set(0);
         effectBudgetFastSkips.set(0);
         frameEffectsAccumNanos.set(0);
+        attachedLights.set(0);
+        actorPoseSamples.set(0);
+        actorPoseReuses.set(0);
+        lightTransformUpdates.set(0);
+        lightCacheRebuilds.set(0);
+        lightSpatialSamples.set(0);
         containerSampleNanos = 0L;
         effectsNanos = 0L;
         cameraSampleNanos = 0L;
@@ -277,6 +316,12 @@ public final class DirectorPerformanceDiagnostics {
                 particleRejected.get(),
                 effectExecutions.get(),
                 effectBudgetFastSkips.get(),
+                attachedLights.get(),
+                actorPoseSamples.get(),
+                actorPoseReuses.get(),
+                lightTransformUpdates.get(),
+                lightCacheRebuilds.get(),
+                lightSpatialSamples.get(),
                 containerSampleNanos / 1_000_000.0,
                 actorMs,
                 lightDiag.sampleMillis(),

@@ -3,56 +3,129 @@ package com.director.lighting;
 import com.director.actor.preview.ActorPreviewManager;
 import com.director.actor.runtime.ActorRuntimeController;
 import com.director.timeline.model.TimelineModel;
+import com.director.timeline.playback.TimelineSamplingContext;
 import com.director.timeline.playback.camera.TimelineCameraController;
 import net.minecraft.util.math.Vec3d;
+
+import java.util.ArrayList;
+import java.util.List;
 import java.util.UUID;
 
 public final class LightAttachments {
     public static final UUID CAMERA = new UUID(0,0);
+
+    /**
+     * Exact snapshot of a resolved attachment target's world-space pose (Phase 2.10-G.2).
+     * Compared bit-for-bit without rounding or epsilon so micro-movements never get masked.
+     */
+    public record ResolvedPose(boolean present, double x, double y, double z, float yaw, float pitch) {
+        public static final ResolvedPose ABSENT = new ResolvedPose(false, 0.0, 0.0, 0.0, 0.0f, 0.0f);
+
+        public boolean sameExact(ResolvedPose other) {
+            if (this == other) return true;
+            if (other == null || present != other.present) return false;
+            if (!present) return true;
+            return Double.doubleToLongBits(x) == Double.doubleToLongBits(other.x)
+                    && Double.doubleToLongBits(y) == Double.doubleToLongBits(other.y)
+                    && Double.doubleToLongBits(z) == Double.doubleToLongBits(other.z)
+                    && Float.floatToIntBits(yaw) == Float.floatToIntBits(other.yaw)
+                    && Float.floatToIntBits(pitch) == Float.floatToIntBits(other.pitch);
+        }
+    }
+
+    @FunctionalInterface
+    interface PoseResolver {
+        ResolvedPose resolve(TimelineModel model, UUID target, boolean useExportCoverage);
+    }
+
+    static final PoseResolver LIVE_POSE_RESOLVER = LightAttachments::resolvePoseLive;
+
     private LightAttachments() {}
 
-    /** Returns null when the attachment has no current sample. x/y/z are local offsets. */
-    public static PointLight resolve(TimelineModel model, PointLight light) {
-        UUID target=light.rig().actorId();
-        if(target==null) return light;
-        Vec3d position;
-        float yaw,pitch;
-        if(target.equals(CAMERA)) {
+    static boolean isExportCoverageActive() {
+        return TimelineSamplingContext.current().mode() == TimelineSamplingContext.Mode.EXPORT
+                || TimelineCameraController.getInstance().isProgramPreviewMode();
+    }
+
+    static ResolvedPose resolvePoseLive(TimelineModel model, UUID target, boolean useExportCoverage) {
+        if (target == null || model == null) {
+            return ResolvedPose.ABSENT;
+        }
+        if (target.equals(CAMERA)) {
             var cameraController = TimelineCameraController.getInstance();
-            boolean useExportCoverage = com.director.timeline.playback.TimelineSamplingContext.current().mode()
-                    == com.director.timeline.playback.TimelineSamplingContext.Mode.EXPORT
-                    || cameraController.isProgramPreviewMode();
             var sample = (useExportCoverage
                     ? cameraController.resolveExportSample(model.getCurrentTime())
                     : cameraController.sampleSnapshot(model.getCurrentTime())).orElse(null);
-            if(sample==null) return null;
-            position=sample.position();yaw=-sample.yaw();pitch=sample.pitch();
-        } else {
-            if(ActorRuntimeController.getInstance().poseFeedback(model,target)==null) return null;
-            var entity=ActorPreviewManager.getInstance().getPreview(target);
-            if(entity==null || entity.isRemoved() || entity.isInvisible()) return null;
-            position=entity.getEntityPos();yaw=-entity.getYaw();pitch=entity.getPitch();
+            if (sample == null) return ResolvedPose.ABSENT;
+            var pos = sample.position();
+            return new ResolvedPose(true, pos.x, pos.y, pos.z, -sample.yaw(), sample.pitch());
         }
-        return transform(light,position,yaw,pitch);
+        if (ActorRuntimeController.getInstance().poseFeedback(model, target) == null) {
+            return ResolvedPose.ABSENT;
+        }
+        var entity = ActorPreviewManager.getInstance().getPreview(target);
+        if (entity == null || entity.isRemoved() || entity.isInvisible()) {
+            return ResolvedPose.ABSENT;
+        }
+        var pos = entity.getEntityPos();
+        return new ResolvedPose(true, pos.x, pos.y, pos.z, -entity.getYaw(), entity.getPitch());
     }
 
-    public static PointLight transform(PointLight light,Vec3d position,float yaw,float pitch) {
-        double y=Math.toRadians(yaw),p=Math.toRadians(pitch);
-        double py=light.y()*Math.cos(p)-light.z()*Math.sin(p);
-        double pz=light.y()*Math.sin(p)+light.z()*Math.cos(p);
-        var transformed=light.at(position.x+light.x()*Math.cos(y)+pz*Math.sin(y),position.y+py,
-                position.z-light.x()*Math.sin(y)+pz*Math.cos(y))
-                .area(light.width(),light.height(),light.yaw()+yaw,light.pitch()+pitch);
-        if(light.type()==LightType.LINE) {
-            for(int i=0;i<light.anchors().size();i++) {
-                var anchor=light.anchors().get(i);
-                double ay=anchor.y()*Math.cos(p)-anchor.z()*Math.sin(p);
-                double az=anchor.y()*Math.sin(p)+anchor.z()*Math.cos(p);
-                transformed=transformed.withAnchor(i,new LightPoint(
-                        transformed.x()+anchor.x()*Math.cos(y)+az*Math.sin(y),transformed.y()+ay,
-                        transformed.z()-anchor.x()*Math.sin(y)+az*Math.cos(y)));
-            }
+    /** Returns null when the attachment has no current sample. x/y/z are local offsets. */
+    public static PointLight resolve(TimelineModel model, PointLight light) {
+        UUID target = light.rig().actorId();
+        if (target == null) return light;
+        ResolvedPose pose = resolvePoseLive(model, target, isExportCoverageActive());
+        if (!pose.present()) return null;
+        return transform(light, pose.x(), pose.y(), pose.z(), pose.yaw(), pose.pitch());
+    }
+
+    public static PointLight transform(PointLight light, Vec3d position, float yaw, float pitch) {
+        return transform(light, position.x, position.y, position.z, yaw, pitch);
+    }
+
+    /**
+     * Transforms a local-space light into world space using hoisted trig and O(A) anchor construction
+     * (eliminating redundant per-anchor trig and O(A^2) PointLight copies on LINE lights).
+     */
+    public static PointLight transform(PointLight light, double px, double py, double pz, float yaw, float pitch) {
+        double yRad = Math.toRadians(yaw);
+        double pRad = Math.toRadians(pitch);
+        double cosY = Math.cos(yRad), sinY = Math.sin(yRad);
+        double cosP = Math.cos(pRad), sinP = Math.sin(pRad);
+
+        double ly = light.y() * cosP - light.z() * sinP;
+        double lz = light.y() * sinP + light.z() * cosP;
+        double worldX = px + light.x() * cosY + lz * sinY;
+        double worldY = py + ly;
+        double worldZ = pz - light.x() * sinY + lz * cosY;
+        float worldYaw = light.yaw() + yaw;
+        float worldPitch = light.pitch() + pitch;
+
+        if (light.type() != LightType.LINE) {
+            return new PointLight(light.id(), light.name(), worldX, worldY, worldZ,
+                    light.brightness(), light.range(), light.falloff(), light.enabled(),
+                    light.type(), light.anchors(), light.width(), light.height(),
+                    worldYaw, worldPitch, light.group(), light.rig());
         }
-        return transformed;
+
+        List<LightPoint> srcAnchors = light.anchors();
+        int count = srcAnchors.size();
+        List<LightPoint> rotatedAnchors = new ArrayList<>(count);
+        for (int i = 0; i < count; i++) {
+            LightPoint anchor = srcAnchors.get(i);
+            double ay = anchor.y() * cosP - anchor.z() * sinP;
+            double az = anchor.y() * sinP + anchor.z() * cosP;
+            // Preserves exact local offset relative to (worldX, worldY, worldZ):
+            // worldAnchor - worldOrigin == (anchor.x*cosY + az*sinY, ay, -anchor.x*sinY + az*cosY).
+            rotatedAnchors.add(new LightPoint(
+                    anchor.x() * cosY + az * sinY,
+                    ay,
+                    -anchor.x() * sinY + az * cosY));
+        }
+        return new PointLight(light.id(), light.name(), worldX, worldY, worldZ,
+                light.brightness(), light.range(), light.falloff(), light.enabled(),
+                light.type(), rotatedAnchors, light.width(), light.height(),
+                worldYaw, worldPitch, light.group(), light.rig());
     }
 }

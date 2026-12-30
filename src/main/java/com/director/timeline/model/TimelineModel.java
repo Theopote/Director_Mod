@@ -1466,7 +1466,12 @@ public class TimelineModel implements ITimelineProject, ActorTimelineSource {
     }
     public List<com.director.lighting.PointLight> getPointLights() { return List.copyOf(pointLights); }
     public com.director.lighting.PointLight getPointLight(java.util.UUID id) {
-        return pointLights.stream().filter(light -> light.id().equals(id)).findFirst().orElse(null);
+        if (id == null) return null;
+        for (int i = 0; i < pointLights.size(); i++) {
+            var light = pointLights.get(i);
+            if (id.equals(light.id())) return light;
+        }
+        return null;
     }
     /** Preview changes are committed by one StateChangeCommand when the gesture ends. */
     public void replacePointLight(java.util.UUID id, com.director.lighting.PointLight light) {

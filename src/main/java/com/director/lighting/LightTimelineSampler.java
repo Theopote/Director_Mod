@@ -28,15 +28,34 @@ public final class LightTimelineSampler {
 
     public static List<LightTimelineClip> activeClips(TimelineModel model,float time) {
         if(model==null || !Float.isFinite(time)) return List.of();
-        boolean solo=model.getTracks().stream().anyMatch(t -> t.getType()==TrackType.LIGHT && t.isSolo() && t.isVisible() && !t.isMuted());
-        Map<UUID,LightTimelineClip> active=new LinkedHashMap<>();
-        for(var track:model.getTracks()) {
-            if(track.getType()!=TrackType.LIGHT || !track.isVisible() || track.isMuted() || solo&&!track.isSolo()) continue;
-            for(var clip:track.getClips()) if(clip instanceof LightTimelineClip light && time>=clip.getStartTime() && time<clip.getEndTime()) {
-                var previous=active.get(light.lightId());
-                if(previous==null || previous.getStartTime()<clip.getStartTime()) active.put(light.lightId(),light);
+        List<TimelineTrack> tracks = model.getTracks();
+        boolean solo = false;
+        boolean hasVisibleLightTrack = false;
+        for (int i = 0; i < tracks.size(); i++) {
+            TimelineTrack t = tracks.get(i);
+            if (t.getType() == TrackType.LIGHT && t.isVisible() && !t.isMuted()) {
+                hasVisibleLightTrack = true;
+                if (t.isSolo()) {
+                    solo = true;
+                    break;
+                }
             }
         }
-        return List.copyOf(active.values());
+        if (!hasVisibleLightTrack) return List.of();
+        Map<UUID,LightTimelineClip> active=null;
+        for(int i = 0; i < tracks.size(); i++) {
+            var track = tracks.get(i);
+            if(track.getType()!=TrackType.LIGHT || !track.isVisible() || track.isMuted() || (solo&&!track.isSolo())) continue;
+            var clips = track.getClips();
+            for(int j = 0; j < clips.size(); j++) {
+                var clip = clips.get(j);
+                if(clip instanceof LightTimelineClip light && time>=clip.getStartTime() && time<clip.getEndTime()) {
+                    if (active == null) active = new LinkedHashMap<>();
+                    var previous=active.get(light.lightId());
+                    if(previous==null || previous.getStartTime()<clip.getStartTime()) active.put(light.lightId(),light);
+                }
+            }
+        }
+        return active == null ? List.of() : List.copyOf(active.values());
     }
 }
