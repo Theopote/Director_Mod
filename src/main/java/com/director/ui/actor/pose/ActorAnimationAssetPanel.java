@@ -123,6 +123,55 @@ public final class ActorAnimationAssetPanel {
         });
     }
 
+    private static final imgui.type.ImInt duetScene=new imgui.type.ImInt();
+    private static final imgui.type.ImBoolean duetSwap=new imgui.type.ImBoolean(false),duetGaze=new imgui.type.ImBoolean(true);
+    private static final float[] duetSpeed={1},duetPause={.2f};
+    private static UUID partnerTrack;
+
+    private static void duetControls(TimelineModel model,UUID actorId,boolean readOnly) {
+        TimelineTrack first;
+        try { first=ActorAnimationAssetEditing.resolveActorTrack(model,actorId); }
+        catch (IllegalArgumentException e) { ImGui.textWrapped(e.getMessage()); return; }
+        var partners=model.getAllTracks().stream().filter(t->t.getType()==com.director.timeline.model.TrackType.ACTOR &&
+                t.getActorTrackPayload()!=null && t.getActorTrackPayload().getActorId()!=null &&
+                !actorId.equals(t.getActorTrackPayload().getActorId())).toList();
+        if (partners.isEmpty()) { ImGui.textWrapped(label("duet_missing")); return; }
+        String[] options=new String[partners.size()+1];
+        options[0]=label("duet_partner");
+        var choice=new imgui.type.ImInt();
+        for (int i=0;i<partners.size();i++) {
+            var t=partners.get(i);
+            var actor=com.director.actor.ActorRegistryManager.getInstance().getActor(t.getActorTrackPayload().getActorId());
+            options[i+1]=(i+1)+" · "+actor.map(com.director.actor.Actor::getName).orElse("?")+" / "+t.getName();
+            if (t.getId().equals(partnerTrack)) choice.set(i+1);
+        }
+        ImGui.textWrapped("A · "+first.getName());
+        ImGui.setNextItemWidth(-1);
+        ImGui.combo("##partner",choice,options);
+        var second=choice.get()==0 ? null : partners.get(choice.get()-1);
+        partnerTrack=second==null ? null : second.getId();
+        ImGui.setNextItemWidth(-1);
+        ImGui.combo("##duet",duetScene,new String[]{label("duet_hello"),label("duet_talk"),label("duet_bye")});
+        ImGui.sliderFloat(label("rate")+"##duet",duetSpeed,.25f,4,"%.2fx",imgui.flag.ImGuiSliderFlags.AlwaysClamp);
+        ImGui.sliderFloat(label("duet_pause"),duetPause,0,2,"%.2f s",imgui.flag.ImGuiSliderFlags.AlwaysClamp);
+        ImGui.checkbox(label("duet_swap"),duetSwap);
+        ImGui.checkbox(label("duet_gaze"),duetGaze);
+        ActorDuet.Plan plan;
+        try {
+            plan=ActorDuet.plan(ActorDuet.Scene.values()[duetScene.get()],model.getCurrentTime(),
+                    duetSpeed[0],duetPause[0],duetSwap.get(),duetGaze.get());
+        } catch (IllegalArgumentException e) { ImGui.textWrapped(e.getMessage()); return; }
+        for (var cue:plan.cues()) ImGui.textUnformatted(String.format(java.util.Locale.ROOT,
+                "%.2f – %.2f s   %s · %s",cue.start(),cue.end(),cue.second()?"B":"A",label("cue_"+cue.motion().getId())));
+        ImGui.beginDisabled(readOnly || second==null);
+        boolean add=ImGui.button(label("duet_add"),-1,0);
+        ImGui.endDisabled();
+        if (add) run(()->{
+            ActorDuet.insert(model,first,second,plan);
+            ActorAnimationTryOnSession.getInstance().stop();
+        });
+    }
+
     private static String label(String key) { return I18n.translate("gui.director.actor.assets."+key); }
     private static ActorAssetShelf shelf() {
         if (shelf==null) shelf=new ActorAssetShelf(net.minecraft.client.MinecraftClient.getInstance().runDirectory
@@ -401,6 +450,7 @@ public final class ActorAnimationAssetPanel {
         var settings = ActorAnimationAuthoringSettings.getInstance();
         if (ownerModel != model) {
             ownerModel = model;
+            partnerTrack=null;
             thumbnails.clear();
             dragging=null;
             shelfView.set(0);
@@ -473,6 +523,10 @@ public final class ActorAnimationAssetPanel {
 
         if (ImGui.treeNode(label("performance")+"##performance")) {
             try { performanceControls(model,library,actorId,rig,readOnly); }
+            finally { ImGui.treePop(); }
+        }
+        if (ImGui.treeNode(label("duet")+"##duetPanel")) {
+            try { duetControls(model,actorId,readOnly); }
             finally { ImGui.treePop(); }
         }
         var catalog = catalogCache.entries(library, com.director.actor.animation.AnimationLibrary.getInstance(), actor);

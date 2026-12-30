@@ -45,6 +45,8 @@ public record ActorMotionDrop(TimelineModel owner,String id,Object source,float 
                     throw new IllegalArgumentException("生成片段已有预设，请先解除绑定或选择其他时段");
                 if (covered || !spawn.isVisibleOnSpawn() || spawn.getStartTime()>start || spawn.getEndTime()<end)
                     throw new IllegalArgumentException("请将完整动作放在同一段可见的演员生成区间内");
+                if (!payload.isPresentAt(start) || payload.hasCompletedDespawn(start,spawn,EntityDespawnClip.DespawnMode.HIDE))
+                    throw new IllegalArgumentException("演员轨道已停用或演员已退场");
                 covered=true;
             }
         }
@@ -64,7 +66,7 @@ public record ActorMotionDrop(TimelineModel owner,String id,Object source,float 
         return previewAsset(model,track,start);
     }
 
-    private static void requireEditable(TimelineModel model) {
+    static void requireEditable(TimelineModel model) {
         if (model.isPlaying() || model.isScrubbing() || ActorBoneGizmoController.getInstance().isDragging()
                 || ActorBonePropertiesPanel.hasNumericDraft() || com.director.export.video.VideoExportManager.getInstance().isExporting())
             throw new IllegalArgumentException("请先暂停并结束当前编辑或导出");
@@ -94,7 +96,7 @@ public record ActorMotionDrop(TimelineModel owner,String id,Object source,float 
             throw new IllegalArgumentException("动作已变化或与目标演员不兼容");
     }
 
-    private static void validateTrack(TimelineModel model,TimelineTrack track,ActorTrack payload,java.util.UUID actorId,float start,float end,EntityAnimationClip ignored) {
+    static void validateTrack(TimelineModel model,TimelineTrack track,ActorTrack payload,java.util.UUID actorId,float start,float end,EntityAnimationClip ignored) {
         if (!model.getAllTracks().contains(track) || track.getActorTrackPayload()!=payload ||
                 !Objects.equals(actorId,payload.getActorId()) || track.isLocked() || track.isMuted())
             throw new IllegalArgumentException("演员轨道已锁定、静音或绑定已变化");
