@@ -249,6 +249,35 @@ final class ActorRootTimelineRows {
             draw.addLine(x,separatorY,right,separatorY,TimelineColors.COLOR_ACTOR_CHILD_SEPARATOR);
             draw.pushClipRect(left, y, right, y + height, true);
             try {
+                // Draw outgoing tween segment indicators on the Position sub-track (row == 0)
+                if (row == 0) {
+                    float ky = y + height / 2f;
+                    for (var clip : clips(track)) {
+                        var posKeys = new ArrayList<EntityClipKeyframe>();
+                        for (var k : clip.getKeyframes()) {
+                            if (k.hasChannel(EntityClipKeyframe.POSITION) && inRange(clip, k)) posKeys.add(k);
+                        }
+                        if (posKeys.size() < 2) continue;
+                        posKeys.sort(Comparator.comparingDouble(EntityClipKeyframe::getTime));
+                        boolean muted = clip.isMuted() || track.isMuted();
+                        for (int i = 0; i < posKeys.size() - 1; i++) {
+                            var a = posKeys.get(i);
+                            var b = posKeys.get(i + 1);
+                            float ta = (drag != null && (drag.channels() & 1) != 0 && drag.contains(a) && drag.clip() == clip) ? drag.previewTime(a, previewTime) : a.getTime();
+                            float tb = (drag != null && (drag.channels() & 1) != 0 && drag.contains(b) && drag.clip() == clip) ? drag.previewTime(b, previewTime) : b.getTime();
+                            float x1 = math.timeToX(ta);
+                            float x2 = math.timeToX(tb);
+                            if (x2 < left || x1 > right || x2 - x1 < 4f) continue;
+                            drawPositionTweenSegment(draw, x1 + 4f, x2 - 4f, ky, y + height - 3f, a, muted);
+                            if (drag == null && ImGui.isWindowHovered()) {
+                                float mx = ImGui.getMousePosX(), my = ImGui.getMousePosY();
+                                if (mx > x1 + 6f && mx < x2 - 6f && Math.abs(my - ky) <= 6f) {
+                                    ImGui.setTooltip(describeTweenSegment(a));
+                                }
+                            }
+                        }
+                    }
+                }
                 for (var clip : clips(track)) for (var key : clip.getKeyframes()) {
                     if (!key.hasChannel(1 << row)) continue;
                     float kx = math.timeToX(drag != null && (drag.channels() & (1<<row))!=0 && drag.contains(key) && drag.clip() == clip ? drag.previewTime(key, previewTime) : key.getTime()), ky = y + height / 2;
@@ -262,6 +291,72 @@ final class ActorRootTimelineRows {
                 }
             } finally { draw.popClipRect(); }
         }
+    }
+
+    private static void drawPositionTweenSegment(ImDrawList draw, float x1, float x2, float ky, float bottomY,
+                                                 EntityClipKeyframe fromKey, boolean muted) {
+        if (x2 <= x1) return;
+        if (fromKey.getInterpolation() == TimelineInterpolation.STEP) {
+            int col = muted ? TimelineColors.rgba(95, 95, 95, 160) : TimelineColors.rgba(210, 180, 105, 190);
+            draw.addLine(x1, ky + 3f, x2, ky + 3f, col, 1.5f);
+            draw.addLine(x2, ky + 3f, x2, ky - 3f, col, 1.5f);
+            return;
+        }
+        var mode = fromKey.getSegmentMotionMode();
+        if (mode == EntityClipKeyframe.SegmentMotionMode.GROUND_FOLLOW) {
+            int col = muted ? TimelineColors.rgba(95, 95, 95, 160) : TimelineColors.rgba(96, 204, 120, 210);
+            int fill = muted ? TimelineColors.rgba(95, 95, 95, 45) : TimelineColors.rgba(96, 204, 120, 55);
+            draw.addRectFilled(x1, ky - 2f, x2, bottomY, fill);
+            draw.addLine(x1, bottomY, x2, bottomY, col, 2.0f);
+            return;
+        }
+        if (mode == EntityClipKeyframe.SegmentMotionMode.NAVIGATE) {
+            boolean climb = fromKey.isNavigatedHasClimb();
+            boolean baked = fromKey.getNavigatedWaypoints().size() >= 2;
+            int col = muted ? TimelineColors.rgba(95, 95, 95, 160)
+                    : !baked ? TimelineColors.rgba(160, 160, 160, 170)
+                    : climb ? TimelineColors.rgba(244, 168, 56, 230)
+                    : TimelineColors.rgba(64, 204, 232, 220);
+            int fill = muted ? TimelineColors.rgba(95, 95, 95, 40)
+                    : climb ? TimelineColors.rgba(244, 168, 56, 55)
+                    : TimelineColors.rgba(64, 204, 232, 48);
+            draw.addRectFilled(x1, ky - 3f, x2, ky + 3f, fill);
+            draw.addLine(x1, ky, x2, ky, col, 1.6f);
+            float step = climb ? 10f : 12f;
+            for (float px = x1 + 6f; px < x2 - 4f; px += step) {
+                if (climb) {
+                    draw.addLine(px - 2.5f, ky + 2.5f, px + 2.5f, ky - 2.5f, col, 1.5f);
+                } else {
+                    draw.addCircleFilled(px, ky, 1.8f, col);
+                }
+            }
+            return;
+        }
+        // FREE interpolation: crisp straight line for LINEAR, subtle S-curve for SMOOTH
+        int col = muted ? TimelineColors.rgba(95, 95, 95, 150) : TimelineColors.rgba(116, 198, 255, 165);
+        if (fromKey.getInterpolation() == TimelineInterpolation.SMOOTH) {
+            float mid = (x1 + x2) * 0.5f;
+            draw.addBezierCubic(x1, ky + 2.5f, mid, ky + 2.5f, mid, ky - 2.5f, x2, ky - 2.5f, col, 1.5f, 12);
+        } else {
+            draw.addLine(x1, ky, x2, ky, col, 1.5f);
+        }
+    }
+
+    private static String describeTweenSegment(EntityClipKeyframe fromKey) {
+        if (fromKey.getInterpolation() == TimelineInterpolation.STEP) {
+            return "补间模式：阶梯跳变 (STEP)";
+        }
+        return switch (fromKey.getSegmentMotionMode()) {
+            case GROUND_FOLLOW -> "补间模式：贴地行走（强制贴合实体地面）";
+            case NAVIGATE -> fromKey.getNavigatedWaypoints().size() >= 2
+                    ? (fromKey.isNavigatedHasClimb()
+                    ? "补间模式：智能寻路（已烘焙 " + fromKey.getNavigatedWaypoints().size() + " 航点 · 含爬墙翻越）"
+                    : "补间模式：智能寻路（已烘焙 " + fromKey.getNavigatedWaypoints().size() + " 航点 · 地面绕障）")
+                    : "补间模式：智能寻路（未烘焙，回退直线）";
+            case FREE -> fromKey.getInterpolation() == TimelineInterpolation.SMOOTH
+                    ? "补间模式：自由平滑插值 (SMOOTH)"
+                    : "补间模式：自由直线插值 (LINEAR)";
+        };
     }
     private static EntityClip editTarget(TimelineModel model, TimelineTrack track) {
         if (model.getSelectedClip() instanceof EntityTimelineClip wrapper && wrapper.getParentTrack()==track && clips(track).contains(wrapper.getEntityClip())) return wrapper.getEntityClip();

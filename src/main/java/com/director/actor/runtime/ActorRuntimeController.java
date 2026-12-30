@@ -1194,7 +1194,8 @@ public final class ActorRuntimeController {
 
         private void applyGroundRoute(UUID id, EntitySample sample, float time) {
             if (sample.routeClip != null) sample.routeClip.setTerrainWarning("");
-            if (actorTrack == null || !actorTrack.isSurfaceFollow() || sample == null || sample.visibility <= 0.01f) {
+            if (actorTrack == null || sample == null || sample.visibility <= 0.01f
+                    || (!actorTrack.isSurfaceFollow() && !sample.segmentGroundFollow)) {
                 return;
             }
             var client = net.minecraft.client.MinecraftClient.getInstance();

@@ -366,10 +366,23 @@ public class EntityClipSampler {
         result.rotation.set(clip.getYawDeg(), clip.getPitchDeg(), clip.getRollDeg());
         result.scale.set(clip.scaleView());
         if (applyRootKeys(result, clip.getKeyframes(), time)) {
-            var prev = findPrevKeyframe(clip.getKeyframes().stream().filter(k -> k.hasChannel(EntityClipKeyframe.POSITION)).toList(), time);
-            var next = findNextKeyframe(clip.getKeyframes().stream().filter(k -> k.hasChannel(EntityClipKeyframe.POSITION)).toList(), time);
-            result.speed = prev == null || next == null ? 0 : segmentSpeed(prev.getPosition(), next.getPosition(),
-                    prev.getTime(), next.getTime(), time, prev.getInterpolation());
+            var posKeys = clip.getKeyframes().stream().filter(k -> k.hasChannel(EntityClipKeyframe.POSITION)).toList();
+            var prev = findPrevKeyframe(posKeys, time);
+            var next = findNextKeyframe(posKeys, time);
+            if (prev == null || next == null) {
+                result.speed = 0;
+            } else if (prev.getSegmentMotionMode() == EntityClipKeyframe.SegmentMotionMode.NAVIGATE
+                    && prev.getNavigatedWaypoints().size() >= 2
+                    && prev.getInterpolation() != TimelineInterpolation.STEP
+                    && next.getTime() > prev.getTime()) {
+                float dt = next.getTime() - prev.getTime();
+                float u = Math.clamp((time - prev.getTime()) / dt, 0f, 1f);
+                float deriv = prev.getInterpolation() == TimelineInterpolation.SMOOTH ? 6f * u * (1f - u) : 1f;
+                result.speed = (float) (com.director.actor.path.ActorKeyframeNavigator.polylineLength(prev.getNavigatedWaypoints()) / dt) * deriv;
+            } else {
+                result.speed = segmentSpeed(prev.getPosition(), next.getPosition(),
+                        prev.getTime(), next.getTime(), time, prev.getInterpolation());
+            }
         }
         result.visibility = clip.isVisibleOnSpawn() ? 1.0f : 0.0f;
     }
@@ -407,6 +420,8 @@ public class EntityClipSampler {
      */
     private boolean applyRootKeys(EntitySample result, List<EntityClipKeyframe> keyframes, float time) {
         boolean applied = false;
+        result.segmentGroundFollow = false;
+        result.segmentClimbing = false;
         for (int channel : new int[]{EntityClipKeyframe.POSITION, EntityClipKeyframe.ROTATION, EntityClipKeyframe.SCALE}) {
             var keys = keyframes.stream().filter(k -> k.hasChannel(channel)).toList();
             var prev = findPrevKeyframe(keys,time); var next = findNextKeyframe(keys,time);
@@ -416,6 +431,18 @@ public class EntityClipSampler {
             float t = next.getTime() == prev.getTime() ? 0 : Math.clamp((time-prev.getTime())/(next.getTime()-prev.getTime()),0f,1f);
             if (prev.getInterpolation() == TimelineInterpolation.SMOOTH) t = t*t*(3-2*t);
             else if (prev.getInterpolation() == TimelineInterpolation.STEP) t = 0;
+            if (channel == EntityClipKeyframe.POSITION && prev != next && prev.getInterpolation() != TimelineInterpolation.STEP) {
+                var segMode = prev.getSegmentMotionMode();
+                if (segMode == EntityClipKeyframe.SegmentMotionMode.NAVIGATE && prev.getNavigatedWaypoints().size() >= 2) {
+                    result.segmentClimbing = com.director.actor.path.ActorKeyframeNavigator.samplePolyline(
+                            prev.getNavigatedWaypoints(), t, result.position);
+                    applied = true;
+                    continue;
+                }
+                if (segMode == EntityClipKeyframe.SegmentMotionMode.GROUND_FOLLOW) {
+                    result.segmentGroundFollow = true;
+                }
+            }
             Vector3f from = channel == 1 ? prev.getPosition() : channel == 2 ? prev.getRotation() : prev.getScale();
             Vector3f to = channel == 1 ? next.getPosition() : channel == 2 ? next.getRotation() : next.getScale();
             Vector3f out = channel == 1 ? result.position : channel == 2 ? result.rotation : result.scale;

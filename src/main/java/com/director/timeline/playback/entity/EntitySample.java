@@ -196,6 +196,10 @@ public class EntitySample {
 
     /** 移动速度（单位：blocks/second，只读给 Runtime） */
     public float speed = 0.0f;
+    /** Segment-level ground-following flag set by EntityClipSampler when prev keyframe uses GROUND_FOLLOW. */
+    public boolean segmentGroundFollow = false;
+    /** True when the active baked NAVIGATE polyline sub-segment is vertically climbing a wall. */
+    public boolean segmentClimbing = false;
     /** Effective route only; a Transform clip clears this because it takes precedence. */
     public com.director.timeline.model.entity.ActorRouteClip routeClip;
 
@@ -379,6 +383,8 @@ public class EntitySample {
 
         // 速度
         speed = s.speed;
+        segmentGroundFollow = s.segmentGroundFollow;
+        segmentClimbing = s.segmentClimbing;
         routeClip = s.routeClip;
         rootControl = s.rootControl;
     }

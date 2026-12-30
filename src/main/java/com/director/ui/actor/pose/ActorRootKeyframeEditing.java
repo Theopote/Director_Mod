@@ -165,6 +165,58 @@ public final class ActorRootKeyframeEditing {
         TimelineCommandBridge.execute(new StateChangeCommand(model,"Edit actor root key",()->replaceExisting(clip,key,after,expected),()->replaceExisting(clip,key,expected,after)));
         return true;
     }
+
+    /** Finds the immediate next POSITION keyframe after {@code key} on {@code clip}, or {@code null}. */
+    public static EntityClipKeyframe findNextPositionKeyframe(EntityClip clip, EntityClipKeyframe key) {
+        if (clip == null || key == null) return null;
+        EntityClipKeyframe best = null;
+        for (var k : clip.getKeyframes()) {
+            if (k == key || !k.hasChannel(EntityClipKeyframe.POSITION)) continue;
+            if (k.getTime() > key.getTime() + 1e-4f && (best == null || k.getTime() < best.getTime())) {
+                best = k;
+            }
+        }
+        return best;
+    }
+
+    /** Atomically updates a POSITION keyframe's outgoing segment motion mode and optional baked path with Undo/Redo. */
+    public static boolean updateSegmentMotion(TimelineModel model, TimelineTrack owner, EntityClip clip,
+                                              EntityClipKeyframe key,
+                                              EntityClipKeyframe.SegmentMotionMode mode,
+                                              List<org.joml.Vector3f> waypoints,
+                                              boolean hasClimb) {
+        if (!editable(model, owner, clip) || !clip.getKeyframes().contains(key)
+                || !key.hasChannel(EntityClipKeyframe.POSITION)
+                || ActorMovementSource.routeOwnsInterval(model, owner)) {
+            return false;
+        }
+        var nextMode = mode != null ? mode : EntityClipKeyframe.SegmentMotionMode.FREE;
+        var beforeMode = key.getSegmentMotionMode();
+        var beforeWaypoints = new ArrayList<org.joml.Vector3f>(key.getNavigatedWaypoints().size());
+        for (var wp : key.getNavigatedWaypoints()) beforeWaypoints.add(new org.joml.Vector3f(wp));
+        boolean beforeClimb = key.isNavigatedHasClimb();
+
+        var afterWaypoints = new ArrayList<org.joml.Vector3f>();
+        if (waypoints != null) {
+            for (var wp : waypoints) {
+                if (wp != null && wp.isFinite()) afterWaypoints.add(new org.joml.Vector3f(wp));
+            }
+        }
+        boolean afterClimb = !afterWaypoints.isEmpty() && hasClimb;
+        if (beforeMode == nextMode && beforeClimb == afterClimb && beforeWaypoints.equals(afterWaypoints)) {
+            return true;
+        }
+        TimelineCommandBridge.execute(new StateChangeCommand(model, "Edit actor segment motion",
+                () -> {
+                    key.setSegmentMotionMode(beforeMode);
+                    key.setNavigatedPath(beforeWaypoints, beforeClimb);
+                },
+                () -> {
+                    key.setSegmentMotionMode(nextMode);
+                    key.setNavigatedPath(afterWaypoints, afterClimb);
+                }));
+        return true;
+    }
     private static boolean matches(EntityClipKeyframe a,EntityClipKeyframe b) {
         return a.getTime()==b.getTime()&&a.getChannels()==b.getChannels()&&a.getInterpolation()==b.getInterpolation()
                 &&a.getPosition().equals(b.getPosition())&&a.getRotation().equals(b.getRotation())&&a.getScale().equals(b.getScale());

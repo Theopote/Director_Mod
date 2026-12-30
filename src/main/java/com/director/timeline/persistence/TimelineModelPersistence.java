@@ -443,6 +443,9 @@ public class TimelineModelPersistence {
         public String displayName;
         public Boolean showNameTag;
         public String entityType;       // EntityKeyframe.EntityType.name()
+        public String segmentMotionMode; // EntityClipKeyframe.SegmentMotionMode.name()
+        public List<Vec3DTO> navigatedWaypoints;
+        public Boolean navigatedHasClimb;
     }
 
     /** Serializable event shape; domain callbacks and future runtime state never enter project JSON. */
@@ -2073,6 +2076,16 @@ public class TimelineModelPersistence {
             kfdto.displayName = kf.getDisplayName();
             kfdto.showNameTag = kf.isShowNameTag();
             kfdto.entityType = kf.getEntityType() != null ? kf.getEntityType().name() : null;
+            if (kf.getSegmentMotionMode() != com.director.timeline.model.entity.EntityClipKeyframe.SegmentMotionMode.FREE) {
+                kfdto.segmentMotionMode = kf.getSegmentMotionMode().name();
+            }
+            if (!kf.getNavigatedWaypoints().isEmpty()) {
+                kfdto.navigatedWaypoints = new ArrayList<>(kf.getNavigatedWaypoints().size());
+                for (var wp : kf.getNavigatedWaypoints()) {
+                    kfdto.navigatedWaypoints.add(Vec3DTO.from(wp));
+                }
+                kfdto.navigatedHasClimb = kf.isNavigatedHasClimb();
+            }
             cdto.keyframes.add(kfdto);
         }
 
@@ -2350,6 +2363,16 @@ public class TimelineModelPersistence {
                     if (kfdto.showNameTag != null) kf.setShowNameTag(kfdto.showNameTag);
                     if (kfdto.entityType != null) {
                         ParseUtils.setEnumIfValid(kfdto.entityType, com.director.timeline.model.entity.EntityKeyframe.EntityType.class, "EntityType", kf::setEntityType);
+                    }
+                    if (kfdto.segmentMotionMode != null) {
+                        ParseUtils.setEnumIfValid(kfdto.segmentMotionMode, com.director.timeline.model.entity.EntityClipKeyframe.SegmentMotionMode.class, "SegmentMotionMode", kf::setSegmentMotionMode);
+                    }
+                    if (kfdto.navigatedWaypoints != null && !kfdto.navigatedWaypoints.isEmpty()) {
+                        var wps = new ArrayList<org.joml.Vector3f>(kfdto.navigatedWaypoints.size());
+                        for (var wpDto : kfdto.navigatedWaypoints) {
+                            if (wpDto != null) wps.add(new org.joml.Vector3f(wpDto.x, wpDto.y, wpDto.z));
+                        }
+                        kf.setNavigatedPath(wps, Boolean.TRUE.equals(kfdto.navigatedHasClimb));
                     }
                     clip.restoreKeyframe(kf);
                 } catch (RuntimeException e) {
