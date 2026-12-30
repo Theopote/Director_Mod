@@ -52,10 +52,13 @@ public final class CameraDepthOfField {
         boolean irisBlocked = isBlockedByIrisShader();
         var state = CameraRenderOverride.get();
         var sample = state.sample();
-        boolean hasDepth = framebuffer != null && framebuffer.getDepthAttachmentView() != null;
+        boolean hasAttachments = framebuffer != null
+                && framebuffer.getColorAttachment() != null
+                && framebuffer.getColorAttachmentView() != null
+                && framebuffer.getDepthAttachmentView() != null;
         int width = framebuffer != null ? framebuffer.textureWidth : 0;
         int height = framebuffer != null ? framebuffer.textureHeight : 0;
-        boolean validDoF = hasDepth && sample.hasValidDepthOfField();
+        boolean validDoF = hasAttachments && sample.hasValidDepthOfField();
 
         var action = LIFECYCLE.evaluateFrame(new CameraDepthOfFieldLifecycle.FrameContext(
                 irisBlocked,
@@ -103,6 +106,9 @@ public final class CameraDepthOfField {
             throw t;
         }
 
+        boolean timingEnabled = com.director.client.debug.DirectorPerformanceDiagnostics.get().isEnabled();
+        long submitStart = timingEnabled ? System.nanoTime() : 0L;
+
         var encoder = device.createCommandEncoder();
         if (LIFECYCLE.needsLensUpload(sample.nearPlane(), sample.farPlane(),
                 sample.focusDistance(), sample.aperture())) {
@@ -117,6 +123,7 @@ public final class CameraDepthOfField {
         }
         encoder.copyTextureToTexture(framebuffer.getColorAttachment(), colorCopy.getColorAttachment(),
                 0, 0, 0, 0, 0, width, height);
+        LIFECYCLE.onColorCopied();
         try (var pass = encoder.createRenderPass(() -> "Director depth of field",
                 framebuffer.getColorAttachmentView(), OptionalInt.empty())) {
             pass.setPipeline(PIPELINE);
@@ -125,7 +132,11 @@ public final class CameraDepthOfField {
             pass.setUniform("Lens", lensBuffer);
             pass.draw(0, 3);
         }
-        LIFECYCLE.onRendered();
+        if (timingEnabled) {
+            LIFECYCLE.onRendered(System.nanoTime() - submitStart);
+        } else {
+            LIFECYCLE.onRendered();
+        }
     }
 
     /**
@@ -140,8 +151,18 @@ public final class CameraDepthOfField {
         if (client.isOnThread()) {
             close();
         } else {
-            client.execute(CameraDepthOfField::close);
+            long targetEpoch = LIFECYCLE.lifecycleEpoch();
+            client.execute(() -> closeIfEpochUnchanged(targetEpoch));
         }
+    }
+
+    /** Closes only if no newer create/resize/release has occurred since {@code expectedEpoch}. */
+    static boolean closeIfEpochUnchanged(long expectedEpoch) {
+        if (!LIFECYCLE.matchesEpoch(expectedEpoch)) {
+            return false;
+        }
+        close();
+        return true;
     }
 
     public static void close() {

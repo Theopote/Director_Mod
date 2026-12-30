@@ -38,10 +38,22 @@ public final class CameraDepthOfFieldLifecycle {
             int uniformUploadCount,
             int renderCount,
             int skipCount,
+            int colorCopyCount,
+            long lastCpuSubmitNanos,
             boolean allocated,
             int allocatedWidth,
-            int allocatedHeight
-    ) {}
+            int allocatedHeight,
+            long theoreticalColorCopyBytes
+    ) {
+        public double lastCpuSubmitMillis() {
+            return lastCpuSubmitNanos / 1_000_000.0;
+        }
+
+        /** Theoretical single RGBA8 color-copy texture capacity (NOT measured GPU VRAM). */
+        public double theoreticalColorCopyMiB() {
+            return theoreticalColorCopyBytes / (1024.0 * 1024.0);
+        }
+    }
 
     private final long idleReleaseGraceNanos;
 
@@ -49,6 +61,7 @@ public final class CameraDepthOfFieldLifecycle {
     private int allocatedWidth;
     private int allocatedHeight;
     private long idleSinceNanos = -1L;
+    private volatile long lifecycleEpoch = 0L;
 
     private int cachedNearPlane;
     private int cachedFarPlane;
@@ -62,6 +75,8 @@ public final class CameraDepthOfFieldLifecycle {
     private int uniformUploadCount;
     private int renderCount;
     private int skipCount;
+    private int colorCopyCount;
+    private volatile long lastCpuSubmitNanos;
 
     public CameraDepthOfFieldLifecycle() {
         this(DEFAULT_IDLE_RELEASE_GRACE_NANOS);
@@ -125,6 +140,7 @@ public final class CameraDepthOfFieldLifecycle {
         allocatedHeight = height;
         idleSinceNanos = -1L;
         lensUploaded = false;
+        lifecycleEpoch++;
         createCount++;
     }
 
@@ -133,11 +149,23 @@ public final class CameraDepthOfFieldLifecycle {
         allocatedWidth = width;
         allocatedHeight = height;
         idleSinceNanos = -1L;
+        lifecycleEpoch++;
         resizeCount++;
+    }
+
+    public void onColorCopied() {
+        colorCopyCount++;
     }
 
     public void onRendered() {
         renderCount++;
+    }
+
+    public void onRendered(long cpuSubmitNanos) {
+        renderCount++;
+        if (cpuSubmitNanos >= 0L) {
+            lastCpuSubmitNanos = cpuSubmitNanos;
+        }
     }
 
     public void onReleased() {
@@ -149,6 +177,18 @@ public final class CameraDepthOfFieldLifecycle {
         allocatedHeight = 0;
         idleSinceNanos = -1L;
         lensUploaded = false;
+        lastCpuSubmitNanos = 0L;
+        lifecycleEpoch++;
+    }
+
+    /** Monotonic epoch incremented on create, resize, and release to guard async close tasks. */
+    public long lifecycleEpoch() {
+        return lifecycleEpoch;
+    }
+
+    /** Returns {@code true} only if no newer create/resize/release happened since {@code expectedEpoch}. */
+    public boolean matchesEpoch(long expectedEpoch) {
+        return lifecycleEpoch == expectedEpoch;
     }
 
     public boolean needsLensUpload(float nearPlane, float farPlane, float focusDistance, float aperture) {
@@ -179,6 +219,9 @@ public final class CameraDepthOfFieldLifecycle {
     }
 
     public Stats stats() {
+        long theoreticalBytes = allocated && allocatedWidth > 0 && allocatedHeight > 0
+                ? (long) allocatedWidth * allocatedHeight * 4L
+                : 0L;
         return new Stats(
                 createCount,
                 resizeCount,
@@ -186,9 +229,12 @@ public final class CameraDepthOfFieldLifecycle {
                 uniformUploadCount,
                 renderCount,
                 skipCount,
+                colorCopyCount,
+                lastCpuSubmitNanos,
                 allocated,
                 allocatedWidth,
-                allocatedHeight
+                allocatedHeight,
+                theoreticalBytes
         );
     }
 
@@ -199,5 +245,7 @@ public final class CameraDepthOfFieldLifecycle {
         uniformUploadCount = 0;
         renderCount = 0;
         skipCount = 0;
+        colorCopyCount = 0;
+        lastCpuSubmitNanos = 0L;
     }
 }

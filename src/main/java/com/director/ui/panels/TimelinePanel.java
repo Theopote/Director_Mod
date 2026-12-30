@@ -624,13 +624,19 @@ public class TimelinePanel extends AbstractPanel
         rebindActorRuntimeAfterReset();
     }
 
-    /** PRE-02: rebind runtime after ActorRegistryManager reset/swap on project new/open. */
+    /** PRE-02 & G3-E: rebind actor runtime and release stale DoF GPU resources on project new/open. */
     private void rebindActorRuntimeAfterReset() {
         try {
             com.director.actor.runtime.ActorRuntimeController.getInstance()
                     .bind(model, com.director.actor.ActorRegistryManager.getInstance());
         } catch (Throwable ignored) {
             // Headless / early bootstrap may lack a client runtime.
+        }
+        try {
+            com.director.client.camera.CameraDepthOfField.requestCloseOnRenderThread(
+                    net.minecraft.client.MinecraftClient.getInstance());
+        } catch (Throwable ignored) {
+            // Headless tests may have no MinecraftClient instance.
         }
     }
 

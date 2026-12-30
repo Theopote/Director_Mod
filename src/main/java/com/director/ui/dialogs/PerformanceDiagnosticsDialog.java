@@ -104,10 +104,15 @@ public final class PerformanceDiagnosticsDialog {
                         s.heapUsedMiB(), s.heapMaxMiB()));
                 var dof = s.dofStats();
                 ImGui.text(String.format(Locale.ROOT,
-                        "DoF GPU: %s (%dx%d) | create=%d resize=%d release=%d ubo=%d",
+                        "DoF: %s (%dx%d, ~%.1f MiB est.) | c=%d r=%d rel=%d",
                         dof.allocated() ? "ACTIVE" : "IDLE",
                         dof.allocatedWidth(), dof.allocatedHeight(),
-                        dof.createCount(), dof.resizeCount(), dof.releaseCount(), dof.uniformUploadCount()));
+                        dof.theoreticalColorCopyMiB(),
+                        dof.createCount(), dof.resizeCount(), dof.releaseCount()));
+                ImGui.text(String.format(Locale.ROOT,
+                        "DoF Pass: %d | skip=%d copy=%d ubo=%d | submit=%.2f ms | GPU: N/A",
+                        dof.renderCount(), dof.skipCount(), dof.colorCopyCount(),
+                        dof.uniformUploadCount(), dof.lastCpuSubmitMillis()));
 
                 ImGui.spacing();
                 if (ImGui.button(DirectorI18n.translate("gui.director.perf.reset") + "##perf_reset")) {
