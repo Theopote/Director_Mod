@@ -77,6 +77,9 @@ public class GameRendererMixin {
 
         // 🎥 视频导出：在世界渲染开始前驱动时间线/相机（避免额外 renderWorld）
         VideoRenderPipeline.getInstance().onRenderWorldHead(tickCounter);
+        if (!VideoRenderPipeline.getInstance().auxiliaryPass()) {
+            com.director.client.camera.CameraDepthOfField.onMainWorldFrameStart();
+        }
         // Keep F1 hide pinned for the capture framebuffer (hands gate on hudHidden).
         com.director.export.video.ExportVanillaHudLock.reassert();
     }

@@ -3,10 +3,12 @@ package com.director.client.camera;
 /**
  * Pure-logic GPU resource lifecycle state machine for {@link CameraDepthOfField}.
  * <p>
- * Keeps GPU resources allocated on-demand, reuses them across consecutive frames and short
- * inactive gaps (within {@link #DEFAULT_IDLE_RELEASE_GRACE_NANOS}), resizes on dimension changes,
- * and releases them once idle grace expires or when an Iris shader pack / explicit lifecycle event
- * takes over.
+ * Keeps Director-owned GPU resources ({@code colorCopy} and {@code lensBuffer}) allocated
+ * on-demand, reuses them across consecutive frames and short inactive gaps (within
+ * {@link #DEFAULT_IDLE_RELEASE_GRACE_NANOS}), resizes on dimension changes, invalidates and
+ * recreates on Iris shader-pack switches, guards against duplicate same-frame execution, and
+ * releases Director-owned resources once idle grace expires or when Iris compat falls back or an
+ * explicit lifecycle event occurs.
  */
 public final class CameraDepthOfFieldLifecycle {
     /** Default idle grace period (3.0 seconds) before releasing cached DoF GPU resources. */
@@ -18,6 +20,7 @@ public final class CameraDepthOfFieldLifecycle {
         RELEASE_AND_SKIP,
         CREATE_AND_RENDER,
         RESIZE_AND_RENDER,
+        RECREATE_AND_RENDER,
         REUSE_AND_RENDER
     }
 
@@ -28,8 +31,30 @@ public final class CameraDepthOfFieldLifecycle {
             boolean auxiliaryPass,
             int width,
             int height,
-            long nowNanos
-    ) {}
+            long nowNanos,
+            IrisDepthOfFieldCompat.BackendMode backendMode,
+            IrisDepthOfFieldCompat.FallbackReason fallbackReason,
+            long shaderPackRevision,
+            long frameId
+    ) {
+        /** Backwards-compatible constructor for native Vanilla/Sodium lifecycle tests. */
+        public FrameContext(
+                boolean irisBlocked,
+                boolean timelineOwner,
+                boolean validDoF,
+                boolean auxiliaryPass,
+                int width,
+                int height,
+                long nowNanos
+        ) {
+            this(irisBlocked, timelineOwner, validDoF, auxiliaryPass, width, height, nowNanos,
+                    irisBlocked ? IrisDepthOfFieldCompat.BackendMode.IRIS_FALLBACK
+                            : IrisDepthOfFieldCompat.BackendMode.NATIVE,
+                    irisBlocked ? IrisDepthOfFieldCompat.FallbackReason.IRIS_BRIDGE_UNAVAILABLE
+                            : IrisDepthOfFieldCompat.FallbackReason.NONE,
+                    0L, 0L);
+        }
+    }
 
     public record Stats(
             int createCount,
@@ -39,11 +64,15 @@ public final class CameraDepthOfFieldLifecycle {
             int renderCount,
             int skipCount,
             int colorCopyCount,
+            int depthCopyCount,
+            int fallbackCount,
             long lastCpuSubmitNanos,
             boolean allocated,
             int allocatedWidth,
             int allocatedHeight,
-            long theoreticalColorCopyBytes
+            long theoreticalColorCopyBytes,
+            IrisDepthOfFieldCompat.BackendMode backendMode,
+            IrisDepthOfFieldCompat.FallbackReason lastFallbackReason
     ) {
         public double lastCpuSubmitMillis() {
             return lastCpuSubmitNanos / 1_000_000.0;
@@ -60,8 +89,10 @@ public final class CameraDepthOfFieldLifecycle {
     private boolean allocated;
     private int allocatedWidth;
     private int allocatedHeight;
+    private long allocatedShaderPackRevision;
     private long idleSinceNanos = -1L;
     private volatile long lifecycleEpoch = 0L;
+    private long lastRenderedFrameId = 0L;
 
     private int cachedNearPlane;
     private int cachedFarPlane;
@@ -76,7 +107,11 @@ public final class CameraDepthOfFieldLifecycle {
     private int renderCount;
     private int skipCount;
     private int colorCopyCount;
+    private int depthCopyCount;
+    private int fallbackCount;
     private volatile long lastCpuSubmitNanos;
+    private volatile IrisDepthOfFieldCompat.BackendMode currentBackendMode = IrisDepthOfFieldCompat.BackendMode.NATIVE;
+    private volatile IrisDepthOfFieldCompat.FallbackReason lastFallbackReason = IrisDepthOfFieldCompat.FallbackReason.NONE;
 
     public CameraDepthOfFieldLifecycle() {
         this(DEFAULT_IDLE_RELEASE_GRACE_NANOS);
@@ -93,15 +128,40 @@ public final class CameraDepthOfFieldLifecycle {
         return idleReleaseGraceNanos;
     }
 
+    public long lastRenderedFrameId() {
+        return lastRenderedFrameId;
+    }
+
     public Action evaluateFrame(FrameContext ctx) {
         if (ctx == null || ctx.auxiliaryPass()) {
             skipCount++;
             return Action.SKIP;
         }
+
+        IrisDepthOfFieldCompat.BackendMode mode = ctx.backendMode() != null
+                ? ctx.backendMode()
+                : (ctx.irisBlocked() ? IrisDepthOfFieldCompat.BackendMode.IRIS_FALLBACK
+                        : IrisDepthOfFieldCompat.BackendMode.NATIVE);
+        IrisDepthOfFieldCompat.FallbackReason reason = ctx.fallbackReason() != null
+                ? ctx.fallbackReason()
+                : IrisDepthOfFieldCompat.FallbackReason.NONE;
+
+        currentBackendMode = mode;
+
         if (ctx.irisBlocked()) {
             idleSinceNanos = -1L;
             skipCount++;
+            if (reason != IrisDepthOfFieldCompat.FallbackReason.DUPLICATE_FRAME_PASS
+                    && reason != IrisDepthOfFieldCompat.FallbackReason.AUXILIARY_PASS) {
+                fallbackCount++;
+                lastFallbackReason = reason;
+            }
             return allocated ? Action.RELEASE_AND_SKIP : Action.SKIP;
+        }
+
+        if (ctx.frameId() > 0L && ctx.frameId() == lastRenderedFrameId) {
+            skipCount++;
+            return Action.SKIP;
         }
 
         boolean active = ctx.timelineOwner() && ctx.validDoF() && ctx.width() > 0 && ctx.height() > 0;
@@ -110,6 +170,11 @@ public final class CameraDepthOfFieldLifecycle {
                 idleSinceNanos = -1L;
                 skipCount++;
                 return Action.SKIP;
+            }
+            if (ctx.shaderPackRevision() != allocatedShaderPackRevision) {
+                idleSinceNanos = -1L;
+                skipCount++;
+                return Action.RELEASE_AND_SKIP;
             }
             if (idleSinceNanos < 0L) {
                 idleSinceNanos = ctx.nowNanos();
@@ -124,9 +189,13 @@ public final class CameraDepthOfFieldLifecycle {
             return Action.KEEP_IDLE_AND_SKIP;
         }
 
+        lastFallbackReason = IrisDepthOfFieldCompat.FallbackReason.NONE;
         idleSinceNanos = -1L;
         if (!allocated) {
             return Action.CREATE_AND_RENDER;
+        }
+        if (ctx.shaderPackRevision() != allocatedShaderPackRevision) {
+            return Action.RECREATE_AND_RENDER;
         }
         if (ctx.width() != allocatedWidth || ctx.height() != allocatedHeight) {
             return Action.RESIZE_AND_RENDER;
@@ -135,9 +204,14 @@ public final class CameraDepthOfFieldLifecycle {
     }
 
     public void onCreated(int width, int height) {
+        onCreated(width, height, 0L);
+    }
+
+    public void onCreated(int width, int height, long shaderPackRevision) {
         allocated = true;
         allocatedWidth = width;
         allocatedHeight = height;
+        allocatedShaderPackRevision = shaderPackRevision;
         idleSinceNanos = -1L;
         lensUploaded = false;
         lifecycleEpoch++;
@@ -157,15 +231,34 @@ public final class CameraDepthOfFieldLifecycle {
         colorCopyCount++;
     }
 
+    public void onDepthCopied() {
+        depthCopyCount++;
+    }
+
     public void onRendered() {
-        renderCount++;
+        onRendered(-1L, 0L);
     }
 
     public void onRendered(long cpuSubmitNanos) {
+        onRendered(cpuSubmitNanos, 0L);
+    }
+
+    public void onRendered(long cpuSubmitNanos, long frameId) {
         renderCount++;
+        if (frameId > 0L) {
+            lastRenderedFrameId = frameId;
+        }
         if (cpuSubmitNanos >= 0L) {
             lastCpuSubmitNanos = cpuSubmitNanos;
         }
+    }
+
+    public void onFallback(IrisDepthOfFieldCompat.FallbackReason reason) {
+        currentBackendMode = IrisDepthOfFieldCompat.BackendMode.IRIS_FALLBACK;
+        if (reason != null) {
+            lastFallbackReason = reason;
+        }
+        fallbackCount++;
     }
 
     public void onReleased() {
@@ -175,6 +268,7 @@ public final class CameraDepthOfFieldLifecycle {
         allocated = false;
         allocatedWidth = 0;
         allocatedHeight = 0;
+        allocatedShaderPackRevision = 0L;
         idleSinceNanos = -1L;
         lensUploaded = false;
         lastCpuSubmitNanos = 0L;
@@ -218,6 +312,14 @@ public final class CameraDepthOfFieldLifecycle {
         return lensUploaded;
     }
 
+    public IrisDepthOfFieldCompat.BackendMode currentBackendMode() {
+        return currentBackendMode;
+    }
+
+    public IrisDepthOfFieldCompat.FallbackReason lastFallbackReason() {
+        return lastFallbackReason;
+    }
+
     public Stats stats() {
         long theoreticalBytes = allocated && allocatedWidth > 0 && allocatedHeight > 0
                 ? (long) allocatedWidth * allocatedHeight * 4L
@@ -230,11 +332,15 @@ public final class CameraDepthOfFieldLifecycle {
                 renderCount,
                 skipCount,
                 colorCopyCount,
+                depthCopyCount,
+                fallbackCount,
                 lastCpuSubmitNanos,
                 allocated,
                 allocatedWidth,
                 allocatedHeight,
-                theoreticalBytes
+                theoreticalBytes,
+                currentBackendMode,
+                lastFallbackReason
         );
     }
 
@@ -246,6 +352,11 @@ public final class CameraDepthOfFieldLifecycle {
         renderCount = 0;
         skipCount = 0;
         colorCopyCount = 0;
+        depthCopyCount = 0;
+        fallbackCount = 0;
         lastCpuSubmitNanos = 0L;
+        lastRenderedFrameId = 0L;
+        currentBackendMode = IrisDepthOfFieldCompat.BackendMode.NATIVE;
+        lastFallbackReason = IrisDepthOfFieldCompat.FallbackReason.NONE;
     }
 }

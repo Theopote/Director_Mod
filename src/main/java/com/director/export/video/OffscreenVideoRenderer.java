@@ -24,6 +24,11 @@ final class OffscreenVideoRenderer implements AutoCloseable {
         Framebuffer window = main.director$getFramebufferField();
         if (window == null || client.world == null) throw new IllegalStateException("离屏导出需要已加载的世界");
         ensureTargets(width, height, world.director$getEntityOutlineFramebuffer() != null);
+        // Prevent Iris RenderTargets.resizeIfNeeded depth-version collision when export target and
+        // window framebuffer happen to share the same iris$depthBufferVersion counter.
+        if (com.director.client.camera.IrisDepthOfFieldCompat.hasSameIrisDepthVersion(window, target)) {
+            target.resize(width, height);
+        }
         try (RenderStateScope state = new RenderStateScope()) {
             // Registered first so globals refresh last, after physical dimensions and targets are restored.
             state.restoreWith(() -> refreshGlobals(client, ticks));

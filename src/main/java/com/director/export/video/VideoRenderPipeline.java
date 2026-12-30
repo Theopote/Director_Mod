@@ -89,6 +89,7 @@ public final class VideoRenderPipeline {
     public void resetExportParticleState() {
         lastExportParticleTick = Long.MIN_VALUE;
         lastExportEffectTime = Float.NaN;
+        com.director.client.camera.IrisDepthOfFieldCompat.resetExportFallbackNotice();
         com.director.timeline.playback.block.TimelineClipBlockController.getInstance().resetExportEffectCursors();
     }
     public void restorePlayerCamera(com.director.timeline.playback.camera.CameraSample sample) { playerCamera.restore(sample); }
@@ -153,6 +154,7 @@ public final class VideoRenderPipeline {
 
     public void releaseRenderTargets() {
         playerCamera.clear();
+        com.director.client.camera.IrisDepthOfFieldCompat.resetExportFallbackNotice();
         try {
             com.director.client.camera.CameraDepthOfField.close();
         } finally {

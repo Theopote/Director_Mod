@@ -497,9 +497,17 @@ public final class CameraKeyframePropertyAdapter implements IPropertyAdapter<Cam
             }
 
             if (com.director.client.camera.CameraDepthOfField.isBlockedByIrisShader()) {
+                var reason = com.director.client.camera.CameraDepthOfField.lastFallbackReason();
+                String detail = reason != null && reason != com.director.client.camera.IrisDepthOfFieldCompat.FallbackReason.NONE
+                        ? CameraPropertyAdapterI18n.tr(reason.translationKey())
+                        : CameraPropertyAdapterI18n.tr("gui.director.camera.dof.fallback.iris_bridge_unavailable");
                 com.director.ui.feedback.InlineNotice.draw(
                         com.director.ui.feedback.InlineNotice.Level.WARNING,
-                        CameraPropertyAdapterI18n.tr("gui.director.camera.dof.iris_paused_notice"));
+                        com.director.i18n.DirectorI18n.translate("gui.director.camera.dof.iris_fallback_notice", detail));
+            } else if (com.director.client.camera.CameraDepthOfField.isIrisCompatActive()) {
+                com.director.ui.feedback.InlineNotice.draw(
+                        com.director.ui.feedback.InlineNotice.Level.INFO,
+                        CameraPropertyAdapterI18n.tr("gui.director.camera.dof.iris_compat_notice"));
             }
 
             // 焦距（对数拖动，兼顾近景与远景，并提供准星测距按钮 + 右键重置 10.00）

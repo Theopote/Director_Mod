@@ -104,15 +104,22 @@ public final class PerformanceDiagnosticsDialog {
                         s.heapUsedMiB(), s.heapMaxMiB()));
                 var dof = s.dofStats();
                 ImGui.text(String.format(Locale.ROOT,
-                        "DoF: %s (%dx%d, ~%.1f MiB est.) | c=%d r=%d rel=%d",
+                        "DoF: %s [%s] (%dx%d, ~%.1f MiB est.) | c=%d r=%d rel=%d",
                         dof.allocated() ? "ACTIVE" : "IDLE",
+                        dof.backendMode() != null ? dof.backendMode().name() : "NATIVE",
                         dof.allocatedWidth(), dof.allocatedHeight(),
                         dof.theoreticalColorCopyMiB(),
                         dof.createCount(), dof.resizeCount(), dof.releaseCount()));
                 ImGui.text(String.format(Locale.ROOT,
-                        "DoF Pass: %d | skip=%d copy=%d ubo=%d | submit=%.2f ms | GPU: N/A",
-                        dof.renderCount(), dof.skipCount(), dof.colorCopyCount(),
+                        "DoF Pass: %d | skip=%d fb=%d ccopy=%d dcopy=%d ubo=%d | submit=%.2f ms | GPU: N/A",
+                        dof.renderCount(), dof.skipCount(), dof.fallbackCount(),
+                        dof.colorCopyCount(), dof.depthCopyCount(),
                         dof.uniformUploadCount(), dof.lastCpuSubmitMillis()));
+                if (dof.lastFallbackReason() != null
+                        && dof.lastFallbackReason() != com.director.client.camera.IrisDepthOfFieldCompat.FallbackReason.NONE) {
+                    ImGui.text(String.format(Locale.ROOT,
+                            "DoF Fallback: %s", dof.lastFallbackReason().name()));
+                }
 
                 ImGui.spacing();
                 if (ImGui.button(DirectorI18n.translate("gui.director.perf.reset") + "##perf_reset")) {
