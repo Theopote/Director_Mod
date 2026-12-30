@@ -189,7 +189,7 @@ public final class WorldFocusTargetResolver {
     public static Box computeVoxelWorldBounds(VoxelGraphic graphic, VoxelGraphic.Pose pose) {
         double x0 = graphic.offsetX();
         double y0 = graphic.offsetY();
-        double z0 = -graphic.depth() * 0.5;
+        double z0 = graphic.offsetZ();
         double x1 = x0 + graphic.width();
         double y1 = y0 + graphic.height();
         double z1 = z0 + graphic.depth();
@@ -199,7 +199,7 @@ public final class WorldFocusTargetResolver {
                 .rotateY(Math.toRadians(pose.yaw()))
                 .rotateX(Math.toRadians(pose.pitch()))
                 .rotateZ(Math.toRadians(pose.roll()))
-                .scale(pose.scale());
+                .scale(pose.scale(),pose.scaleY(),pose.scaleZ());
 
         double minX = Double.POSITIVE_INFINITY, minY = Double.POSITIVE_INFINITY, minZ = Double.POSITIVE_INFINITY;
         double maxX = Double.NEGATIVE_INFINITY, maxY = Double.NEGATIVE_INFINITY, maxZ = Double.NEGATIVE_INFINITY;

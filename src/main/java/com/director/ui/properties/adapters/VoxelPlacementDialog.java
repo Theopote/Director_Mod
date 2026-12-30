@@ -14,6 +14,8 @@ import static com.director.ui.properties.adapters.VoxelPropertyAdapter.tr;
 public final class VoxelPlacementDialog {
     private boolean unit, overwrite, convert, accepted;
     private PlaceVoxelCommand plan;
+    private VoxelClip owner;
+    private java.util.List<String> materials = java.util.List.of();
     private VoxelClip snapshot;
     private VoxelClip targetSnapshot;
     private boolean incoming;
@@ -36,11 +38,19 @@ public final class VoxelPlacementDialog {
     }
 
     private void refresh(VoxelClip clip) {
+        clearPreview();
         plan = null;
+        materials = java.util.List.of();
         error = null;
         accepted = false;
         try {
-            plan = new PlaceVoxelCommand(clip,time,unit,overwrite,convert);
+            var next = new PlaceVoxelCommand(clip,time,unit,overwrite,convert);
+            var counts = new java.util.LinkedHashMap<net.minecraft.block.BlockState,Integer>();
+            next.targets().values().forEach(state -> counts.merge(state,1,Integer::sum));
+            materials = counts.entrySet().stream()
+                    .sorted(java.util.Map.Entry.<net.minecraft.block.BlockState,Integer>comparingByValue().reversed())
+                    .map(entry -> entry.getValue()+" × "+entry.getKey()).toList();
+            plan = next;
         } catch (IllegalArgumentException e) {
             error = tr("placementLimit");
         } catch (RuntimeException e) {
@@ -48,12 +58,25 @@ public final class VoxelPlacementDialog {
         }
     }
 
+    static boolean usesFaceMaterials(VoxelClip clip) {
+        var g = clip.graphic();
+        return g.structure()==null && g.image()==null && g.layers()==null && g.palette()==null
+                && (g.finish().side()!=g.material() || g.finish().back()!=g.material());
+    }
+
     public void render(TimelineModel model, VoxelClip clip) {
         String title = tr("place")+"###VoxelPlacement";
         ImGui.separator();
         boolean excluded = !clip.getParentTrack().isSolo() && model.getTracks().stream().anyMatch(t ->
                 t.getType()==clip.getParentTrack().getType() && t.isSolo() && t.isVisible() && !t.isMuted());
-        boolean unavailable = excluded || model.isPlaying() || model.isScrubbing() || model.getCurrentTime()<clip.getStartTime()
+        var pose=clip.sample(model.getCurrentTime());
+        if (!com.director.core.voxel.VoxelGrid.aligned(clip.graphic(),pose) || !pose.unit()
+                || pose.pitch()!=0 || pose.roll()!=0 || com.director.core.voxel.VoxelMorph.active(clip,model.getCurrentTime()))
+            ImGui.textWrapped(tr("gridPlace"));
+        boolean unavailable = clip.hidden() || excluded || VoxelAnimationPreview.forClip(clip)!=null
+                || VoxelAnimationPreview.geometryFor(clip)!=null
+                || com.director.client.gizmo.GizmoManager.get().isDraggingHandle()
+                || model.isPlaying() || model.isScrubbing() || model.getCurrentTime()<clip.getStartTime()
                 || model.getCurrentTime()>=clip.getEndTime() || !clip.getParentTrack().isVisible() || clip.getParentTrack().isMuted();
         ImGui.beginDisabled(unavailable);
         boolean place = ImGui.button(tr("place"));
@@ -61,6 +84,7 @@ public final class VoxelPlacementDialog {
         ImGui.endDisabled();
         if (place || make) {
             clearPreview();
+            owner = clip;
             convert = make;
             unit = overwrite = false;
             time = model.getCurrentTime();
@@ -74,12 +98,12 @@ public final class VoxelPlacementDialog {
         if (!ImGui.beginPopupModal(title, ImGuiWindowFlags.AlwaysAutoResize)) {
             if (visible == clip) clearPreview();
             plan = null;
-            targetSnapshot = snapshot = null;
+            owner = targetSnapshot = snapshot = null;
             return;
         }
         try {
             var target = com.director.core.voxel.VoxelMorph.target(clip);
-            if (unavailable || (target == null ? targetSnapshot != null : !target.hasSameStateAs(targetSnapshot))
+            if (owner!=clip || unavailable || (target == null ? targetSnapshot != null : !target.hasSameStateAs(targetSnapshot))
                     || incoming != com.director.core.voxel.VoxelMorph.incoming(clip)
                     || snapshot == null || time != model.getCurrentTime() || !clip.hasSameStateAs(snapshot)
                     || model.isPlaying() || model.isScrubbing() || clip.getParentTrack().isLocked()
@@ -89,6 +113,8 @@ public final class VoxelPlacementDialog {
             }
             ImGui.textUnformatted(tr(convert ? "convert" : "place")+" · "+time+" s");
             ImGui.textUnformatted(tr("placementHint"));
+            if (usesFaceMaterials(clip) || target!=null && usesFaceMaterials(target))
+                ImGui.textColored(1f,.75f,.35f,1f,tr("facePlacementHint"));
             if (ImGui.checkbox(tr("unit"),unit)) { unit=!unit; refresh(clip); }
             if (ImGui.checkbox(tr("overwrite"),overwrite)) { overwrite=!overwrite; refresh(clip); }
             if (ImGui.button(tr("refresh"))) refresh(clip);
@@ -98,6 +124,14 @@ public final class VoxelPlacementDialog {
                 ImGui.textUnformatted(plan.dimension()+" · "+plan.name());
                 ImGui.textUnformatted(tr("targets")+" "+plan.targets().size()+"    "+tr("replaced")+" "+plan.replaced()
                         +"    "+tr("skipped")+" "+plan.skipped().size());
+                if (ImGui.treeNode(tr("placementDetails"))) {
+                    if (ImGui.beginChild("##voxelMaterials",0,com.director.ui.theme.UITheme.scaled(140f),true)) {
+                        plan.reasons().forEach((reason,n) -> ImGui.textUnformatted(tr("skip"+reason.name())+" × "+n));
+                        for (var line : materials) ImGui.textWrapped(line);
+                    }
+                    ImGui.endChild();
+                    ImGui.treePop();
+                }
                 if (plan.targets().isEmpty()) ImGui.textUnformatted(tr("noCells"));
                 else {
                     ImGui.textColored(1f,.55f,.22f,1f,tr("placeWarning"));
@@ -123,7 +157,7 @@ public final class VoxelPlacementDialog {
 
     private void close() {
         plan = frame = null;
-        targetSnapshot = visible = snapshot = null;
+        owner = targetSnapshot = visible = snapshot = null;
         ImGui.closeCurrentPopup();
     }
 }

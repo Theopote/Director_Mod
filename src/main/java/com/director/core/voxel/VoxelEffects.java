@@ -1,15 +1,50 @@
 package com.director.core.voxel;
 
 /** Pure clip-local sampling. No accumulated simulation state or wall-clock random values. */
-public record VoxelEffects(Phase entrance, Phase exit, int seed, Morph morph, float seconds, VoxelPaint paint) {
+public record VoxelEffects(Phase entrance, Phase exit, int seed, Morph morph, float seconds, VoxelPaint paint,
+                           java.util.Map<VoxelLayers.Slot,VoxelPaint> layerPaints, VoxelFlow flow) {
+    public VoxelEffects(Phase entrance,Phase exit,int seed,Morph morph,float seconds,VoxelPaint paint,
+                        java.util.Map<VoxelLayers.Slot,VoxelPaint> layerPaints) {
+        this(entrance,exit,seed,morph,seconds,paint,layerPaints,null);
+    }
+    public VoxelEffects(Phase entrance,Phase exit,int seed,Morph morph,float seconds,VoxelPaint paint) {
+        this(entrance,exit,seed,morph,seconds,paint,java.util.Map.of());
+    }
+
+    public java.util.Map<VoxelLayers.Slot,VoxelPaint> shiftedLayers(double delta) {
+        var result = new java.util.EnumMap<VoxelLayers.Slot,VoxelPaint>(VoxelLayers.Slot.class);
+        layerPaints.forEach((slot,value) -> result.put(slot,value.shifted(delta)));
+        return result;
+    }
     public VoxelEffects(Phase entrance,Phase exit,int seed,Morph morph,float seconds) {
         this(entrance,exit,seed,morph,seconds,null);
     }
 
-    public VoxelPaint.Sample paintAt(VoxelClip clip,float time) {
+    public VoxelPaint.Frame paintAt(VoxelClip clip,float time) {
+        return paintElapsed(clip,(double)time-clip.getStartTime());
+    }
+
+    public boolean hasPaint(VoxelGraphic g) {
+        return (g.structure()==null || g.structure().geometry()!=null)
+                && (paint!=null || flow!=null && !flow.muted() && VoxelFlow.available(g) || g.image()==null && !layerPaints.isEmpty());
+    }
+
+    public VoxelPaint.Frame paintElapsed(VoxelClip clip,double elapsed) {
         var g = clip.graphic();
-        if (paint==null || g.structure()!=null && g.structure().geometry()==null) return null;
-        return paint.sample(g,(double)time-clip.getStartTime(),seed);
+        if (!hasPaint(g)) return null;
+        var global = paint==null ? null : paint.sample(g,elapsed,seed);
+        var motion=flow==null ? null : flow.sample(g,elapsed);
+        boolean changes = motion!=null || global!=null && global.changesMaterial();
+        if (g.image()!=null || layerPaints.isEmpty())
+            return changes ? new VoxelPaint.Frame(clip,global,java.util.Map.of(),motion) : null;
+        var samples = new java.util.EnumMap<VoxelLayers.Slot,VoxelPaint.Sample>(VoxelLayers.Slot.class);
+        for (var entry : layerPaints.entrySet()) {
+            var sample = entry.getValue().sample(g,elapsed,seed);
+            // Even a delayed layer must mask a running global animation.
+            samples.put(entry.getKey(),sample);
+            changes |= sample.changesMaterial();
+        }
+        return changes ? new VoxelPaint.Frame(clip,global,samples,motion) : null;
     }
     public enum Morph { OFF, REBUILD, MOVE, ARC }
     public VoxelEffects(Phase entrance, Phase exit, int seed) {
@@ -26,6 +61,7 @@ public record VoxelEffects(Phase entrance, Phase exit, int seed, Morph morph, fl
     public static final Phase OFF = new Phase(Kind.NONE,1,12,false);
     public static final VoxelEffects NONE = new VoxelEffects(OFF,OFF,1);
     public VoxelEffects {
+        layerPaints = layerPaints==null ? java.util.Map.of() : java.util.Map.copyOf(layerPaints);
         if (morph == null) { morph = Morph.OFF; seconds = 1; }
         if (!(seconds >= .01f && seconds <= 600)) throw new IllegalArgumentException();
         if (entrance == null || exit == null) throw new IllegalArgumentException();
@@ -73,6 +109,11 @@ public record VoxelEffects(Phase entrance, Phase exit, int seed, Morph morph, fl
             }
             int mask = knownMask>=0 ? knownMask : clip.graphic().structure()!=null
                     ? clip.structureFaces(i,z) : clip.sides(i,z);
+            // Paint-only frames are fully revealed. Preserve relief column depths and sparse masks.
+            if (progress>=1 && !leaving || progress<=0 && leaving) {
+                if (clip.graphic().structure()!=null) return mask;
+                return mask | (z==0 ? 16 : 0) | (z+1==clip.layers(i) ? 32 : 0);
+            }
             int w = clip.graphic().width();
             if ((mask&1)==0 && !revealed(i-1,z)) mask |= 1;
             if ((mask&2)==0 && !revealed(i+1,z)) mask |= 2;

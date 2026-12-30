@@ -31,6 +31,7 @@ public final class PanelI18n {
             case PanelId.CONTAINER -> DirectorLang.Panel.CONTAINER;
             case PanelId.ACTORS -> DirectorLang.Panel.ACTORS;
             case PanelId.LIGHTS -> "gui.director.panel.lights";
+            case PanelId.VOXEL_GRAPHICS -> "gui.director.panel.voxelGraphics";
             case PanelId.SELECTION_FILTER -> DirectorLang.Panel.SELECTION_FILTER;
             case PanelId.SELECTION_HISTORY -> DirectorLang.Panel.SELECTION_HISTORY;
             case PanelId.RENDER_SETTINGS -> DirectorLang.Panel.RENDER_SETTINGS;

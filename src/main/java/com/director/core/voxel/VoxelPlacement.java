@@ -30,33 +30,38 @@ public final class VoxelPlacement {
         var g = clip.graphic();
         var morph = VoxelMorph.sample(clip,time);
         var pose = morph==null ? clip.sample(time) : morph.pose();
-        double size = unitSize ? 1 : pose.scale();
+        var size = unitSize ? new Vector3d(1) : pose.factors();
         var rotation = new Quaterniond().rotationYXZ(Math.toRadians(pose.yaw()),
                 Math.toRadians(pose.pitch()), Math.toRadians(pose.roll()));
-        var origin = new Vector3d(g.offsetX(),g.offsetY(),-g.depth()*.5);
+        var origin = new Vector3d(g.offsetX(),g.offsetY(),g.offsetZ());
         if (morph!=null) {
             var result = new LinkedHashMap<BlockPos,VoxelSurface>();
-            var inverse = new Quaterniond(rotation).conjugate();
+            var inverse = new org.joml.Matrix3d().rotation(new Quaterniond(rotation).conjugate());
             int scans = 0;
             for (var cell : morph.blocks()) {
                 var center = new Vector3d(cell.x(),cell.y(),cell.z()).mul(size).rotate(rotation).add(pose.x(),pose.y(),pose.z());
-                scans = cube(result,center,inverse,size*cell.size(),cell.surface().front(),scans);
+                scans = cube(result,center,inverse,new Vector3d(size).mul(cell.size()),cell.surface().front(),scans);
             }
             return Collections.unmodifiableMap(result);
         }
         var paint = clip.effects().paintAt(clip,time);
         var frame = clip.effects().frame(clip,time);
+        if (frame==null && (unitSize || pose.unit()) && VoxelGrid.aligned(g,unitSize
+                ? new VoxelGraphic.Pose(pose.x(),pose.y(),pose.z(),pose.yaw(),1,pose.pitch(),pose.roll()) : pose))
+            return exact(clip,paint,rotation,origin,pose);
         if (g.structure()!=null) {
             var result = new LinkedHashMap<BlockPos,VoxelSurface>();
-            var inverse = new Quaterniond(rotation).conjugate();
+            var inverse = new org.joml.Matrix3d().rotation(new Quaterniond(rotation).conjugate());
             int scans = 0;
             var offset = new Vector3d();
             var center = new Vector3d();
+            int cellIndex = -1;
             for (var cell:g.structure().cells()) {
+                cellIndex++;
                 if (frame!=null && !frame.sampleInto(cell.column(g.width(),g.height()),cell.z(),offset)) continue;
                 center.set(origin).add(cell.x()+.5+offset.x(),cell.y()+.5+offset.y(),cell.z()+.5+offset.z())
                         .mul(size).rotate(rotation).add(pose.x(),pose.y(),pose.z());
-                var painted = paint==null ? null : paint.at(cell.column(g.width(),g.height()),cell.z());
+                var painted = paint==null ? null : paint.at(cell.column(g.width(),g.height()),cell.z(),cellIndex);
                 scans=cube(result,center,inverse,size,painted!=null ? painted : g.structure().palette().get(cell.material()),scans);
             }
             return Collections.unmodifiableMap(result);
@@ -85,18 +90,49 @@ public final class VoxelPlacement {
                     int i = row*g.width()+col;
                     if (!clip.occupied(i) || layer>=clip.layers(i)) continue;
                     var painted = paint==null ? null : paint.at(i,layer);
-                    result.put(new BlockPos(x,y,z),painted!=null ? painted : g.palette()!=null ? g.fill(i) : g.image()!=null ? clip.pixel(i)
+                    result.put(new BlockPos(x,y,z),painted!=null ? painted : g.layers()!=null ? clip.layerMaterial(i,layer) : g.palette()!=null ? g.fill(i) : g.image()!=null ? clip.pixel(i)
                             : clip.isBorder(i) ? g.finish().edge() : g.material());
                     if (result.size()>LIMIT) throw new IllegalArgumentException();
                 }
         return Collections.unmodifiableMap(result);
     }
 
-    private static Map<BlockPos,VoxelSurface> moving(VoxelClip clip, VoxelEffects.Frame frame, VoxelPaint.Sample paint,
-            Quaterniond rotation, Vector3d origin, VoxelGraphic.Pose pose, double size) {
+    private static Map<BlockPos,VoxelSurface> exact(VoxelClip clip,VoxelPaint.Frame paint,
+            Quaterniond rotation,Vector3d origin,VoxelGraphic.Pose pose) {
+        if (clip.count()>LIMIT) throw new IllegalArgumentException();
+        var g=clip.graphic();
+        var result=new LinkedHashMap<BlockPos,VoxelSurface>();
+        var center=new Vector3d();
+        if (g.structure()!=null) {
+            int index=0;
+            for (var cell:g.structure().cells()) {
+                int i=cell.column(g.width(),g.height());
+                var painted=paint==null ? null : paint.at(i,cell.z(),index++);
+                center.set(origin).add(cell.x()+.5,cell.y()+.5,cell.z()+.5).rotate(rotation).add(pose.x(),pose.y(),pose.z());
+                result.put(BlockPos.ofFloored(center.x,center.y,center.z),
+                        painted!=null ? painted : g.structure().palette().get(cell.material()));
+            }
+        } else {
+            for (int i=clip.nextCell(0);i>=0;i=clip.nextCell(i+1)) {
+                for (int z=0;z<clip.layers(i);z++) {
+                    center.set(origin).add(i%g.width()+.5,g.height()-.5-i/g.width(),z+.5)
+                            .rotate(rotation).add(pose.x(),pose.y(),pose.z());
+                    var painted=paint==null ? null : paint.at(i,z);
+                    result.put(BlockPos.ofFloored(center.x,center.y,center.z),
+                            painted!=null ? painted : g.layers()!=null ? clip.layerMaterial(i,z) : g.palette()!=null ? g.fill(i)
+                            : g.image()!=null ? clip.pixel(i) : clip.isBorder(i) ? g.finish().edge() : g.material());
+                }
+            }
+        }
+        if (result.size()!=clip.count()) throw new IllegalArgumentException();
+        return Collections.unmodifiableMap(result);
+    }
+
+    private static Map<BlockPos,VoxelSurface> moving(VoxelClip clip, VoxelEffects.Frame frame, VoxelPaint.Frame paint,
+            Quaterniond rotation, Vector3d origin, VoxelGraphic.Pose pose, Vector3d size) {
         var result = new LinkedHashMap<BlockPos,VoxelSurface>();
         var g = clip.graphic();
-        var inverse = new Quaterniond(rotation).conjugate();
+        var inverse = new org.joml.Matrix3d().rotation(new Quaterniond(rotation).conjugate());
         int scans = 0;
         var delta = new Vector3d();
         var c = new Vector3d();
@@ -106,22 +142,26 @@ public final class VoxelPlacement {
                 c.set(origin).add(i%g.width()+.5+delta.x(),g.height()-.5-i/g.width()+delta.y(),
                         z+.5+delta.z()).mul(size).rotate(rotation).add(pose.x(),pose.y(),pose.z());
                 var painted = paint==null ? null : paint.at(i,z);
-                scans = cube(result,c,inverse,size,painted!=null ? painted : g.palette()!=null ? g.fill(i) : g.image()!=null ? clip.pixel(i)
+                scans = cube(result,c,inverse,size,painted!=null ? painted : g.layers()!=null ? clip.layerMaterial(i,z) : g.palette()!=null ? g.fill(i) : g.image()!=null ? clip.pixel(i)
                         : clip.isBorder(i) ? g.finish().edge() : g.material(),scans);
             }
         }
         return Collections.unmodifiableMap(result);
     }
 
-    private static int cube(Map<BlockPos,VoxelSurface> result, Vector3d c, Quaterniond inverse,
-                            double size, VoxelSurface material, int scans) {
+    private static int cube(Map<BlockPos,VoxelSurface> result, Vector3d c, org.joml.Matrix3d inverse,
+                            Vector3d size, VoxelSurface material, int scans) {
         var p = new Vector3d();
-        double radius = Math.sqrt(3)*size*.5;
-        for (int y=(int)Math.floor(c.y-radius); y<=c.y+radius; y++)
-            for (int k=(int)Math.floor(c.z-radius); k<=c.z+radius; k++)
-                for (int x=(int)Math.floor(c.x-radius); x<=c.x+radius; x++) {
+        // A long thin block must not consume the scan budget of a cube with the same diagonal.
+        var m=inverse;
+        double rx=(Math.abs(m.m00)*size.x+Math.abs(m.m01)*size.y+Math.abs(m.m02)*size.z)*.5+1e-5;
+        double ry=(Math.abs(m.m10)*size.x+Math.abs(m.m11)*size.y+Math.abs(m.m12)*size.z)*.5+1e-5;
+        double rz=(Math.abs(m.m20)*size.x+Math.abs(m.m21)*size.y+Math.abs(m.m22)*size.z)*.5+1e-5;
+        for (int y=(int)Math.ceil(c.y-ry-.5); y<=c.y+ry-.5; y++)
+            for (int k=(int)Math.ceil(c.z-rz-.5); k<=c.z+rz-.5; k++)
+                for (int x=(int)Math.ceil(c.x-rx-.5); x<=c.x+rx-.5; x++) {
                     if (++scans>MAX_SCAN) throw new IllegalArgumentException();
-                    p.set(x+.5,y+.5,k+.5).sub(c).rotate(inverse).div(size).add(.5000001,.5000001,.5000001);
+                    p.set(x+.5,y+.5,k+.5).sub(c).mul(inverse).div(size).add(.5000001,.5000001,.5000001);
                     if (p.x<0 || p.y<0 || p.z<0 || p.x>=1 || p.y>=1 || p.z>=1) continue;
                     result.put(new BlockPos(x,y,k),material);
                     if (result.size()>LIMIT) throw new IllegalArgumentException();

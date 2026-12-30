@@ -130,6 +130,14 @@ public class TimelineModel implements ITimelineProject, ActorTimelineSource {
     public void setActiveCameraTrackId(java.util.UUID activeCameraTrackId) {
         this.activeCameraTrackId = activeCameraTrackId;
     }
+    private Object voxelSession = new Object();
+    public Object voxelSession() { return voxelSession; }
+    private List<com.director.core.voxel.VoxelAsset> voxelAssets = List.of();
+    public List<com.director.core.voxel.VoxelAsset> getVoxelAssets() { return voxelAssets; }
+    public void setVoxelAssets(List<com.director.core.voxel.VoxelAsset> values) {
+        voxelAssets = com.director.core.voxel.VoxelAsset.checked(values);
+    }
+
     private final List<com.director.lighting.PointLight> pointLights = new ArrayList<>();
     
     // ========== 标记数据（全局标记，不属于任何轨道）==========
@@ -458,6 +466,8 @@ public class TimelineModel implements ITimelineProject, ActorTimelineSource {
                 track.setOwnerModel(null);
             }
         }
+        voxelSession = new Object();
+        voxelAssets = restored.voxelAssets;
         pointLights.clear();
         lightGroups.clear();
         pointLights.addAll(restoredLights);
@@ -613,6 +623,8 @@ public class TimelineModel implements ITimelineProject, ActorTimelineSource {
         }
         tracks.clear();
         this.activeCameraTrackId = null;
+        voxelSession = new Object();
+        voxelAssets = List.of();
         pointLights.clear();
         lightGroups.clear();
         audioSeekRevision++;

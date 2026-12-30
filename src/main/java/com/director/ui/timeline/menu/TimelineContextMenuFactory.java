@@ -3,7 +3,7 @@ package com.director.ui.timeline.menu;
 import com.director.client.camera.PlayerCameraRecorder;
 import com.director.core.voxel.VoxelClip;
 import com.director.core.voxel.VoxelGeometry;
-import com.director.core.voxel.VoxelGraphic;
+import com.director.core.voxel.VoxelAsset;
 import com.director.core.DirectorServices;
 import com.director.i18n.DirectorI18n;
 import com.director.i18n.DirectorLang;
@@ -194,8 +194,20 @@ public class TimelineContextMenuFactory {
             return builder.build();
         }
 
-        // 音频和体素片段只显示通用操作。
+        // 体素片段可直接进入管理面板或保存素材。
         if (track.getType() == TrackType.AUDIO || clip instanceof VoxelClip) {
+            if (clip instanceof VoxelClip voxel) {
+                builder.item(tr("gui.director.panel.voxelGraphics"),
+                        () -> com.director.ui.panels.VoxelGraphicsPanel.open(model,voxel,null));
+                var save=builder.submenu(tr("gui.director.graphics.assets"));
+                for (var kind:VoxelAsset.Kind.values()) {
+                    if (kind==VoxelAsset.Kind.STYLE && (voxel.graphic().structure()!=null || voxel.graphic().image()!=null)) continue;
+                    save.item(tr("gui.director.graphics.save"+kind),
+                            () -> com.director.ui.panels.VoxelGraphicsPanel.open(model,voxel,kind));
+                }
+                save.end();
+                builder.separator();
+            }
             builder.command(tr(DirectorLang.Timeline.ContextMenu.DUPLICATE_CLIP), new DuplicateClipCommand(model, track, clip), "Ctrl+D")
                    .item(tr(DirectorLang.Timeline.ContextMenu.DELETE_CLIP), () -> deleteClipAndClearSelection(deleteCmd, clip), "Del");
             appendSplit(builder, clip);
@@ -573,6 +585,9 @@ public class TimelineContextMenuFactory {
         } else if (track != null && track.getType() == TrackType.LIGHT) {
             addLightClipSubmenu(builder, track, safeTime);
             builder.separator();
+        } else if (track != null && track.getType() == TrackType.VOXEL) {
+            addVoxelCreationMenu(builder, track, safeTime);
+            builder.separator();
         }
 
         TimelineContextMenuBuilder.SubMenuBuilder addTrackSubmenu = builder.submenu(tr(DirectorLang.Timeline.ContextMenu.NEW_TRACK_SUBMENU));
@@ -848,69 +863,31 @@ public class TimelineContextMenuFactory {
     // =========================================================
     // Track Type Specific
     // =========================================================
-    private void createVoxel(TimelineTrack track, float time, boolean image) {
-        createVoxel(track,time,image,null);
-    }
-
-    private void createVoxel(TimelineTrack track,float time,boolean image,VoxelGeometry.Kind kind) {
-        if (track.isLocked() || !model.getTracks().contains(track)) return;
-        var client = net.minecraft.client.MinecraftClient.getInstance();
-        var camera = client.gameRenderer.getCamera();
-        var pos = camera.getPos().add(net.minecraft.util.math.Vec3d.fromPolar(camera.getPitch(), camera.getYaw()).multiply(8));
-        var pose = new VoxelGraphic.Pose(pos.x, pos.y - (image ? 0 : .75), pos.z, 180 - camera.getYaw() % 360, .125f);
-        if (kind!=null) {
-            var label = tr("gui.director.voxel.geometryKinds").split(",")[kind.ordinal()];
-            insertVoxel(track,time,VoxelGeometry.defaults(kind).generate(label,VoxelGraphic.Material.WHITE,
-                    pose,pose,VoxelGraphic.Anchor.CENTER));
+    private void addVoxelCreationMenu(TimelineContextMenuBuilder builder, TimelineTrack track, float time) {
+        if (track.isLocked() || !Float.isFinite(com.director.ui.voxel.VoxelCreation.endAt(track,time))) {
+            builder.disabledItem(tr(track.isLocked() ? DirectorLang.Timeline.ContextMenu.TRACK_LOCKED
+                    : "gui.director.graphics.noSpace"));
             return;
         }
-        if (!image) {
-            insertVoxel(track,time,VoxelGraphic.create("Director", 12, 1, VoxelGraphic.Material.WHITE, pose, pose));
-            return;
+        builder.item(tr("gui.director.voxel.create"),
+                        () -> com.director.ui.voxel.VoxelCreation.create(model,track,time,false,null))
+                .item(tr("gui.director.voxel.import"),
+                        () -> com.director.ui.voxel.VoxelCreation.create(model,track,time,true,null));
+        var geometry = builder.submenu(tr("gui.director.voxel.geometry"));
+        var names = tr("gui.director.voxel.geometryKinds").split(",");
+        for (var kind : VoxelGeometry.Kind.values())
+            geometry.item(names[kind.ordinal()],() -> com.director.ui.voxel.VoxelCreation.create(model,track,time,true,kind));
+        geometry.end();
+        var submenu = builder.submenu(tr("gui.director.voxel.fromContainer"));
+        var sources = DirectorServices.get().containers().getAllContainers().stream()
+                .filter(c -> c.getType()!=com.director.core.container.ContainerType.DEMOLITION)
+                .sorted(java.util.Comparator.comparing(com.director.core.container.Container::getName)).toList();
+        if (sources.isEmpty()) submenu.disabledItem(tr("gui.director.voxel.emptyShape"));
+        for (var source:sources) {
+            submenu.item(source.getName()+"##"+source.getId(),
+                    () -> com.director.ui.container.VoxelImport.copy(source,track,time));
         }
-        String file;
-        try (var stack = org.lwjgl.system.MemoryStack.stackPush()) {
-            var filters = stack.mallocPointer(3);
-            filters.put(stack.UTF8("*.png")).put(stack.UTF8("*.jpg")).put(stack.UTF8("*.jpeg")).flip();
-            file = org.lwjgl.util.tinyfd.TinyFileDialogs.tinyfd_openFileDialog(
-                    tr("gui.director.voxel.import"), "", filters, "PNG / JPEG", false);
-        }
-        if (file == null || file.isBlank()) return;
-        var world = client.world;
-        var editor = client.currentScreen;
-        java.util.concurrent.CompletableFuture.supplyAsync(() -> {
-            try {
-                var path = java.nio.file.Path.of(file);
-                var source = com.director.core.voxel.VoxelImage.read(path);
-                double ratio = Math.min(1d, 48d/Math.max(source.width(),source.height()));
-                int w = Math.max(1,(int)Math.round(source.width()*ratio));
-                int h = Math.max(1,(int)Math.round(source.height()*ratio));
-                String name = path.getFileName().toString();
-                return source.generate(name.length() > 120 ? "Image" : name, w,h,true,
-                        com.director.core.voxel.VoxelImage.Mode.FLAT,1,1,65535,pose,pose,VoxelGraphic.Anchor.CENTER);
-            } catch (java.io.IOException e) { throw new java.io.UncheckedIOException(e); }
-        }).whenComplete((graphic, failure) -> client.execute(() -> {
-            if (client.world != world || client.currentScreen != editor || track.isLocked()
-                    || DirectorServices.get().containerTimeline().getTimelineModel() != model
-                    || !model.getTracks().contains(track) || com.director.export.video.VideoExportManager.getInstance().isExporting()) return;
-            if (failure != null) {
-                LOGGER.warn("Voxel image import failed", failure);
-                if (client.player != null) client.player.sendMessage(net.minecraft.text.Text.translatable("gui.director.voxel.importError"),false);
-                return;
-            }
-            insertVoxel(track,time,graphic);
-        }));
-    }
-
-    private void insertVoxel(TimelineTrack track, float time, VoxelGraphic graphic) {
-        float start = Math.max(0, Math.min(time, model.getDuration() - .1f));
-        if (start != time) model.setCurrentTime(start);
-        var clip = new VoxelClip(graphic.text(), start, Math.min(start + 5, model.getDuration()), graphic);
-        var command = new com.director.ui.timeline.commands.InsertClipCommand(model, track, clip, ignored -> {});
-        if (commandHistory.executeCommand(command) == com.director.ui.timeline.commands.TimelineCommand.Result.APPLIED) {
-            model.selectItem(clip, false);
-            DirectorServices.get().uiSelection().setSelection(com.director.ui.selection.SelectionType.CLIP, clip);
-        }
+        submenu.end();
     }
 
     private void addTrackTypeSpecificMenu(TimelineContextMenuBuilder builder, TimelineTrack track) {
@@ -921,26 +898,7 @@ public class TimelineContextMenuFactory {
 
         float time = model.getCurrentTime();
         switch (type) {
-            case VOXEL -> {
-                builder.item(tr("gui.director.voxel.create"), () -> createVoxel(track, time, false), null, !track.isLocked())
-                    .item(tr("gui.director.voxel.import"), () -> createVoxel(track, time, true), null, !track.isLocked());
-                var geometry = builder.submenu(tr("gui.director.voxel.geometry"));
-                var names = tr("gui.director.voxel.geometryKinds").split(",");
-                for (var kind : VoxelGeometry.Kind.values())
-                    geometry.item(names[kind.ordinal()],() -> createVoxel(track,time,true,kind),
-                            null,track.isLocked() ? tr(DirectorLang.Timeline.ContextMenu.TRACK_LOCKED) : null);
-                geometry.end();
-                var submenu = builder.submenu(tr("gui.director.voxel.fromContainer"));
-                var sources = DirectorServices.get().containers().getAllContainers().stream()
-                        .filter(c -> c.getType()!=com.director.core.container.ContainerType.DEMOLITION)
-                        .sorted(java.util.Comparator.comparing(com.director.core.container.Container::getName)).toList();
-                if (sources.isEmpty()) submenu.disabledItem(tr("gui.director.voxel.emptyShape"));
-                for (var source:sources) {
-                    submenu.item(source.getName()+"##"+source.getId(), () -> com.director.ui.container.VoxelImport.copy(source,track),
-                            null,track.isLocked() ? tr(DirectorLang.Timeline.ContextMenu.TRACK_LOCKED) : null);
-                }
-                submenu.end();
-            }
+            case VOXEL -> addVoxelCreationMenu(builder,track,time);
             case CONTAINER -> {
                 // ⚠️ 标记已移至时间标尺右键菜单，不再在轨道右键菜单中显示
                 // if (type.supportsMarkers()) {

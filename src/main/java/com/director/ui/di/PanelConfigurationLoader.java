@@ -183,6 +183,7 @@ public class PanelConfigurationLoader {
 
         panels.add(new PanelConfiguration.PanelDefinition("ActorsPanel", true, 35));
         panels.add(new PanelConfiguration.PanelDefinition("LightsPanel", true, 36));
+        panels.add(new PanelConfiguration.PanelDefinition("VoxelGraphicsPanel", true, 37));
         
         // PropertiesPanel
         panels.add(new PanelConfiguration.PanelDefinition("PropertiesPanel", true, 40));

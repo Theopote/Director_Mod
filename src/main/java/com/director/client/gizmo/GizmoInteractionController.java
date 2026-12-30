@@ -251,7 +251,7 @@ public class GizmoInteractionController {
             // 应用吸附
             if (transformApplier instanceof com.director.ui.actor.gizmo.ActorTransformApplier) {
                 delta = actorDragSnap.update(delta, context.getSnapStep());
-            } else if (context.getSnapStep() > 0) {
+            } else if (!(transformApplier instanceof VoxelGizmo) && context.getSnapStep() > 0) {
                 delta = SnapUtil.snapVec(delta, context.getSnapStep(), null);
             }
             

@@ -64,4 +64,25 @@ class VoxelPresetLibraryTest {
             assertEquals(1,library.entries().size());
         }
     }
+
+    @Test void missingTimingUsesModeDefaultsWithoutRewritingOrAcceptingDamage() throws IOException {
+        var path = dir.resolve("paints.json");
+        var library = new VoxelPresetLibrary(path);
+        var once = new VoxelPaint(VoxelPaint.Mode.SCAN,VoxelGraphic.Material.RED,2,0);
+        var loop = new VoxelPaint(VoxelPaint.Mode.SWEEP,VoxelGraphic.Material.WHITE,1,0);
+        var value = new VoxelEffects(VoxelEffects.OFF,VoxelEffects.OFF,1,VoxelEffects.Morph.OFF,1,
+                once,java.util.Map.of(VoxelLayers.Slot.FRONT,loop));
+        library.save("paint",value);
+        var json = com.google.gson.JsonParser.parseString(Files.readString(path)).getAsJsonObject();
+        var settings = json.getAsJsonArray("entries").get(0).getAsJsonObject().getAsJsonObject("effects");
+        var paint = settings.getAsJsonObject("paint");
+        paint.remove("timing");
+        settings.getAsJsonObject("layerPaints").getAsJsonObject("FRONT").remove("timing");
+        Files.writeString(path,json.toString());
+        assertEquals(value,new VoxelPresetLibrary(path).entries().getFirst().effects());
+        assertEquals(json.toString(),Files.readString(path));
+        paint.add("timing",com.google.gson.JsonNull.INSTANCE);
+        Files.writeString(path,json.toString());
+        assertThrows(IOException.class,()->new VoxelPresetLibrary(path));
+    }
 }

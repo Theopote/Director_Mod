@@ -135,26 +135,26 @@ public final class SceneObjectPickController {
         return best;
     }
 
-    /** Pure bounding box helper for ray-picking an active {@link VoxelClip} at {@code time}. */
+    /** Use the same local anchor and Y-X-Z rotation as the renderer. */
     static Box voxelBoundsAt(VoxelClip clip, float time) {
-        if (clip == null || clip.graphic() == null) return null;
-        VoxelGraphic g = clip.graphic();
-        VoxelGraphic.Pose p = clip.sample(time);
-        if (p == null) return null;
-        double scale = Math.max(0.05, Math.abs(p.scale()));
-        double hx = Math.max(0.5, g.width() * scale * 0.5);
-        double hy = Math.max(0.5, g.height() * scale * 0.5);
-        double hz = Math.max(0.5, g.depth() * scale * 0.5);
-        // Conservative horizontal envelope when rotated so tilted text/graphics remain reliably clickable
-        boolean rotated = Math.abs(p.yaw()) > 1e-3f || Math.abs(p.pitch()) > 1e-3f || Math.abs(p.roll()) > 1e-3f;
-        if (rotated) {
-            double rXZ = Math.hypot(hx, hz);
-            double rY = Math.hypot(hy, Math.min(hx, hz));
-            hx = rXZ;
-            hz = rXZ;
-            hy = Math.max(hy, rY * 0.85);
+        if (clip==null || clip.graphic()==null) return null;
+        return voxelBounds(clip.graphic(),clip.sample(time));
+    }
+
+    static Box voxelBounds(VoxelGraphic g,VoxelGraphic.Pose p) {
+        var rotation=new org.joml.Quaterniond().rotationYXZ(Math.toRadians(p.yaw()),
+                Math.toRadians(p.pitch()),Math.toRadians(p.roll()));
+        var min=new org.joml.Vector3d(Double.POSITIVE_INFINITY);
+        var max=new org.joml.Vector3d(Double.NEGATIVE_INFINITY);
+        var corner=new org.joml.Vector3d();
+        for (int n=0;n<8;n++) {
+            corner.set(g.offsetX()+((n&1)==0 ? 0 : g.width()),
+                    g.offsetY()+((n&2)==0 ? 0 : g.height()),g.offsetZ()+((n&4)==0 ? 0 : g.depth()))
+                    .mul(p.scale(),p.scaleY(),p.scaleZ()).rotate(rotation).add(p.x(),p.y(),p.z());
+            min.min(corner);
+            max.max(corner);
         }
-        return new Box(p.x() - hx, p.y() - hy, p.z() - hz, p.x() + hx, p.y() + hy, p.z() + hz);
+        return new Box(min.x,min.y,min.z,max.x,max.y,max.z);
     }
 
     public void update() {
@@ -303,9 +303,12 @@ public final class SceneObjectPickController {
                 continue;
             }
             for (TimelineClip clip : track.getClips()) {
-                if (!(clip instanceof VoxelClip voxel)) continue;
+                if (!(clip instanceof VoxelClip voxel) || voxel.hidden()) continue;
                 if (now < voxel.getStartTime() || now >= voxel.getEndTime()) continue;
-                Box box = voxelBoundsAt(voxel, now);
+                var draft=com.director.ui.properties.adapters.VoxelAnimationPreview.geometryFor(voxel);
+                Box box=draft!=null && com.director.ui.properties.adapters.VoxelAnimationPreview.available(model,voxel)
+                        ? voxelBounds(draft.graphic(),com.director.ui.properties.adapters.VoxelAnimationPreview.renderPose(voxel,now,true))
+                        : voxelBoundsAt(voxel,now);
                 if (box == null) continue;
                 var hit = box.raycast(origin, rayEnd);
                 if (hit.isPresent()) {

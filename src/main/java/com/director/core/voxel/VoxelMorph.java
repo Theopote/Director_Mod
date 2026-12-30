@@ -10,11 +10,11 @@ public final class VoxelMorph {
 
     private static VoxelClip neighbor(VoxelClip clip, boolean forward) {
         var track = clip.getParentTrack();
-        if (track == null) return null;
+        if (track == null || clip.hidden()) return null;
         float cut = forward ? clip.getEndTime() : clip.getStartTime();
         VoxelClip found = null;
         for (var item : track.getClips()) {
-            if (item == clip || !(item instanceof VoxelClip candidate)) continue;
+            if (item == clip || !(item instanceof VoxelClip candidate) || candidate.hidden()) continue;
             if (candidate.getStartTime()<cut && candidate.getEndTime()>cut) return null;
             if ((forward ? candidate.getStartTime() : candidate.getEndTime()) != cut) continue;
             if (found != null) return null;
@@ -59,7 +59,7 @@ public final class VoxelMorph {
         var g = clip.graphic();
         if (g.structure()!=null) {
             for (var c:g.structure().cells()) {
-                var point = new Point(g.offsetX()+c.x()+.5,g.offsetY()+c.y()+.5,c.z()+.5-g.depth()*.5);
+                var point = new Point(g.offsetX()+c.x()+.5,g.offsetY()+c.y()+.5,c.z()+.5+g.offsetZ());
                 var state = g.structure().palette().get(c.material());
                 cells.put(point,new Cell(point,state,state,state));
             }
@@ -69,7 +69,8 @@ public final class VoxelMorph {
             VoxelSurface solid = g.palette()!=null ? g.fill(i) : g.image()!=null ? clip.pixel(i) : clip.isBorder(i) ? g.finish().edge() : null;
             for (int z=0;z<clip.layers(i);z++) {
                 var center = new Point(g.offsetX()+i%g.width()+.5, g.offsetY()+g.height()-i/g.width()-.5,
-                        z+.5-g.depth()*.5);
+                        z+.5+g.offsetZ());
+                if (g.layers()!=null) solid = clip.layerMaterial(i,z);
                 cells.put(center,solid==null ? new Cell(center,g.material(),g.finish().side(),g.finish().back())
                         : new Cell(center,solid,solid,solid));
             }
@@ -116,7 +117,7 @@ public final class VoxelMorph {
     }
 
     static Frame interpolate(Plan plan,double t,VoxelGraphic.Pose pose,
-                                     VoxelPaint.Sample source,VoxelPaint.Sample target) {
+                                     VoxelPaint.Frame source,VoxelPaint.Frame target) {
         var blocks = new ArrayList<Block>(plan.pairs.size());
         for (var pair : plan.pairs) {
             if (pair.from==null || pair.to==null) {

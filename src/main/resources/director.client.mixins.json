@@ -8,6 +8,7 @@
     "ActorSelectionOutlineMixin",
     "ActorOutlineModelCommandMixin",
     "BillboardParticleAccessor",
+    "SpriteContentsAccessor",
     "MouseMixin",
     "KeyboardMixin",
     "CrosshairMixin",

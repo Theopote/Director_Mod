@@ -41,7 +41,7 @@ public class AddKeyframeCommand extends BaseTimelineCommand {
                 setResult(Result.NO_CHANGE);
                 return;
             }
-            if (voxelKey == null) voxelKey = new com.director.core.voxel.VoxelKeyframe(time, voxel.sample(time));
+            if (voxelKey == null) voxelKey = new com.director.core.voxel.VoxelKeyframe(time, voxel.grid().snap(voxel.graphic(),voxel.sample(time)));
             clip.addKeyframe(voxelKey);
             added = true;
             return;

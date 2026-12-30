@@ -34,6 +34,11 @@
       "dependencies": ["ToolbarPanel"]
     },
     {
+      "type": "VoxelGraphicsPanel",
+      "enabled": true,
+      "priority": 37
+    },
+    {
       "type": "LightsPanel",
       "enabled": true,
       "priority": 36

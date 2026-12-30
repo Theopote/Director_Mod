@@ -26,6 +26,7 @@ public final class SplitClipCommand extends BaseTimelineCommand {
     private final float originalEnd;
     private final List<ClipKeyframe> originalKeys;
     private VoxelGraphic originalGraphic;
+    private final java.util.Map<com.director.core.voxel.VoxelKeyframe,com.director.core.voxel.VoxelChannels> channels=new java.util.IdentityHashMap<>();
     private com.director.core.voxel.VoxelEffects originalEffects;
     private TimelineClip right;
     private boolean applied;
@@ -41,16 +42,8 @@ public final class SplitClipCommand extends BaseTimelineCommand {
 
     public static boolean canSplit(TimelineClip clip, float time) {
         if (clip == null || clip instanceof EntityTimelineClip || clip.getBoundContainerId() != null) return false;
-        // A cut inside a curved segment would reparameterize both halves.
         if (clip instanceof VoxelClip voxel) {
             if (com.director.core.voxel.VoxelMorph.active(voxel,time) || voxel.effects().frame(voxel,time) != null) return false;
-            ClipKeyframe previous = null;
-            for (var key : clip.getClipKeyframes()) {
-                if (key.getTime() >= time) break;
-                previous = key;
-            }
-            if (previous != null && previous.getInterpolation() != com.director.timeline.model.TimelineInterpolation.LINEAR
-                    && clip.findKeyframeAt(time, 0) == null) return false;
         }
         TimelineTrack parent = clip.getParentTrack();
         if (parent != null && (parent.isLocked() || parent.getType() == TrackType.CONTAINER || parent.getType() == TrackType.ACTOR)) {
@@ -74,10 +67,18 @@ public final class SplitClipCommand extends BaseTimelineCommand {
             originalEffects = left.effects();
             var off = com.director.core.voxel.VoxelEffects.OFF;
             left.setEffects(new com.director.core.voxel.VoxelEffects(originalEffects.entrance(),off,originalEffects.seed(),
-                    com.director.core.voxel.VoxelEffects.Morph.OFF,1,originalEffects.paint()));
+                    com.director.core.voxel.VoxelEffects.Morph.OFF,1,originalEffects.paint(),originalEffects.layerPaints(),
+                    originalEffects.flow()==null ? null : originalEffects.flow().before((double)time-left.getStartTime())));
             next.setEffects(new com.director.core.voxel.VoxelEffects(off,originalEffects.exit(),originalEffects.seed(),originalEffects.morph(),originalEffects.seconds(),
-                    originalEffects.paint()==null ? null : originalEffects.paint().shifted((double)time-left.getStartTime())));
+                    originalEffects.paint()==null ? null : originalEffects.paint().shifted((double)time-left.getStartTime()),
+                    originalEffects.shiftedLayers((double)time-left.getStartTime()),
+                    originalEffects.flow()==null ? null : originalEffects.flow().shifted((double)time-left.getStartTime())));
             var boundary = left.sample(time);
+            for (var item:left.getClipKeyframes()) {
+                var key=(com.director.core.voxel.VoxelKeyframe)item;
+                channels.put(key,key.channels());
+            }
+            com.director.core.voxel.VoxelChannels.split(left,next,time,boundary);
             left.setGraphic(originalGraphic.withPoses(originalGraphic.from(), boundary));
             next.setGraphic(originalGraphic.withPoses(boundary, originalGraphic.to()));
         }
@@ -119,6 +120,7 @@ public final class SplitClipCommand extends BaseTimelineCommand {
     private void restoreOriginal() {
         clip.setEndTime(originalEnd);
         if (clip instanceof VoxelClip voxel) {
+            channels.forEach(com.director.core.voxel.VoxelKeyframe::setChannels);
             voxel.setGraphic(originalGraphic);
             voxel.setEffects(originalEffects);
         }

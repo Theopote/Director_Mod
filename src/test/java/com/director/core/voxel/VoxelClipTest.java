@@ -113,7 +113,7 @@ class VoxelClipTest {
         assertEquals(-45, clip.sample(3).roll());
         first.setInterpolation(TimelineInterpolation.SMOOTH);
         assertEquals(.625, clip.sample(2).x());
-        assertFalse(com.director.ui.timeline.commands.SplitClipCommand.canSplit(clip, 2));
+        assertTrue(com.director.ui.timeline.commands.SplitClipCommand.canSplit(clip, 2));
         first.setInterpolation(TimelineInterpolation.STEP);
         assertEquals(a, clip.sample(4.9f));
         assertEquals(next.value(), clip.sample(5));

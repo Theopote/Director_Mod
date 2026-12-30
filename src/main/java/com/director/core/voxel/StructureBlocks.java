@@ -16,6 +16,24 @@ import java.util.*;
 public final class StructureBlocks {
     private StructureBlocks() {}
 
+    public static VoxelGraphic captureSelection(String name) {
+        var world = MinecraftClient.getInstance().world;
+        var positions = DirectorServices.get().selection().getSelectionSet().asUnmodifiableSet();
+        if (world == null || positions.isEmpty()) throw new IllegalStateException("emptyShape");
+        if (positions.size()>VoxelStructure.LIMIT) throw new IllegalStateException("shapeLimit");
+        var blocks = new LinkedHashMap<BlockPos,VoxelStructure.State>();
+        for (var pos:positions) {
+            if (!world.getChunkManager().isChunkLoaded(pos.getX() >> 4,pos.getZ() >> 4))
+                throw new IllegalStateException("noSnapshot");
+            var state = world.getBlockState(pos);
+            if (state.isAir()) continue;
+            if (!supported(state) || state.getHardness(world,pos)<0) throw new IllegalStateException("unsupportedShape");
+            blocks.put(pos.toImmutable(),describe(state));
+        }
+        if (blocks.isEmpty()) throw new IllegalStateException("emptyShape");
+        return VoxelStructure.capture(name,blocks);
+    }
+
     public static VoxelGraphic capture(Container root) {
         var blocks = new LinkedHashMap<BlockPos,VoxelStructure.State>();
         collect(root,blocks,new HashSet<>());
@@ -43,6 +61,14 @@ public final class StructureBlocks {
             if (blocks.putIfAbsent(pos.toImmutable(),value)!=null) throw new IllegalStateException("invalidSource");
         }
         for (var child:item.getChildren()) collect(child,blocks,seen);
+    }
+
+    public static VoxelImage.Swatch imageSwatch(VoxelStructure.State value) {
+        var state = resolve(value);
+        if (!fillable(state)) throw new IllegalArgumentException();
+        var color = state.getMapColor(EmptyBlockView.INSTANCE, BlockPos.ORIGIN);
+        if (color == MapColor.CLEAR) throw new IllegalArgumentException();
+        return new VoxelImage.Swatch(value, color.color & 0xffffff);
     }
 
     public static boolean fillable(BlockState state) {

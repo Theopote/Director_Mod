@@ -195,7 +195,7 @@ public final class ContainerBoundsRenderer {
     /**
      * 绘制单条线段
      */
-    private static void drawLine(VertexConsumer consumer, Matrix4f matrix,
+    static void drawLine(VertexConsumer consumer, Matrix4f matrix,
                                 float x1, float y1, float z1,
                                 float x2, float y2, float z2,
                                 float r, float g, float b, float alpha) {

@@ -39,6 +39,7 @@ public final class PanelWindows {
     }
 
     public static String lights() { return PanelI18n.title(PanelId.LIGHTS) + "###LightsPanel"; }
+    public static String voxelGraphics() { return PanelI18n.title(PanelId.VOXEL_GRAPHICS) + "###VoxelGraphicsPanel"; }
 
     public static String actors() {
         return Icons.TARGET + " " + PanelI18n.title(PanelId.ACTORS) + ACTORS_ID;

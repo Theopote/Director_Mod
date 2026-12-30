@@ -3,6 +3,7 @@ package com.director.core.voxel;
 import com.google.gson.Gson;
 import java.awt.image.BufferedImage;
 import java.nio.file.*;
+import java.util.*;
 import javax.imageio.ImageIO;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -84,5 +85,74 @@ class VoxelImageTest {
         assertEquals(4096,graphic(src,Mode.RELIEF,1,255).cells().cardinality());
         var invalid = Files.writeString(dir.resolve("test.png"),"bad");
         assertThrows(java.io.IOException.class,()->read(invalid));
+    }
+
+    @Test void customPaletteSurvivesSaveAndPlacementBeyondBitMask() {
+        var input = new BufferedImage(3,1,BufferedImage.TYPE_INT_ARGB);
+        input.setRGB(0,0,0xff020202);
+        input.setRGB(1,0,0xfffefefe);
+        var colors = new ArrayList<Swatch>();
+        for (int i=0;i<64;i++) colors.add(new Swatch(
+                new VoxelStructure.State("test:block_"+i, Map.of()), i==63 ? 0xffffff : 0));
+        var first = colors.getFirst().block();
+        var last = colors.getLast().block();
+        var g = Source.of(input).generate("test",3,1,true,Mode.RELIEF,3,1,1,a,a,Anchor.CENTER,colors);
+        colors.clear();
+        var gson = new Gson();
+        var restored = gson.fromJson(gson.toJson(g),VoxelGraphic.class);
+        assertEquals(g,restored);
+        var clip = new VoxelClip("test",0,1,restored);
+        assertEquals(first,clip.pixel(0));
+        assertEquals(last,clip.pixel(1));
+        assertEquals(0,clip.layers(2));
+        assertEquals(0xffffff,restored.image().previewColor(63));
+        assertEquals(Set.of(first,last),new HashSet<>(VoxelPlacement.raster(clip,0,true).values()));
+    }
+
+    @Test void rejectOutOfRangeImagePalette() {
+        var src = Source.of(new BufferedImage(1,1,BufferedImage.TYPE_INT_RGB));
+        var color = new Swatch(new VoxelStructure.State("minecraft:stone",Map.of()),0);
+        assertThrows(IllegalArgumentException.class, () -> src.generate("test",1,1,true,Mode.FLAT,
+                1,1,1,a,a,Anchor.CENTER,Collections.nCopies(65,color)));
+        var image = new VoxelImage(src,Mode.FLAT,1,1,true,
+                Base64.getEncoder().encodeToString(new byte[]{1,1}),List.of(color),false);
+        assertThrows(IllegalArgumentException.class, () -> image.validate(1,1,1,BitSet.valueOf(new long[]{1})));
+    }
+
+    @Test void ditherPreservesReliefAndStopsAtTransparentGaps() {
+        var input = new BufferedImage(5,1,BufferedImage.TYPE_INT_ARGB);
+        for (int x : new int[]{0,1,3,4}) input.setRGB(x,0,0xff777777);
+        var colors = List.of(new Swatch(new VoxelStructure.State("test:black",Map.of()),0),
+                new Swatch(new VoxelStructure.State("test:white",Map.of()),0xffffff));
+        var src = Source.of(input);
+        var plain = src.generate("test",5,1,true,Mode.RELIEF,5,1,1,a,a,Anchor.CENTER,colors);
+        var mixed = src.generate("test",5,1,true,Mode.RELIEF,5,1,1,a,a,Anchor.CENTER,colors,true);
+        assertArrayEquals(new int[]{12,0},plain.image().usage());
+        assertArrayEquals(new int[]{6,6},mixed.image().usage());
+        assertArrayEquals(new byte[]{0,3,1,3,0,0,0,3,1,3},mixed.image().data());
+        assertEquals(plain.cells(),mixed.cells());
+        var gson = new Gson();
+        assertEquals(mixed,gson.fromJson(gson.toJson(mixed),VoxelGraphic.class));
+    }
+
+    @Test void ditherRespectsBuiltInSubsetOnNarrowImages() {
+        var src = Source.of(new BufferedImage(1,4,BufferedImage.TYPE_INT_RGB));
+        var g = src.generate("test",1,4,true,Mode.EXTRUDE,2,0,4,a,a,Anchor.CENTER,List.of(),true);
+        assertEquals(8,g.image().usage()[2]);
+        assertEquals(8,Arrays.stream(g.image().usage()).sum());
+    }
+
+    @Test void paintOnlyFacesRespectReliefDepthOnBothEndpoints() {
+        var bytes=java.nio.ByteBuffer.allocate(8).putInt(0xff000000).putInt(0xffffffff).array();
+        var g=graphic(new Source(2,1,Base64.getEncoder().encodeToString(bytes)),Mode.RELIEF,1,1);
+        var clip=new VoxelClip("relief",0,1,g);
+        for (boolean leaving:List.of(false,true)) {
+            var frame=new VoxelEffects.Frame(clip,new VoxelEffects.Phase(VoxelEffects.Kind.SCAN,1,0,false),
+                    leaving ? 0 : 1,leaving,0);
+            assertEquals(63-2,frame.exposed(0,0));
+            assertEquals(2|4|8|16,frame.exposed(1,0));
+            assertEquals(1|2|4|8,frame.exposed(1,1));
+            assertEquals(1|2|4|8|32,frame.exposed(1,3));
+        }
     }
 }

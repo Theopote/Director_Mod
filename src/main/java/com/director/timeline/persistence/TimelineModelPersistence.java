@@ -138,6 +138,7 @@ public class TimelineModelPersistence {
         /** Zero identifies timeline files written before schema versioning. */
         public int schemaVersion;
         public List<TrackDTO> tracks = new ArrayList<>();
+        public List<com.director.core.voxel.VoxelAsset> voxelAssets = new ArrayList<>();
         public List<com.director.lighting.PointLight> pointLights = new ArrayList<>();
         public java.util.Map<String,com.director.lighting.LightGroup> lightGroups = new java.util.LinkedHashMap<>();
         public int lightingVersion;
@@ -493,6 +494,9 @@ public class TimelineModelPersistence {
      * 片段数据传输对象
      */
     public static class ClipDTO {
+        public com.director.core.voxel.VoxelGrid voxelGrid;
+        public Boolean voxelHidden;
+        public java.util.UUID voxelSource;
         public com.director.core.voxel.VoxelGraphic voxel;
         public com.director.core.voxel.VoxelEffects voxelEffects;
         public String lightId;
@@ -641,6 +645,7 @@ public class TimelineModelPersistence {
         public String interpolation; // TimelineInterpolation.name()
         public Float audioVolume;
         public com.director.core.voxel.VoxelGraphic.Pose voxelPose;
+        public com.director.core.voxel.VoxelChannels voxelChannels;
         public com.director.lighting.PointLight lightValue;
     }
 
@@ -741,6 +746,7 @@ public class TimelineModelPersistence {
     public static TimelineDTO toDTO(TimelineModel model, TimelineViewportState viewportState) {
         TimelineDTO dto = new TimelineDTO();
         dto.schemaVersion = CURRENT_SCHEMA_VERSION;
+        dto.voxelAssets.addAll(model.getVoxelAssets());
         dto.pointLights.addAll(model.getPointLights());
         dto.lightGroups.putAll(model.getLightGroups());
         dto.lightingVersion=1;
@@ -900,6 +906,9 @@ public class TimelineModelPersistence {
             for (TimelineClip clip : track.getClips()) {
                 ClipDTO clipDTO = new ClipDTO();
                 if (clip instanceof com.director.core.voxel.VoxelClip voxel) {
+                    clipDTO.voxelGrid = voxel.grid();
+                    if (voxel.hidden()) clipDTO.voxelHidden = true;
+                    clipDTO.voxelSource = voxel.sourceAsset();
                     clipDTO.voxel = voxel.graphic();
                     clipDTO.voxelEffects = voxel.effects();
                 }
@@ -923,7 +932,10 @@ public class TimelineModelPersistence {
                     if (ckf instanceof AudioClipKeyframe audioKeyframe) {
                         ckfdto.audioVolume = audioKeyframe.getVolume();
                     }
-                    if (ckf instanceof com.director.core.voxel.VoxelKeyframe voxel) ckfdto.voxelPose = voxel.value();
+                    if (ckf instanceof com.director.core.voxel.VoxelKeyframe voxel) {
+                        ckfdto.voxelPose = voxel.value();
+                        ckfdto.voxelChannels = voxel.channels();
+                    }
                     if(ckf instanceof com.director.lighting.LightKeyframe light) ckfdto.lightValue=light.value();
                     clipDTO.clipKeyframes.add(ckfdto);
                 }
@@ -1243,6 +1255,7 @@ public class TimelineModelPersistence {
         model.setLoopEnabled(dto.loopEnabled);
         model.setPlaybackSpeed(Float.isFinite(dto.playbackSpeed) ? dto.playbackSpeed : 1f);
         
+        model.setVoxelAssets(dto.voxelAssets == null ? List.of() : dto.voxelAssets);
         // Replace scene lights too, including loading older files without lights.
         for (var light:model.getPointLights()) model.replacePointLight(light.id(),null);
         for (var group : model.getLightGroups().keySet()) model.setLightGroup(group,null);
@@ -1487,6 +1500,11 @@ public class TimelineModelPersistence {
                     if (Float.isFinite(clipDTO.lightFadeIn) && clipDTO.lightFadeIn >= 0f) light.setFadeIn(clipDTO.lightFadeIn);
                     if (Float.isFinite(clipDTO.lightFadeOut) && clipDTO.lightFadeOut >= 0f) light.setFadeOut(clipDTO.lightFadeOut);
                 }
+                if (clip instanceof com.director.core.voxel.VoxelClip v && clipDTO.voxelGrid!=null) v.setGrid(clipDTO.voxelGrid);
+                if (clip instanceof com.director.core.voxel.VoxelClip item) item.setHidden(Boolean.TRUE.equals(clipDTO.voxelHidden));
+                if (clip instanceof com.director.core.voxel.VoxelClip linked && clipDTO.voxelSource != null
+                        && model.getVoxelAssets().stream().anyMatch(asset -> asset.id().equals(clipDTO.voxelSource)))
+                    linked.bindAsset(clipDTO.voxelSource);
                 if (clip instanceof com.director.core.voxel.VoxelClip voxel && clipDTO.voxelEffects != null)
                     voxel.setEffects(clipDTO.voxelEffects);
                 clip.setAutoFadePreviousClips(clipDTO.autoFadePreviousClips);
@@ -1617,6 +1635,7 @@ public class TimelineModelPersistence {
                         ClipKeyframe ckf;
                         if (restoredTrack.getType() == TrackType.VOXEL) {
                             ckf = new com.director.core.voxel.VoxelKeyframe(ckfdto.time, ckfdto.voxelPose);
+                            if (ckfdto.voxelChannels!=null) ((com.director.core.voxel.VoxelKeyframe)ckf).setChannels(ckfdto.voxelChannels);
                             ckf.setInterpolation(interp);
                         } else if (restoredTrack.getType()==TrackType.LIGHT) {
                             if(ckfdto.lightValue==null || !ckfdto.lightValue.id().equals(lightId)) continue;

@@ -26,6 +26,9 @@ public final class PlaceVoxelCommand implements TimelineCommand {
     private final Container container;
     private final Map<BlockPos,BlockState> before = new LinkedHashMap<>(), after = new LinkedHashMap<>();
     private final Set<BlockPos> skipped = new LinkedHashSet<>();
+    public enum Skip { OWNED, PROTECTED, ENTITY, OCCUPIED, SAME }
+    private final Map<Skip,Integer> reasons = new EnumMap<>(Skip.class);
+    public Map<Skip,Integer> reasons() { return Collections.unmodifiableMap(reasons); }
     private final long geometry, store;
     private final String label;
     private int replaced;
@@ -54,11 +57,17 @@ public final class PlaceVoxelCommand implements TimelineCommand {
             checkPosition(world,pos);
             var state = world.getBlockState(pos);
             var target = states.get(material);
-            if (!free.contains(pos) || state.hasBlockEntity() || world.getBlockEntity(pos)!=null
-                    || !state.getFluidState().isEmpty() || !clear(world,pos)
-                    || !state.isAir() && (!overwrite || !state.isOpaqueFullCube() || state.getHardness(world,pos)<0
-                    || !state.isFullCube(world,pos))
-                    || !convert && state.equals(target)) {
+            Skip reason = null;
+            if (!free.contains(pos)) reason = Skip.OWNED;
+            else if (state.hasBlockEntity() || world.getBlockEntity(pos)!=null || !state.getFluidState().isEmpty())
+                reason = Skip.PROTECTED;
+            else if (!clear(world,pos)) reason = Skip.ENTITY;
+            else if (!state.isAir() && !overwrite) reason = Skip.OCCUPIED;
+            else if (!state.isAir() && (!state.isOpaqueFullCube() || state.getHardness(world,pos)<0
+                    || !state.isFullCube(world,pos))) reason = Skip.PROTECTED;
+            else if (!convert && state.equals(target)) reason = Skip.SAME;
+            if (reason!=null) {
+                reasons.merge(reason,1,Integer::sum);
                 skipped.add(pos);
                 return;
             }

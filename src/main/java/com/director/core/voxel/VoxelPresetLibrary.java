@@ -26,6 +26,14 @@ public final class VoxelPresetLibrary {
         if (original==null) return;
         try {
             var tree = JsonParser.parseString(original);
+            // Normalize only omitted optional defaults. Explicit nulls and unknown keys still fail validation.
+            for (var item : tree.getAsJsonObject().getAsJsonArray("entries")) {
+                var effects = item.getAsJsonObject().getAsJsonObject("effects");
+                if (effects.has("paint")) addDefaultTiming(effects.getAsJsonObject("paint"));
+                if (!effects.has("layerPaints")) effects.add("layerPaints",new com.google.gson.JsonObject());
+                for (var entry : effects.getAsJsonObject("layerPaints").entrySet())
+                    addDefaultTiming(entry.getValue().getAsJsonObject());
+            }
             var data = JSON.fromJson(tree,FileData.class);
             if (data==null || data.version()!=1 || data.entries()==null || data.entries().size()>MAX_ENTRIES
                     // Compare parsed numbers on both sides. A raw Float widens 1.2f to 1.200000047...
@@ -39,6 +47,12 @@ public final class VoxelPresetLibrary {
         } catch (RuntimeException invalid) {
             throw new IOException("Invalid preset library",invalid);
         }
+    }
+
+    private static void addDefaultTiming(com.google.gson.JsonObject paint) {
+        if (paint.has("timing")) return;
+        var mode = VoxelPaint.Mode.valueOf(paint.get("mode").getAsString());
+        paint.add("timing",JSON.toJsonTree(VoxelPaint.Timing.defaults(mode)));
     }
 
     private String read() throws IOException {
@@ -98,6 +112,8 @@ public final class VoxelPresetLibrary {
     private void commit(List<Entry> next) throws IOException {
         if (!Objects.equals(original,read())) throw new IOException("Preset library changed externally");
         String content = JSON.toJson(new FileData(1,next));
+        if (content.getBytes(java.nio.charset.StandardCharsets.UTF_8).length>1024*1024)
+            throw new IOException("Oversized preset library");
         AtomicFileWriter.writeString(path,content);
         original = content;
         entries = List.copyOf(next);

@@ -86,6 +86,7 @@ public class DirectorClient implements ClientModInitializer {
                     @Override
                     public void reload(net.minecraft.resource.ResourceManager manager) {
                         com.director.actor.prop.SoundResourceSearchIndex.getInstance().invalidate();
+                        com.director.client.renderer.VoxelRenderer.invalidateResources();
                     }
                 });
 

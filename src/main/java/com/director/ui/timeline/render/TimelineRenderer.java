@@ -1044,6 +1044,10 @@ public class TimelineRenderer {
         return actorGroupFolders;
     }
 
+    public boolean handleFlowKeys(boolean hovered) {
+        return clipRenderer.flowKeys.handle(model,math,hovered);
+    }
+
     public boolean handleActorGroupFolderInteraction(boolean canvasHovered) {
         return actorGroupFolders.handleInteraction(model, math, canvasHovered);
     }
@@ -1117,8 +1121,9 @@ public class TimelineRenderer {
         }
         return actorBoneRows.handleKeyCommand(model, action);
     }
-    public boolean isActorKeyInteractionActive() { return actorGroupFolders.isDragging() || actorIntervalDrag != null || actorBoneRows.isKeyInteractionActive(); }
+    public boolean isActorKeyInteractionActive() { return clipRenderer.flowKeys.dragging() || actorGroupFolders.isDragging() || actorIntervalDrag != null || actorBoneRows.isKeyInteractionActive(); }
     public void cancelActorKeyInteraction() {
+        clipRenderer.flowKeys.cancel();
         actorGroupFolders.cancelActiveDrag();
         actorBoneRows.cancelKeyInteraction();
         actorIntervalDrag = null;
@@ -1334,6 +1339,7 @@ public class TimelineRenderer {
         this.trackAreaTop = winY;
         actorIntervalSummaries.clear();
         spatialHits.clear();
+        clipRenderer.flowKeys.clearHits();
         compactActorIntervals.clear();
         actorGroupFolders.beginFrameRender();
 

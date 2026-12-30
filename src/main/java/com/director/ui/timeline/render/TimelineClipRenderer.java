@@ -30,6 +30,7 @@ import java.util.List;
  */
 public final class TimelineClipRenderer {
 
+    final FlowKeyInteraction flowKeys=new FlowKeyInteraction();
     private static final Logger logger = LoggerFactory.getLogger(TimelineClipRenderer.class);
 
     // ========== 布局常量 ==========
@@ -168,6 +169,23 @@ public final class TimelineClipRenderer {
             case CURVE -> renderCurveClip(drawList, clip, track, trackIndex, contentX, y, trackH, contentW);
         }
         renderActorBlendEnvelope(drawList,clip,track,contentX,y,trackH,contentW);
+        if (clip instanceof com.director.core.voxel.VoxelClip voxel && voxel.effects().flow()!=null && !voxel.effects().flow().muted()) {
+            float bottom=y+trackH-CLIP_VERT_PADDING-1;
+            var keys=voxel.effects().flow().keys();
+            for (int index=0;index<keys.size();index++) {
+                var key=keys.get(index);
+                float time=(float)(clip.getStartTime()+key.time());
+                if (time>=clip.getEndTime()) break;
+                float x=math.timeToX(time);
+                if (x<contentX || x>contentX+contentW) continue;
+                flowKeys.add(voxel,index,x,bottom);
+                int color=key.rate()==0 ? TimelineColors.rgba(255,192,72,255)
+                        : TimelineColors.rgba(78,235,239,255);
+                if (track!=null && track.isLocked()) color=TimelineColors.grayscale(color);
+                drawList.addRectFilled(Math.max(contentX,x-2),bottom-(key.restart()?7:4),
+                        Math.min(contentX+contentW,x+2),bottom,color);
+            }
+        }
     }
 
     private void renderActorBlendEnvelope(ImDrawList draw,TimelineClip clip,TimelineTrack track,
@@ -257,6 +275,14 @@ public final class TimelineClipRenderer {
             clampedX2, clipBottom,
             borderColor, 0.0f, 0, borderWidth  // 无圆角
         );
+
+        if (clip instanceof com.director.core.voxel.VoxelClip voxel
+                && voxel.effects().flow()!=null && !voxel.effects().flow().muted()
+                && com.director.core.voxel.VoxelFlow.available(voxel.graphic())) {
+            FlowRateChart.draw(drawList,voxel.effects().flow(),(double)clip.getEndTime()-clip.getStartTime(),
+                    x1,x2,Math.max(clipTop+2,clipBottom-9),clipBottom-2,
+                    clampedX1+borderWidth,clampedX2-borderWidth,isTrackLocked,false);
+        }
 
         // ✅ 文字渲染：默认白色，选中时黑色，垂直居中对齐
         float textWidth = ImGui.calcTextSize(clip.getLabel()).x;

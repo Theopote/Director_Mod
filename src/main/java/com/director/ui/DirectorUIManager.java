@@ -930,7 +930,7 @@ public class DirectorUIManager {
 
             boolean visibleByDefault = switch (panel.getClass().getSimpleName()) {
                 case "SelectionFilterPanel", "SelectionHistoryPanel", "RenderSettingsPanel",
-                     "ToolPropertiesPanel", "LightsPanel" -> false;
+                     "ToolPropertiesPanel", "LightsPanel", "VoxelGraphicsPanel" -> false;
                 default -> true;
             };
 

@@ -174,4 +174,28 @@ class VoxelStructureTest {
         assertEquals(source.size(),VoxelMorph.sample(clip,2).blocks().size());
         assertEquals(VoxelPlacement.raster(text,3,false),VoxelPlacement.raster(clip,3,false));
     }
+
+    @Test void frameIndicesFollowReplacedStructuresAndPreserveSparseGaps() {
+        var c=clip();
+        for (var shape:List.of(c.graphic(),VoxelStructure.capture("single",Map.of(BlockPos.ORIGIN,stone)))) {
+            c.setGraphic(shape);
+            var frame=new VoxelEffects.Frame(c,new VoxelEffects.Phase(VoxelEffects.Kind.SCAN,1,0,false),1,false,0);
+            int index=0;
+            for (var cell:shape.structure().cells()) {
+                int i=cell.column(shape.width(),shape.height());
+                assertEquals(index,c.cellIndex(i,cell.z()));
+                assertEquals(shape.structure().palette().get(cell.material()),c.state(i,cell.z()));
+                assertEquals(c.structureFaces(i,cell.z()),frame.exposed(i,cell.z(),c.visibleFaces(index)));
+                index++;
+            }
+            assertEquals(-1,c.cellIndex(-1,0));
+            assertEquals(-1,c.cellIndex(0,VoxelStructure.SPAN));
+            assertEquals(-1,c.cellIndex(0,2));
+            assertNull(c.state(0,2));
+        }
+        var pose=new VoxelGraphic.Pose(0,0,0,0,1);
+        c.setGraphic(VoxelGraphic.create("X",8,1,VoxelGraphic.Material.WHITE,pose,pose));
+        assertEquals(-1,c.cellIndex(0,0));
+        assertNull(c.state(0,0));
+    }
 }

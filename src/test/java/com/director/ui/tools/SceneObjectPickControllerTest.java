@@ -369,4 +369,20 @@ class SceneObjectPickControllerTest {
         track.setLocked(true);
         assertFalse(PointLightController.canAttachTransformGizmo(model, line.id(), unkeyedClip, 3.0f, 1, false));
     }
+
+    @Test void voxelPickingUsesAnchorRotationAndActualScale() {
+        var p=new VoxelGraphic.Pose(10,64,20,0,2,0,90);
+        var g=VoxelGraphic.create("AB",8,2,VoxelGraphic.Material.WHITE,p,p);
+        var box=SceneObjectPickController.voxelBounds(g,p);
+        assertEquals(10-2*g.height(),box.minX,1e-6);
+        assertEquals(10,box.maxX,1e-6);
+        assertEquals(64-g.width(),box.minY,1e-6);
+        assertEquals(64+g.width(),box.maxY,1e-6);
+        assertEquals(18,box.minZ,1e-6);
+        var tiny=new VoxelGraphic.Pose(0,0,0,90,.01f);
+        var left=SceneObjectPickController.voxelBounds(g.withAnchor(VoxelGraphic.Anchor.LEFT),tiny);
+        assertEquals(-g.width()*.01,left.minZ,1e-6);
+        assertEquals(0,left.maxZ,1e-6);
+        assertEquals(.01,left.maxX,1e-6);
+    }
 }

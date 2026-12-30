@@ -23,7 +23,7 @@ public enum VoxelPreset {
     }
 
     public VoxelEffects apply(VoxelEffects current) {
-        return new VoxelEffects(entrance,exit,current.seed(),current.morph(),current.seconds(),current.paint());
+        return new VoxelEffects(entrance,exit,current.seed(),current.morph(),current.seconds(),current.paint(),current.layerPaints(),current.flow());
     }
 
     public boolean matches(VoxelEffects effects) {

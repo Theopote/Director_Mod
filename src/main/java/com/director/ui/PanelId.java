@@ -55,6 +55,7 @@ public final class PanelId {
     /** 演员面板 */
     public static final String ACTORS = "Actors";
     public static final String LIGHTS = "Lights";
+    public static final String VOXEL_GRAPHICS = "VoxelGraphics";
     
     /** 选择过滤器面板 */
     public static final String SELECTION_FILTER = "SelectionFilter";
@@ -95,6 +96,7 @@ public final class PanelId {
             case "Container" -> CONTAINER;
             case "Actors" -> ACTORS;
             case "Lights" -> LIGHTS;
+            case "VoxelGraphics" -> VOXEL_GRAPHICS;
             case "SelectionFilter" -> SELECTION_FILTER;
             case "SelectionHistory" -> SELECTION_HISTORY;
             case "RenderSettings" -> RENDER_SETTINGS;
