@@ -120,7 +120,21 @@ final class LightRigControls {
                 var nextRig = new LightRig(spot.get(), light.rig().angle(), light.rig().softness(), safeSize, target);
                 var next = light.withRig(nextRig);
                 if (!Objects.equals(target, previousTarget)) {
-                    next = next.at(0, 0, 0);
+                    if (target == null) {
+                        // Unbinding from actor/camera: keep current world-space transform instead of teleporting to (0,0,0).
+                        var worldLight = LightAttachments.resolve(model, light);
+                        if (worldLight != null) {
+                            next = worldLight.withRig(nextRig);
+                        } else {
+                            var client = net.minecraft.client.MinecraftClient.getInstance();
+                            if (client != null && client.player != null) {
+                                var pos = client.player.getEntityPos();
+                                next = next.at(pos.x, pos.y + 1.5, pos.z);
+                            }
+                        }
+                    } else {
+                        next = next.at(0, 0, 0);
+                    }
                 }
                 if (!next.equals(light)) {
                     PointLightController.get().cancelDrag();
