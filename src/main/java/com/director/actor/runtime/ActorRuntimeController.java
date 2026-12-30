@@ -979,8 +979,8 @@ public final class ActorRuntimeController {
         }
 
         private EntitySample sampleClips(float time, boolean emitEvents) {
-            if (!emitEvents && rehearsal != null && rehearsal.track() == ownerTrack)
-                return sampler.sampleRehearsal(time, rehearsal.routes(), rehearsal.looks());
+            if (!emitEvents && rehearsal != null)
+                return rehearsal.sample(ownerTrack, sampler, time);
             return sampleCache.sampleClips(time, pathGeometryRevision(), emitEvents);
         }
 
@@ -1027,8 +1027,7 @@ public final class ActorRuntimeController {
 
             // 2️⃣ 采样
             EntitySample sample = rehearsal==null ? sampleCache.sampleClips(time,pathGeometryRevision(),true,windows)
-                    : rehearsal.track()==ownerTrack ? sampler.sampleRehearsal(time,rehearsal.routes(),rehearsal.looks())
-                    : sampler.sampleSnapshot(time);
+                    : rehearsal.sample(ownerTrack, sampler, time);
             if (sample == null) {
                 handleSpawnLifecycle(EntitySample.disabled());
                 previewResources.removeProps(actor.getActorId());
@@ -1455,7 +1454,7 @@ public final class ActorRuntimeController {
         private void applyRigProfile(EntitySample s, float deltaTime) {
             if(actor==null) return;
             var draft=rehearsal==null ? ActorEditorOverrides.get().boneDraft(actor.getActorId(),timelineSource.getCurrentTime())
-                    : rehearsal.track()==ownerTrack ? rehearsal.pose() : null;
+                    : rehearsal.pose(ownerTrack);
             applyRigProfile(s,deltaTime,draft);
         }
         private void applyRigProfile(EntitySample s,float deltaTime,ActorAnimationDraftView boneDraft) {

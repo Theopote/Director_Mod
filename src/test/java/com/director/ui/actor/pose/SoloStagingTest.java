@@ -390,11 +390,11 @@ class SoloStagingTest {
             session.seek(seconds,true);
             var frame=session.sample(model);
             assertNotNull(frame);
-            var sample=sampler.sampleRehearsal(frame.time(),frame.routes(),frame.looks());
+            var sample=frame.sample(first,sampler,frame.time());
             assertTrue(sample.actionOccurrences.isEmpty());
             frames.add(sample);
             assertEquals(asset.sample(seconds*2).localTransform("right_arm").rotation(),
-                    frame.pose().authoredPose().localTransform("right_arm").rotation());
+                    frame.pose(first).authoredPose().localTransform("right_arm").rotation());
         }
         assertEquals(1,model.getCurrentTime());
         assertEquals(revision,model.getEditRevision());
@@ -447,9 +447,9 @@ class SoloStagingTest {
         session.seek(2,true);
         var frame=session.sample(model);
         assertEquals(3,frame.time());
-        assertTrue(frame.routes().isEmpty());
+        assertTrue(frame.layers().get(first).routes().isEmpty());
         assertEquals(motion.sample(motion.duration()/2).localTransform("right_arm").rotation(),
-                frame.pose().authoredPose().localTransform("right_arm").rotation());
+                frame.pose(first).authoredPose().localTransform("right_arm").rotation());
         model.setPlaying(true);
         model.setPlaying(false);
         assertNull(session.sample(model));

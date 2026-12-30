@@ -197,4 +197,66 @@ class ActorDuetTest {
         batch.motions().get(1).setAnimationId("nod");
         assertEquals(ActorDuet.Scene.TALK,ActorDuetBatch.selected(model,first).scene());
     }
+
+    @Test void rehearsalSamplesBothRolesLikeInsertedClipsWithoutWritingTracks() {
+        var plan=ActorDuet.plan(ActorDuet.Scene.TALK,0,2,.25f,true,true);
+        var session=new EnsembleRehearsal(model,new EnsembleRehearsal.Duet(first,second,plan),()->0L);
+        var samples=new java.util.ArrayList<com.director.timeline.playback.entity.EntitySample>();
+        var tracks=java.util.List.of(first,second);
+        for (var cue:plan.cues()) {
+            session.seek(cue.start()+.01f,true);
+            var frame=session.sample(model);
+            for (var track:tracks) {
+                var layer=frame.layers().get(track);
+                assertEquals((track==first?second:first).getActorTrackPayload().getActorId(),
+                        layer.looks().getFirst().getTargetEntityUuid());
+                var sampler=new com.director.timeline.playback.entity.EntityClipSampler(track.getActorTrackPayload());
+                var sample=frame.sample(track,sampler,frame.time());
+                assertEquals(cue.second()==(track==second)?cue.motion().getId():null,sample.animationId);
+                samples.add(sample);
+                assertNull(sampler.sampleSnapshot(frame.time()).animationId);
+            }
+        }
+        session.seek(plan.cues().getFirst().end(),true);
+        var boundary=session.sample(model);
+        assertEquals(plan.cues().getFirst().motion().getId(),boundary.sample(second,
+                new com.director.timeline.playback.entity.EntityClipSampler(second.getActorTrackPayload()),boundary.time()).animationId);
+        session.seek(plan.cues().getFirst().end()+.01f,true);
+        var gap=session.sample(model);
+        for (var track:tracks) assertNull(gap.sample(track,
+                new com.director.timeline.playback.entity.EntityClipSampler(track.getActorTrackPayload()),gap.time()).animationId);
+        counts(1);
+        assertFalse(history.undo());
+        ActorDuet.insert(model,first,second,plan);
+        assertNull(session.sample(model));
+        int index=0;
+        for (var cue:plan.cues()) for (var track:tracks) {
+            var saved=new com.director.timeline.playback.entity.EntityClipSampler(track.getActorTrackPayload())
+                    .sampleSnapshot(cue.start()+.01f);
+            var trial=samples.get(index++);
+            assertEquals(saved.animationId,trial.animationId);
+            assertEquals(saved.animationBlendEnvelope,trial.animationBlendEnvelope,.0001f);
+            assertEquals(saved.animationLocalTime,trial.animationLocalTime,.0001f);
+        }
+    }
+
+    @Test void crowdKeepsIndividualOffsetsAndStopsTogetherWhenOneTrackChanges() {
+        var settings=new ActorCrowd.Settings(ActorCrowd.Scene.CHEER,42,1,.2f,1,1,true);
+        var parts=ActorCrowd.plan(java.util.List.of(first,second),0,settings);
+        var session=new EnsembleRehearsal(model,new EnsembleRehearsal.Crowd(parts,null),()->0L);
+        assertEquals(Math.max(parts.getFirst().end(),parts.getLast().end()),session.duration());
+        for (var p:parts) {
+            session.seek(p.start()+.02f,true);
+            var frame=session.sample(model);
+            for (var member:parts)
+                assertEquals(frame.time()>=member.start() && frame.time()<=member.end(),frame.pose(member.track())!=null);
+            var expected=p.recipe().bake("preview:expected",p.name(),p.rig());
+            assertEquals(expected.sample((frame.time()-p.start())*p.speed()).localTransform("right_arm").rotation(),
+                    frame.pose(p.track()).authoredPose().localTransform("right_arm").rotation());
+        }
+        counts(1);
+        assertEquals(0,model.getCurrentTime());
+        second.setLocked(true);
+        assertNull(session.sample(model));
+    }
 }

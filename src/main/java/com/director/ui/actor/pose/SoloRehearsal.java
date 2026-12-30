@@ -4,24 +4,23 @@ import com.director.actor.ActorRegistryManager;
 import com.director.actor.animation.asset.AnimationAsset;
 import com.director.actor.animation.asset.AnimationLoopMode;
 import com.director.actor.rig.ActorRigCompatibility;
-import com.director.actor.rig.skeleton.*;
-import com.director.actor.runtime.*;
 import com.director.timeline.actor.ActorTimelineSource;
 import com.director.timeline.actor.ActorTrackOwnership;
-import com.director.timeline.model.*;
-import com.director.timeline.model.entity.*;
-import com.director.timeline.playback.TimelineSamplingContext;
+import com.director.actor.runtime.ActorRehearsalFrame;
+import com.director.timeline.model.TimelineModel;
+import com.director.timeline.model.TimelineTrack;
+import com.director.timeline.model.entity.ActorRouteClip;
+import com.director.timeline.model.entity.EntityLookAtClip;
+import java.util.*;
 import imgui.ImGui;
 import net.minecraft.client.resource.language.I18n;
 
-import java.util.*;
 import java.util.function.LongSupplier;
 
 /** Session-local draft; the actor pass reads the clock without advancing the timeline. */
-public final class SoloRehearsal {
-    private static SoloRehearsal active;
+public final class SoloRehearsal extends RehearsalSession {
+    private static RehearsalSession active;
     private static boolean drawn;
-    private final TimelineModel model;
     private final TimelineTrack track;
     private final UUID actor;
     private final AnimationAsset motion;
@@ -31,26 +30,18 @@ public final class SoloRehearsal {
     private final boolean atStops;
     private final List<ActorRouteClip> routes;
     private final List<EntityLookAtClip> looks;
-    private final LongSupplier clock;
-    private final long revision,context,trackRevision;
-    private final float playhead;
-    private long epoch;
-    private float position;
-    private boolean paused;
+    private final long trackRevision;
 
     SoloRehearsal(TimelineModel model,UUID actor,AnimationAsset motion,float rate,
                   SoloStaging.Timing timing,ActorCrowd.Gaze gaze,boolean atStops,LongSupplier clock) {
-        ActorMotionDrop.requireEditable(model);
-        this.model=model;
+        super(model,clock);
         this.actor=actor;
         this.motion=motion;
         this.gaze=gaze;
         this.atStops=atStops;
-        this.clock=clock;
         this.timing=timing;
         track=ActorAnimationAssetEditing.resolveActorTrack(model,actor);
         var payload=track.getActorTrackPayload();
-        playhead=model.getCurrentTime();
         plan=SoloStaging.plan(payload,playhead,motion.duration(),rate,timing);
         ActorMotionDrop.validateTrack(model,track,payload,actor,plan.start(),plan.end(),null);
         var segments=SequenceRoutes.build(payload,plan,motion.recipe());
@@ -66,33 +57,12 @@ public final class SoloRehearsal {
             windows.forEach(gaze::checkMember);
             looks=windows.stream().map(gaze::create).toList();
         }
-        revision=model.getEditRevision();
-        context=model.getActorEditContextRevision();
         trackRevision=payload.samplingRevision();
-        epoch=clock.getAsLong();
     }
 
     float duration() { return plan.end()-plan.start(); }
-    float seconds() {
-        if (paused) return position;
-        return (float)((position+Math.max(0L,clock.getAsLong()-epoch)*1e-9)%duration());
-    }
-    void seek(float value,boolean pause) {
-        if (!Float.isFinite(value)) return;
-        position=Math.clamp(value,0,duration());
-        epoch=clock.getAsLong();
-        paused=pause;
-    }
-
-    private record Draft(RigDefinition rig,RigPose authoredPose) implements ActorAnimationDraftView {
-        public PoseBlendSettings settings() { return PoseBlendSettings.DEFAULT; }
-        public float envelope() { return 1; }
-    }
-
     ActorRehearsalFrame sample(ActorTimelineSource source) {
-        if (source!=model || !TimelineSamplingContext.current().isPreview()
-                || model.isPlaying() || model.isScrubbing() || model.getCurrentTime()!=playhead
-                || model.getEditRevision()!=revision || model.getActorEditContextRevision()!=context
+        if (!valid(source)
                 || track.isLocked() || track.isMuted() || track.getActorTrackPayload()==null
                 || !track.getActorTrackPayload().isEnabled() || !actor.equals(track.getActorTrackPayload().getActorId())
                 || track.getActorTrackPayload().samplingRevision()!=trackRevision) return null;
@@ -102,7 +72,7 @@ public final class SoloRehearsal {
         float time=Math.min(plan.start()+cursor,plan.end());
         if (ActorTrackOwnership.resolveOwnerTrack(model.getTracks(),actor,time)!=track) return null;
         var pose=motion.sampleScaled(cursor,plan.speed(),AnimationLoopMode.ONCE);
-        return new ActorRehearsalFrame(track,time,routes,looks,new Draft(motion.rig(),pose));
+        return new ActorRehearsalFrame(time,Map.of(track,new ActorRehearsalFrame.Layer(routes,looks,List.of(),new Draft(motion.rig(),pose))));
     }
 
     public static ActorRehearsalFrame frame(ActorTimelineSource source) {
@@ -121,20 +91,36 @@ public final class SoloRehearsal {
     static boolean draw(TimelineModel model,UUID actor,AnimationAsset asset,float speed,SoloStagingPanel staging,
                         boolean readOnly) {
         drawn=true;
-        if (active!=null && (readOnly || !staging.valid() || active.model!=model || !active.actor.equals(actor)
-                || active.motion!=asset || !Objects.equals(active.gaze,staging.gaze())
-                || active.atStops!=staging.atStops() || active.plan.speed()!=speed
-                || active.timing!=staging.timing() || active.playhead!=model.getCurrentTime()
-                || active.revision!=model.getEditRevision() || active.track.getActorTrackPayload()==null
-                || active.trackRevision!=active.track.getActorTrackPayload().samplingRevision())) stop();
+        if (active!=null && (!(active instanceof SoloRehearsal solo) || readOnly || !staging.valid() || solo.model!=model || !solo.actor.equals(actor)
+                || solo.motion!=asset || !Objects.equals(solo.gaze,staging.gaze())
+                || solo.atStops!=staging.atStops() || solo.plan.speed()!=speed
+                || solo.timing!=staging.timing() || solo.playhead!=model.getCurrentTime()
+                || solo.revision!=model.getEditRevision() || solo.track.getActorTrackPayload()==null
+                || solo.trackRevision!=solo.track.getActorTrackPayload().samplingRevision())) stop();
+        return controls(readOnly || !staging.valid(),()->new SoloRehearsal(model,actor,asset,speed,
+                staging.timing(),staging.gaze(),staging.atStops(),System::nanoTime));
+    }
+
+    static void ensemble(TimelineModel model,EnsembleRehearsal.Cast cast,boolean disabled) {
+        drawn=true;
+        if (!(active instanceof EnsembleRehearsal group) || disabled || !group.valid(model)
+                || !group.cast.equals(cast)) stop();
+        try {
+            controls(disabled,()->new EnsembleRehearsal(model,cast,System::nanoTime));
+        } catch (IllegalArgumentException conflict) {
+            ImGui.textWrapped(conflict.getMessage());
+        }
+    }
+
+    private static boolean controls(boolean disabled,java.util.function.Supplier<RehearsalSession> factory) {
         if (active==null) {
-            ImGui.beginDisabled(readOnly || !staging.valid());
+            ImGui.beginDisabled(disabled);
             boolean start=ImGui.button(label("rehearse"),-1,0);
             ImGui.endDisabled();
             if (start) {
+                var next=factory.get();
                 ActorAnimationTryOnSession.getInstance().stop();
-                active=new SoloRehearsal(model,actor,asset,speed,staging.timing(),staging.gaze(),
-                        staging.atStops(),System::nanoTime);
+                active=next;
             }
         }
         if (active==null) return false;

@@ -98,6 +98,26 @@ final class ActorDuet {
 
     }
 
+    static EntityAnimationClip animation(Cue cue,Plan plan) {
+        var clip=new EntityAnimationClip(cue.motion.getName(),cue.start,cue.end);
+        clip.setAnimationId(cue.motion.getId());
+        clip.setSource(EntityAnimationClip.AnimationSource.BUILT_IN);
+        clip.setSpeed(plan.speed);
+        clip.setLoop(false);
+        var base=PoseBlendSettings.DEFAULT;
+        float fade=Math.min(.15f,(cue.end-cue.start)*.2f);
+        clip.setBlendSettings(new PoseBlendSettings(base.mode(),1,base.channels(),true,Set.of(),fade,fade));
+        return clip;
+    }
+
+    static EntityLookAtClip gaze(Role role,Role a,Role b,Plan plan) {
+        var look=EntityLookAtClip.authored("LookAt",plan.start,plan.end);
+        look.setMode(EntityLookAtClip.TargetMode.ENTITY_UUID);
+        look.setTargetEntityUuid(role.second ? a.id : b.id);
+        look.setStrength(.75f);
+        return look;
+    }
+
     static void insert(TimelineModel model,TimelineTrack first,TimelineTrack second,Plan plan) {
         var a=Role.of(first,false);
         var b=Role.of(second,true);
@@ -111,21 +131,11 @@ final class ActorDuet {
         var batch=UUID.randomUUID();
         var changes=new ArrayList<ActorAnimationAssetCommand.Change>();
         for (var cue:plan.cues) {
-            var clip=new EntityAnimationClip(cue.motion.getName(),cue.start,cue.end);
-            clip.setAnimationId(cue.motion.getId());
-            clip.setSource(EntityAnimationClip.AnimationSource.BUILT_IN);
-            clip.setSpeed(plan.speed);
-            clip.setLoop(false);
-            var base=PoseBlendSettings.DEFAULT;
-            float fade=Math.min(.15f,(cue.end-cue.start)*.2f);
-            clip.setBlendSettings(new PoseBlendSettings(base.mode(),1,base.channels(),true,Set.of(),fade,fade));
+            var clip=animation(cue,plan);
             ActorMotionDrop.appendClip(model,cue.second ? second : first,clip,batch,changes);
         }
         if (plan.gaze) for (var role:List.of(a,b)) {
-            var look=EntityLookAtClip.authored("LookAt",plan.start,plan.end);
-            look.setMode(EntityLookAtClip.TargetMode.ENTITY_UUID);
-            look.setTargetEntityUuid(role.second ? a.id : b.id);
-            look.setStrength(.75f);
+            var look=gaze(role,a,b,plan);
             ActorMotionDrop.appendClip(model,role.track,look,batch,changes);
         }
         var command=new ActorAnimationAssetCommand(model,"插入双人表演",check,changes);

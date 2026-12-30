@@ -138,15 +138,16 @@ public class EntityClipSampler {
     public EntitySample sampleSnapshot(float timeSeconds) { return sampleAt(timeSeconds,false); }
 
     private EntitySample sampleAt(float timeSeconds,boolean emitEvents) {
-        return sampleAt(timeSeconds,emitEvents,List.of(),List.of());
+        return sampleAt(timeSeconds,emitEvents,List.of(),List.of(),List.of());
     }
 
-    public EntitySample sampleRehearsal(float seconds,List<ActorRouteClip> routes,List<EntityLookAtClip> looks) {
-        return sampleAt(seconds,false,routes,looks);
+    public EntitySample sampleRehearsal(float seconds,List<ActorRouteClip> routes,List<EntityLookAtClip> looks,
+                                         List<EntityAnimationClip> animations) {
+        return sampleAt(seconds,false,routes,looks,animations);
     }
 
     private EntitySample sampleAt(float timeSeconds,boolean emitEvents,List<ActorRouteClip> routes,
-                                  List<EntityLookAtClip> looks) {
+                                  List<EntityLookAtClip> looks,List<EntityAnimationClip> animations) {
         if(emitEvents) {
             eventFrom=Float.isFinite(lastEventSample) && timeSeconds>=lastEventSample?lastEventSample:Math.nextDown(timeSeconds);
             if(!Float.isFinite(lastEventSample)) eventFrom=Float.NEGATIVE_INFINITY;
@@ -159,8 +160,15 @@ public class EntityClipSampler {
         }
 
         // 找到覆盖该时间的所有 clips（并按通道/时间段合并所属演员组的继承片段，成员自身片段优先覆盖）
+        var ownClips = track.findClipsAt(timeSeconds);
+        if (!animations.isEmpty()) {
+            // Staged cues override group animation only during their own inclusive clip windows.
+            ownClips = new ArrayList<>(ownClips);
+            for (var clip : animations)
+                if (clip.getStartTime() <= timeSeconds && timeSeconds <= clip.getEndTime()) ownClips.add(clip);
+        }
         List<EntityClip> clipsAtTime = com.director.actor.group.ActorGroupClipInheritance
-                .withInheritedClipsAt(track, timeSeconds, track.findClipsAt(timeSeconds));
+                .withInheritedClipsAt(track, timeSeconds, ownClips);
         if (clipsAtTime.isEmpty()) {
             if (emitEvents) actionCache.clear();
             var empty = EntitySample.disabled();
