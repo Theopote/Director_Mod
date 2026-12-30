@@ -184,13 +184,18 @@ public final class ActorRootKeyframeEditing {
         key.setPosition(pos.x, pos.y, pos.z); key.setRotation(rot.x, rot.y, rot.z); key.setScale(scale.x, scale.y, scale.z);
     }
     private static EntityClipKeyframe sample(EntityClip clip, float time) {
-        var payload = new ActorTrack(); payload.addClip(clip);
-        var value = new EntityClipSampler(payload).sampleSnapshot(time);
-        var key = new EntityClipKeyframe(time, clip instanceof EntityTransformClip transform ? transform.getInterpolation() : TimelineInterpolation.LINEAR);
-        key.setPosition(value.position.x, value.position.y, value.position.z);
-        key.setRotation(value.rotation.x, value.rotation.y, value.rotation.z);
-        key.setScale(value.scale.x, value.scale.y, value.scale.z);
-        return key;
+        var payload = new ActorTrack();
+        payload.addClip(clip);
+        try {
+            var value = new EntityClipSampler(payload).sampleSnapshot(time);
+            var key = new EntityClipKeyframe(time, clip instanceof EntityTransformClip transform ? transform.getInterpolation() : TimelineInterpolation.LINEAR);
+            key.setPosition(value.position.x, value.position.y, value.position.z);
+            key.setRotation(value.rotation.x, value.rotation.y, value.rotation.z);
+            key.setScale(value.scale.x, value.scale.y, value.scale.z);
+            return key;
+        } finally {
+            payload.removeClip(clip.getId());
+        }
     }
     private static boolean valid(EntityClipKeyframe key) {
         return key.getPosition().isFinite() && key.getRotation().isFinite() && key.getScale().isFinite()

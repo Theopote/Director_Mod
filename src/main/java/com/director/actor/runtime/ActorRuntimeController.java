@@ -182,6 +182,7 @@ public final class ActorRuntimeController {
     private ActorTimelineSource cachedOwnerSource;
     private int cachedOwnerTimeBits;
     private long cachedOwnerEditRevision = Long.MIN_VALUE;
+    private long cachedOwnerSamplingRevision = Long.MIN_VALUE;
     private long lastUpdateEditRevision = Long.MIN_VALUE;
     private long lastUpdateSamplingRevision = Long.MIN_VALUE;
     private long lastUpdatePathRevision = Long.MIN_VALUE;
@@ -222,20 +223,25 @@ public final class ActorRuntimeController {
         cachedOwnerByActor = null;
         cachedOwnerSource = null;
         cachedOwnerEditRevision = Long.MIN_VALUE;
+        cachedOwnerSamplingRevision = Long.MIN_VALUE;
     }
 
     private TimelineTrack resolveOwnerTrackCached(ActorTimelineSource source, UUID actorId) {
         float time = source.getCurrentTime();
         int timeBits = Float.floatToIntBits(time);
         long editRev = source.getActorEditContextRevision();
+        long samplingRev = com.director.timeline.model.entity.ActorTrack.globalSamplingRevision();
         Map<UUID, TimelineTrack> owners = cachedOwnerByActor;
         if (owners == null || cachedOwnerSource != source
-                || cachedOwnerTimeBits != timeBits || cachedOwnerEditRevision != editRev) {
+                || cachedOwnerTimeBits != timeBits
+                || cachedOwnerEditRevision != editRev
+                || cachedOwnerSamplingRevision != samplingRev) {
             owners = com.director.timeline.actor.ActorTrackOwnership.resolveOwnersAt(source.getTracks(), time);
             cachedOwnerByActor = owners;
             cachedOwnerSource = source;
             cachedOwnerTimeBits = timeBits;
             cachedOwnerEditRevision = editRev;
+            cachedOwnerSamplingRevision = samplingRev;
         }
         return owners.get(actorId);
     }
@@ -693,6 +699,7 @@ public final class ActorRuntimeController {
         cachedOwnerSource = timelineSource;
         cachedOwnerTimeBits = timeBits;
         cachedOwnerEditRevision = editRevision;
+        cachedOwnerSamplingRevision = samplingRevision;
         try {
             var activePassRuntimes = new java.util.ArrayList<TrackRuntime>(runtimes.size());
             for (TrackRuntime rt : runtimes.values()) {

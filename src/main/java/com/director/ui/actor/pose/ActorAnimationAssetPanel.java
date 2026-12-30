@@ -946,37 +946,39 @@ public final class ActorAnimationAssetPanel {
                         ImGui.endDisabled();
                     }
 
-                    TimelineTrack target = null;
-                    com.director.timeline.model.entity.EntitySpawnClip preview = null;
-                    String reason = "";
-                    boolean staticPose = selected.purpose() == AnimationData.Purpose.STATIC_POSE;
-                    try {
-                        target = ActorAnimationAssetEditing.resolveActorTrack(model, actorId);
-                        if (!staticPose) preview = ActorAnimationAssetEditing.previewPresetAttachment(model, library, selected.id(), target);
-                    } catch (IllegalArgumentException e) {
-                        reason = e.getMessage();
-                    }
-                    if (preview != null) {
-                        ImGui.textDisabled("应用目标：" + preview.getName() + "（保留手动骨骼关键帧）。");
-                    }
-                    if (!reason.isEmpty()) ImGui.textDisabled(reason);
-                    EntityAnimationClip active = activeClip(model, target);
-                    if (active != null) {
-                        ImGui.textDisabled(I18n.translate("gui.director.actor.assets.current_clip", active.getName(), active.getAnimationId()));
-                        TimelineTrack owner = target;
-                        ImGui.beginDisabled(owner.isLocked() || owner.isMuted() || active.isMuted() || rig == null
-                                || library.find(active.getAnimationId()).filter(asset -> asset.rigId().equals(rig.id())).isEmpty());
+                    if (selected != null) {
+                        TimelineTrack target = null;
+                        com.director.timeline.model.entity.EntitySpawnClip preview = null;
+                        String reason = "";
+                        boolean staticPose = selected.purpose() == AnimationData.Purpose.STATIC_POSE;
                         try {
-                            if (ImGui.button(I18n.translate("gui.director.actor.assets.make_independent") + "##assetIndependent", -1f, btnH)) {
-                                run(() -> selectAsset(ActorAnimationAssetEditing.makeIndependent(model, library, owner, active,
-                                        targetId.get().trim(), name.get()), library));
-                            }
-                        } finally {
-                            ImGui.endDisabled();
+                            target = ActorAnimationAssetEditing.resolveActorTrack(model, actorId);
+                            if (!staticPose) preview = ActorAnimationAssetEditing.previewPresetAttachment(model, library, selected.id(), target);
+                        } catch (IllegalArgumentException e) {
+                            reason = e.getMessage();
                         }
+                        if (preview != null) {
+                            ImGui.textDisabled("应用目标：" + preview.getName() + "（保留手动骨骼关键帧）。");
+                        }
+                        if (!reason.isEmpty()) ImGui.textDisabled(reason);
+                        EntityAnimationClip active = activeClip(model, target);
+                        if (active != null) {
+                            ImGui.textDisabled(I18n.translate("gui.director.actor.assets.current_clip", active.getName(), active.getAnimationId()));
+                            TimelineTrack owner = target;
+                            ImGui.beginDisabled(owner.isLocked() || owner.isMuted() || active.isMuted() || rig == null
+                                    || library.find(active.getAnimationId()).filter(asset -> asset.rigId().equals(rig.id())).isEmpty());
+                            try {
+                                if (ImGui.button(I18n.translate("gui.director.actor.assets.make_independent") + "##assetIndependent", -1f, btnH)) {
+                                    run(() -> selectAsset(ActorAnimationAssetEditing.makeIndependent(model, library, owner, active,
+                                            targetId.get().trim(), name.get()), library));
+                                }
+                            } finally {
+                                ImGui.endDisabled();
+                            }
+                        }
+                        renderSounds(model, library, selected);
+                        ImGui.textDisabled("静态姿态取资产起点旋转；表演按片段时间播放，循环步态沿路径按距离推进。");
                     }
-                    renderSounds(model, library, selected);
-                    ImGui.textDisabled("静态姿态取资产起点旋转；表演按片段时间播放，循环步态沿路径按距离推进。");
                 }
                 if (ImGui.treeNode("高级：资产标识##assetIdentity")) {
                     try {

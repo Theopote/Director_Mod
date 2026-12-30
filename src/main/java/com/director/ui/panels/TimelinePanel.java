@@ -621,7 +621,11 @@ public class TimelinePanel extends AbstractPanel
     public void onProjectSwitchedCleanup() {
         clearWorkspaceEditingState();
         autoSave.clearDirty();
-        // PRE-02: rebind runtime after ActorRegistryManager reference swap on project open/reset.
+        rebindActorRuntimeAfterReset();
+    }
+
+    /** PRE-02: rebind runtime after ActorRegistryManager reset/swap on project new/open. */
+    private void rebindActorRuntimeAfterReset() {
         try {
             com.director.actor.runtime.ActorRuntimeController.getInstance()
                     .bind(model, com.director.actor.ActorRegistryManager.getInstance());
@@ -784,6 +788,7 @@ public class TimelinePanel extends AbstractPanel
                     handoffId, model.getProjectRevision());
             com.director.ui.commands.impl.ProjectCommandsImpl.clearActiveProjectArchive();
             clearWorkspaceEditingState();
+            rebindActorRuntimeAfterReset();
             if (clearContainers) {
                 DirectorServices.get().containers().clear();
             }
@@ -803,6 +808,7 @@ public class TimelinePanel extends AbstractPanel
                             handoffId, model.getProjectRevision());
                     com.director.ui.commands.impl.ProjectCommandsImpl.clearActiveProjectArchive();
                     clearWorkspaceEditingState();
+                    rebindActorRuntimeAfterReset();
                     if (clearContainers) {
                         DirectorServices.get().containers().clear();
                     }
