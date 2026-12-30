@@ -87,8 +87,9 @@ public abstract class WorldMixin {
             return;
         }
 
-        if (sample.rainIntensity > 0.01f) {
-            cir.setReturnValue(sample.rainIntensity);
+        float precipitation = Math.max(sample.rainIntensity, sample.snowIntensity);
+        if (precipitation > 0.01f) {
+            cir.setReturnValue(precipitation);
         } else {
             cir.setReturnValue(0.0f);
         }
@@ -133,7 +134,8 @@ public abstract class WorldMixin {
             return;
         }
 
-        if (sample.rainIntensity > 0.01f) {
+        float precipitation = Math.max(sample.rainIntensity, sample.snowIntensity);
+        if (precipitation > 0.01f) {
             cir.setReturnValue(true);
         } else {
             cir.setReturnValue(false);
@@ -156,7 +158,7 @@ public abstract class WorldMixin {
             return;
         }
 
-        if (sample.thunderStrength > 0.01f) {
+        if (sample.thunderIntensity > 0.01f) {
             cir.setReturnValue(true);
         } else {
             cir.setReturnValue(false);

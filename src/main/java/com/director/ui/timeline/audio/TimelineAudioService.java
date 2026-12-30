@@ -73,8 +73,20 @@ public class TimelineAudioService implements ContainerClipAudioSync, TimelineCli
         var container = DirectorServices.get().containers().getContainer(clip.getBoundContainerId());
         if (container == null) return Map.of();
         var config = clip.getAnimationConfigForEditing();
-        var entries = BlockSequenceGenerator.generate(null, container, config.getSequenceParameters(), end-start,
-                config.getDuration(), config.getDelay());
+        float totalDelay = Math.max(0.0f, config.getDelay());
+        var sequenceParameters = config.getSequenceParameters();
+        if (sequenceParameters != null) {
+            totalDelay += Math.max(0.0f, sequenceParameters.getGlobalDelay());
+        }
+        var entries = BlockSequenceGenerator.generate(
+                new ArrayList<>(container.getBlocks()),
+                container,
+                sequenceParameters,
+                Math.max(0.05f, end - start),
+                config.getDuration(),
+                totalDelay,
+                config.getMode() == com.director.core.container.AnimationMode.INSTANT
+        );
         var clock = com.director.core.animation.PerBlockAnimationTiming.layout(config, start, end);
         Map<net.minecraft.util.math.BlockPos, Float> times = new HashMap<>();
         for (var entry : entries) times.put(entry.getPos(), clock.window(entry.getNormalizedTime()).start());
@@ -209,8 +221,10 @@ public class TimelineAudioService implements ContainerClipAudioSync, TimelineCli
                 return false;
             }
 
-            // 4. 生成音频事件
-            collectAndAddSoundEvents(containerClip, true);
+            // 4. 先清理旧的自动关联事件，再按当前容器与动画参数重新生成（保留用户手动取消链接的事件）
+            removeSoundEventsForClip(containerClip);
+            collectAndAddSoundEvents(containerClip, true, true);
+            autoSoundSignatureByClip.put(containerClip, computeAutoSoundSignature(containerClip));
             if (timelineModel != null) {
                 timelineModel.notifyModelChanged("audio_generated");
             }
@@ -432,15 +446,19 @@ public class TimelineAudioService implements ContainerClipAudioSync, TimelineCli
      * @param clip 时间线片段
      */
     public void collectAndAddSoundEvents(TimelineClip clip) {
-        collectAndAddSoundEvents(clip, true);
+        collectAndAddSoundEvents(clip, true, false);
     }
 
     private void collectAndAddSoundEvents(TimelineClip clip, boolean allowAutoCreate) {
+        collectAndAddSoundEvents(clip, allowAutoCreate, false);
+    }
+
+    private void collectAndAddSoundEvents(TimelineClip clip, boolean allowAutoCreate, boolean allowWhenSuppressed) {
         if (clip == null || timelineModel == null) {
             return;
         }
 
-        if (suppressAutoCreate) {
+        if (suppressAutoCreate && !allowWhenSuppressed) {
             return;
         }
 
@@ -463,7 +481,7 @@ public class TimelineAudioService implements ContainerClipAudioSync, TimelineCli
             return;
         }
 
-        boolean allowCreate = allowAutoCreate && !suppressAutoCreate;
+        boolean allowCreate = allowAutoCreate && (!suppressAutoCreate || allowWhenSuppressed);
 
         AudioTrack audioTrack = resolveAudioTrackForContainerClip(clip, allowCreate, false);
         if (audioTrack == null) {
@@ -1660,7 +1678,8 @@ public class TimelineAudioService implements ContainerClipAudioSync, TimelineCli
         }
         TimelineClip linkedAudio = linkedAudioClipsByClip.get(clip);
         boolean hasLinkedAudio = linkedAudio != null;
-        if (suppressAutoCreate && !hasLinkedAudio && linkedEventIdsByClip.getOrDefault(clip, Set.of()).isEmpty()) {
+        boolean hasLinkedEvents = !linkedEventIdsByClip.getOrDefault(clip, Set.of()).isEmpty();
+        if (suppressAutoCreate && !hasLinkedAudio && !hasLinkedEvents) {
             return;
         }
         if (!isContainerClip(clip)) {
@@ -1682,9 +1701,10 @@ public class TimelineAudioService implements ContainerClipAudioSync, TimelineCli
             syncAudioClipRange(linkedAudio, clip);
         }
         // 只重建“自动生成并仍然链接”的事件；若用户对单个事件取消链接，它会保留在轨道上（不被此处删除）。
-        if (!suppressAutoCreate || !linkedEventIdsByClip.getOrDefault(clip, Set.of()).isEmpty()) {
+        if (!suppressAutoCreate || hasLinkedAudio || hasLinkedEvents) {
             removeSoundEventsForClip(clip);
-            collectAndAddSoundEvents(clip, true);
+            collectAndAddSoundEvents(clip, !suppressAutoCreate, hasLinkedAudio || hasLinkedEvents);
+            timelineModel.notifyModelChanged("audio_refreshed");
         }
         autoSoundSignatureByClip.put(clip, sig);
     }

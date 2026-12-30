@@ -80,7 +80,7 @@ public final class WeatherParticleController {
         if(client==null || client.world==null || client.gameRenderer==null || client.particleManager==null || model==null)return;
         var runtime=CameraRuntime.getInstance();
         var pos=runtime.isTimelineOwner() ? runtime.getCurrentSample().position() : client.gameRenderer.getCamera().getPos();
-        int x=MathHelper.floor(pos.x/16)*16,y=MathHelper.floor(pos.y/16)*16,z=MathHelper.floor(pos.z/16)*16;
+        int x=MathHelper.floor(pos.x/16)*16,y=MathHelper.floor(pos.y/8)*8,z=MathHelper.floor(pos.z/16)*16;
         if(world!=client.world || x!=anchorX || y!=anchorY || z!=anchorZ) {
             clearPool(); world=client.world; anchorX=x;anchorY=y;anchorZ=z;
         }

@@ -339,8 +339,8 @@ public class WeatherKeyframe implements TimelineSelectable, Comparable<WeatherKe
         // ⭐ 只有在从非CUSTOM切换到CUSTOM时，不应用预设（保持当前值）
         // 从CUSTOM切换到其他预设时，应用预设值
         // 从其他预设切换到其他预设时，应用新预设值
-        if (oldType != WeatherType.CUSTOM && weatherType != WeatherType.CUSTOM) {
-            // 切换到新预设，应用新预设的默认值
+        if (weatherType != WeatherType.CUSTOM && oldType != weatherType) {
+            // 切换到新预设（包括从 CUSTOM 切回预设），应用新预设的默认值
             applyWeatherDefaults();
         }
         // 如果切换到CUSTOM，不调用applyWeatherDefaults()，保持当前值
@@ -608,6 +608,7 @@ public class WeatherKeyframe implements TimelineSelectable, Comparable<WeatherKe
         switch (weatherType) {
             case CLEAR -> {
                 rainStrength = 0.0f;
+                snowStrength = 0.0f;
                 rainType = RainType.NONE;
                 rainParticleDensity = 0.0f;
                 puddleLevel = 0.0f;
@@ -627,6 +628,7 @@ public class WeatherKeyframe implements TimelineSelectable, Comparable<WeatherKe
             }
             case LIGHT_RAIN -> {
                 rainStrength = 0.4f;
+                snowStrength = 0.0f;
                 rainType = RainType.RAIN;
                 rainParticleDensity = 0.3f;
                 puddleLevel = 0.5f;
@@ -647,6 +649,7 @@ public class WeatherKeyframe implements TimelineSelectable, Comparable<WeatherKe
             }
             case HEAVY_RAIN -> {
                 rainStrength = 0.9f;
+                snowStrength = 0.0f;
                 rainType = RainType.RAIN;
                 rainParticleDensity = 0.8f;
                 puddleLevel = 1.0f;
@@ -667,6 +670,7 @@ public class WeatherKeyframe implements TimelineSelectable, Comparable<WeatherKe
             }
             case STORM -> {
                 rainStrength = 1.0f;
+                snowStrength = 0.0f;
                 rainType = RainType.RAIN;
                 rainParticleDensity = 1.0f;
                 puddleLevel = 1.0f;
@@ -690,7 +694,7 @@ public class WeatherKeyframe implements TimelineSelectable, Comparable<WeatherKe
                 snowStrength = 1.0f;
                 rainType = RainType.SNOW;
                 rainParticleDensity = 0.9f;
-                puddleLevel = 0.6f;
+                puddleLevel = 0.0f;
                 thunderStrength = 0.0f;
                 lightningFrequency = 0.0f;
                 windStrength = 0.3f;

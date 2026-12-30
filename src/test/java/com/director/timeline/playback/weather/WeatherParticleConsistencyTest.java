@@ -141,4 +141,42 @@ class WeatherParticleConsistencyTest {
         var b = WeatherParticleField.sample(effects, 1.25f);
         assertEquals(a, b);
     }
+
+    @Test
+    void maxSnowIsDenseAtTimeZeroWithNearCameraCoverageAndNoRainSplashes() {
+        var snowKey = snow(0);
+        snowKey.setPuddleLevel(0.8f); // Even if wetness is manually non-zero, pure snow must not emit rain splashes
+        var effects = new WeatherTrackSampler(track(snowKey)).effects();
+        var atZero = WeatherParticleField.sample(effects, 0f);
+
+        assertEquals(WeatherParticleField.LIMIT, atZero.size(),
+                "Max snow at t=0 should be pre-warmed to full snow density instead of 1/40 sparse startup");
+        assertTrue(atZero.stream().allMatch(p -> p.kind() == WeatherParticleField.Kind.SNOW),
+                "Pure snow must emit only SNOW particles and never rain SPLASH particles");
+
+        long nearCamera = atZero.stream()
+                .filter(p -> Math.abs(p.x()) <= 16.0 && Math.abs(p.z()) <= 16.0 && p.y() <= 24.0)
+                .count();
+        assertTrue(nearCamera >= 7000,
+                "Near-camera volume should hold dense snow coverage, got " + nearCamera);
+    }
+
+    @Test
+    void weatherPresetSwitchingClearsStaleSnowStrengthAndAppliesFromCustom() {
+        var key = snow(0);
+        assertEquals(1.0f, key.getSnowStrength(), 1e-5f);
+        assertEquals(0.0f, key.getPuddleLevel(), 1e-5f);
+
+        key.applyWeatherPreset(WeatherKeyframe.WeatherType.CLEAR);
+        assertEquals(0.0f, key.getSnowStrength(), 1e-5f);
+        assertEquals(0.0f, key.getSnowIntensity(), 1e-5f);
+
+        key.setWeatherType(WeatherKeyframe.WeatherType.CUSTOM);
+        key.setSnowStrength(0.25f);
+        key.setWeatherType(WeatherKeyframe.WeatherType.SNOW);
+        assertEquals(1.0f, key.getSnowStrength(), 1e-5f);
+
+        key.applyWeatherPreset(WeatherKeyframe.WeatherType.HEAVY_RAIN);
+        assertEquals(0.0f, key.getSnowStrength(), 1e-5f);
+    }
 }
