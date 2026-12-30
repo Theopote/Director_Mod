@@ -9,7 +9,7 @@ import java.util.function.IntFunction;
 
 /** One pass of the sequence, before global speed, fades and repeats. */
 final class SequenceStrip {
-    enum Part { MOTION, HOLD, WAIT, BLEND }
+    enum Part { MOTION, HOLD, WAIT, MOVE, BLEND }
     record Span(int index,Part part,float start,float end) {}
     record Range(float start,float end) {}
     private record Drag(Span span,Step original,float x,float secondsPerPixel) {}
@@ -23,7 +23,7 @@ final class SequenceStrip {
             float motionEnd=time+step.duration();
             float holdEnd=step.endAt(time);
             if (!step.waiting()) spans.add(new Span(i,Part.MOTION,time,motionEnd));
-            if (step.hold()>0) spans.add(new Span(i,step.waiting()?Part.WAIT:Part.HOLD,motionEnd,holdEnd));
+            if (step.hold()>0) spans.add(new Span(i,step.destination()!=null?Part.MOVE:step.waiting()?Part.WAIT:Part.HOLD,motionEnd,holdEnd));
             time=holdEnd;
             if (i+1<steps.size()) {
                 spans.add(new Span(i,Part.BLEND,time,time+step.transition()));
@@ -50,6 +50,7 @@ final class SequenceStrip {
                 float base=step.embedded()==null?step.action().getDuration():step.embedded().duration();
                 speed=Math.clamp(base/Math.max(base/4,step.duration()+delta),.25f,4);
             }
+            case MOVE -> hold=Math.clamp(hold+delta,.2f,10);
             case WAIT, HOLD -> hold=Math.clamp(hold+delta,step.waiting()?.05f:0,10);
             case BLEND -> blend=Math.clamp(blend+delta,.05f,2);
         }
@@ -77,6 +78,7 @@ final class SequenceStrip {
             float a=x+width*(span.start/length),b=x+width*(span.end/length);
             int color=switch (span.part) {
                 case MOTION -> ImGui.getColorU32(.08f,.45f,.48f,1);
+                case MOVE -> ImGui.getColorU32(.18f,.36f,.74f,1);
                 case WAIT, HOLD -> ImGui.getColorU32(.69f,.42f,.1f,1);
                 case BLEND -> ImGui.getColorU32(.44f,.32f,.66f,1);
             };
@@ -100,7 +102,7 @@ final class SequenceStrip {
             steps.set(current,next);
             float seconds=switch(part) {
                 case MOTION -> next.duration();
-                case HOLD, WAIT -> next.hold();
+                case HOLD, WAIT, MOVE -> next.hold();
                 case BLEND -> next.transition();
             };
             tooltip(current,part,names.apply(current),seconds);
@@ -111,6 +113,7 @@ final class SequenceStrip {
     private static void tooltip(int index,Part part,String name,float seconds) {
         String key=switch (part) {
             case MOTION -> "motion";
+            case MOVE -> "move";
             case WAIT -> "wait";
             case HOLD -> "hold";
             case BLEND -> "blend";

@@ -2,6 +2,10 @@ package com.director.ui.actor.pose;
 
 import com.director.actor.*;
 import com.director.actor.animation.ActorPerformance;
+import com.director.actor.animation.ActorPerformance.Step;
+import com.director.actor.animation.ActorPerformance.Destination;
+import com.director.timeline.playback.entity.EntityClipSampler;
+import com.director.actor.animation.pack.AnimationPackIO;
 import com.director.actor.animation.asset.*;
 import com.director.actor.rig.skeleton.ArticulatedPlayerRig;
 import org.joml.Vector3f;
@@ -146,5 +150,91 @@ class SoloStagingTest {
         route(4,7);
         assertThrows(IllegalArgumentException.class,()->plan.validate(payload));
         assertThrows(IllegalArgumentException.class,()->SoloStaging.plan(payload,2,2,1,FIT_ROUTE));
+    }
+
+    private AnimationAsset walk() {
+        var recipe=new ActorPerformance.Recipe(ActorPerformance.GREETING,1,1,false,0,0,0,List.of(
+                Step.move(new Destination(true,4,0,0,true),2,.2f),
+                new Step("wave"),
+                Step.move(new Destination(false,14,64,7,false),2,.2f)));
+        return recipe.bake("project:walk","Walk",motion.rig());
+    }
+
+    @Test void walksFromSpawnStopsToWaveThenDepartsAndUndoesTogether() {
+        var payload=first.getActorTrackPayload();
+        payload.findSpawnClipAt(0).setPosition(10,64,3);
+        var asset=walk();
+        ActorMotionDrop.stage(model,first,1,library,asset,2,null,PLAYHEAD,new ActorCrowd.Gaze(null,1),true);
+        var sampler=new EntityClipSampler(payload);
+        var a=payload.findRouteClipAt(1.5f);
+        assertEquals(1,a.getStartTime());
+        assertEquals(2,a.getEndTime());
+        assertEquals(12,sampler.sampleSnapshot(1.5f).position.x,.001f);
+        assertNull(payload.findLookAtClipAt(1.5f));
+        var look=payload.findLookAtClipAt(2.5f);
+        assertEquals(2,look.getStartTime());
+        assertEquals(2.8f,look.getEndTime(),.0001f);
+        assertEquals(14,sampler.sampleSnapshot(2.5f).position.x,.001f);
+        assertEquals(5,sampler.sampleSnapshot(3.3f).position.z,.001f);
+        assertNull(payload.findLookAtClipAt(3.3f));
+        assertFalse(payload.findRouteClipAt(3.3f).isAlignRotationToRoute());
+        assertEquals(7,sampler.sampleSnapshot(4).position.z,.001f);
+        assertEquals(inserted().getGroupBatchId(),look.getGroupBatchId());
+        assertEquals(inserted().getGroupBatchId(),a.getGroupBatchId());
+        assertEquals(5,first.getClips().size());
+        assertTrue(history.undo());
+        assertEquals(1,first.getClips().size());
+        assertEquals(1,payload.getClips().size());
+        assertFalse(library.contains(asset.id()));
+        assertTrue(history.redo());
+        assertEquals(5,payload.getClips().size());
+    }
+
+    @Test void routeConflictAndInvalidDestinationsLeaveNoPartialEdits() {
+        var payload=first.getActorTrackPayload();
+        payload.findSpawnClipAt(0).setPosition(10,64,3);
+        route(2,3);
+        assertThrows(IllegalArgumentException.class,()->ActorMotionDrop.insertPerformance(model,first,1,library,walk(),1));
+        assertFalse(library.contains("project:walk"));
+        assertEquals(2,payload.getClips().size());
+        assertThrows(IllegalArgumentException.class,()->new Destination(true,Float.NaN,0,0,true));
+        var bad=new ActorPerformance.Recipe(ActorPerformance.GREETING,1,1,false,0,0,0,List.of(
+                Step.move(new Destination(true,100,0,0,true),1,.2f),new Step("nod")));
+        assertThrows(IllegalArgumentException.class,()->SequenceRoutes.build(payload,
+                SoloStaging.plan(payload,4,bad.duration(),1,PLAYHEAD),bad));
+    }
+
+    @Test void portableWalkRestoresRelativeOffsetsAndClock(@org.junit.jupiter.api.io.TempDir java.nio.file.Path root)
+            throws Exception {
+        var file=root.resolve("movement.dirpack");
+        var asset=walk();
+        AnimationPackIO.exportPack(file,"test:walk","Walk","Author","1","","",List.of(),List.of(asset),List.of());
+        AnimationPackIO.importPack(file,library,AnimationPackIO.ConflictPolicy.RENAME);
+        var loaded=library.find(asset.id()).orElseThrow().recipe();
+        assertEquals(asset.recipe(),loaded);
+        assertEquals(asset.duration(),loaded.duration());
+        assertTrue(loaded.hasMoves());
+        assertTrue(loaded.sequence().getFirst().destination().relative());
+        assertFalse(loaded.sequence().getLast().destination().relative());
+    }
+
+    @Test void draggingSavedWalkCreatesRoutesWithoutOwningTheSource() {
+        var global=AnimationAssetLibrary.getInstance();
+        var asset=walk();
+        assertTrue(global.addIfAbsent(asset));
+        try {
+            first.getActorTrackPayload().findSpawnClipAt(0).setPosition(10,64,3);
+            var drop=ActorMotionDrop.capture(model,asset.id(),1);
+            assertEquals(1+asset.duration(),drop.previewEnd(model,first,1));
+            assertEquals(1,first.getClips().size());
+            drop.apply(model,first,1);
+            assertEquals(4,first.getClips().size());
+            assertNotNull(first.getActorTrackPayload().findRouteClipAt(2));
+            assertTrue(history.undo());
+            assertEquals(1,first.getClips().size());
+            assertSame(asset,global.find(asset.id()).orElseThrow());
+            assertTrue(history.redo());
+            assertEquals(4,first.getClips().size());
+        } finally { global.remove(asset.id()); }
     }
 }

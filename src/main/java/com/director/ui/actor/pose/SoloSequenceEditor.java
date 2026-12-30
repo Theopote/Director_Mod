@@ -105,7 +105,7 @@ final class SoloSequenceEditor {
                 "gui.director.actor.motion."+m.getId(),m.getName())).toArray(String[]::new);
         java.util.function.IntFunction<String> stepName=i->{
             var s=steps.get(i);
-            return s.waiting()?text("wait"):s.embedded()!=null?s.embedded().name():labels[motions.indexOf(s.action())];
+            return s.destination()!=null?text("move"):s.waiting()?text("wait"):s.embedded()!=null?s.embedded().name():labels[motions.indexOf(s.action())];
         };
         ImGui.textWrapped(text("strip"));
         int selected=strip.draw(steps,current,stepName);
@@ -167,6 +167,9 @@ final class SoloSequenceEditor {
             steps.remove(current);
             current=Math.min(current,steps.size()-1);
         }
+        if (button("move",full))
+            steps.add(++current,Step.move(new ActorPerformance.Destination(true,0,0,2,true),1,.2f));
+        ImGui.sameLine();
         if (button("project",full)) {
             issue="";
             ImGui.openPopup("##sequenceAssets");
@@ -203,6 +206,23 @@ final class SoloSequenceEditor {
         var old=steps.get(current);
         float transition=current+1==steps.size()?old.transition():
                 slider("blend",old.transition(),.05f,2,"%.2f s");
+        if (old.destination()!=null) {
+            var d=old.destination();
+            var relative=new imgui.type.ImBoolean(d.relative());
+            var facing=new imgui.type.ImBoolean(d.faceTravel());
+            ImGui.checkbox(text("relative"),relative);
+            ImGui.textWrapped(text(relative.get()?"delta_hint":"point_hint"));
+            float[] xyz={d.x(),d.y(),d.z()};
+            ImGui.setNextItemWidth(-1);
+            ImGui.dragFloat3("##movePoint",xyz,.05f,-30000000f,30000000f,"%.3f");
+            sliding|=ImGui.isItemActive();
+            ImGui.checkbox(text("face"),facing);
+            float seconds=slider("travel_time",old.hold(),.2f,10,"%.2f s");
+            if (java.util.Arrays.stream(new double[]{xyz[0],xyz[1],xyz[2]}).allMatch(v->Math.abs(v)<=30000000))
+                steps.set(current,Step.move(new ActorPerformance.Destination(relative.get(),xyz[0],xyz[1],xyz[2],
+                        facing.get()),seconds,transition));
+            return;
+        }
         if (old.waiting()) {
             steps.set(current,Step.pause(slider("wait_time",old.hold(),.05f,10,"%.2f s"),transition));
             return;

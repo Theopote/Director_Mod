@@ -15,12 +15,15 @@ final class SoloStagingPanel {
     private final float[] strength={1};
     private UUID target;
     private boolean camera;
+    private final imgui.type.ImBoolean atStops=new imgui.type.ImBoolean(false);
+    boolean atStops() { return atStops.get(); }
     private String error;
 
     void clear() {
         timing.set(0);
         target=null;
         camera=false;
+        atStops.set(false);
         strength[0]=1;
         error=null;
     }
@@ -30,7 +33,7 @@ final class SoloStagingPanel {
     ActorCrowd.Gaze gaze() { return camera || target!=null?new ActorCrowd.Gaze(target,strength[0]):null; }
     boolean valid() { return error==null; }
 
-    float draw(TimelineModel model,UUID actorId,float duration,float speed) {
+    float draw(TimelineModel model,UUID actorId,com.director.actor.animation.ActorPerformance.Recipe recipe,float speed) {
         ImGui.separator();
         ImGui.textWrapped(text("solo_binding"));
         ImGui.setNextItemWidth(-1);
@@ -57,6 +60,7 @@ final class SoloStagingPanel {
             target=choice.get()<2?null:actors.get(choice.get()-2).getActorId();
         }
         if (camera || target!=null) {
+            if (recipe.hasMoves()) ImGui.checkbox(text("solo_stops"),atStops);
             ImGui.sliderFloat(text("crowd_strength")+"##solo",strength,.05f,1,"%.2f",ImGuiSliderFlags.AlwaysClamp);
             strength[0]=Float.isFinite(strength[0])?Math.clamp(strength[0],.05f,1):1;
         }
@@ -65,16 +69,24 @@ final class SoloStagingPanel {
         try {
             if (target!=null && choice.get()>=actors.size()+2) throw new IllegalArgumentException(text("solo_missing"));
             var track=ActorAnimationAssetEditing.resolveActorTrack(model,actorId);
-            var plan=SoloStaging.plan(track.getActorTrackPayload(),model.getCurrentTime(),duration,speed,timing());
+            var plan=SoloStaging.plan(track.getActorTrackPayload(),model.getCurrentTime(),recipe.duration(),speed,timing());
             ImGui.textWrapped(String.format(Locale.ROOT,"%.2f – %.2f s   ·   %.3f×",plan.start(),plan.end(),plan.speed()));
             resolvedSpeed=plan.speed();
             var payload=track.getActorTrackPayload();
             ActorMotionDrop.validateTrack(model,track,payload,actorId,plan.start(),plan.end(),null);
+            var routes=SequenceRoutes.build(payload,plan,recipe);
+            if (!routes.isEmpty()) {
+                var first=routes.getFirst().from();
+                var last=routes.getLast().to();
+                ImGui.textWrapped(String.format(Locale.ROOT,text("solo_routes"),routes.size(),
+                        first.x,first.y,first.z,last.x,last.y,last.z));
+            }
             var focus=gaze();
             if (focus!=null) {
                 var part=new ActorCrowd.Part(track,payload,actorId,"",null,null,plan.start(),plan.end(),plan.speed());
-                focus.validateTarget(model,java.util.List.of(part));
-                focus.checkMember(part);
+                var windows=SequenceRoutes.gazeWindows(part,routes,atStops());
+                focus.validateTarget(model,windows);
+                for (var window:windows) focus.checkMember(window);
             }
             return resolvedSpeed;
         } catch (IllegalArgumentException invalid) {

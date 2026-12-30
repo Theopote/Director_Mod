@@ -142,7 +142,7 @@ public final class ActorAnimationAssetPanel {
             ImGui.textWrapped(label("performance_rig"));
             return;
         }
-        float previewSpeed=staging.draw(model,actorId,recipe.duration(),tempo[0]);
+        float previewSpeed=staging.draw(model,actorId,recipe,tempo[0]);
         var key=new PreviewKey(rig.id(),recipe,previewSpeed);
         if (!key.equals(performanceKey)) {
             var demo=recipe.bake("preview:performance",assetName,rig);
@@ -166,7 +166,7 @@ public final class ActorAnimationAssetPanel {
                 var track=ActorAnimationAssetEditing.resolveActorTrack(model,actorId);
                 if (update) ActorMotionDrop.savePerformance(model,track,target.getStartTime(),library,motion,tempo[0],target);
                 else ActorMotionDrop.stage(model,track,model.getCurrentTime(),library,motion,tempo[0],null,
-                        staging.timing(),staging.gaze());
+                        staging.timing(),staging.gaze(),staging.atStops());
             }
             selectAsset(motion,library);
             remember(id);

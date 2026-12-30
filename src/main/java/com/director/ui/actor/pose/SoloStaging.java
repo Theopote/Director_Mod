@@ -49,6 +49,8 @@ final class SoloStaging {
             if (payload==null) continue;
             for (var clip:payload.getClips()) {
                 if (clip==motion || !id.equals(clip.getGroupBatchId())) continue;
+                if (clip instanceof ActorRouteClip)
+                    throw new IllegalArgumentException("关联路径需独立编辑，修改移动编排后请插入新时段");
                 if (t!=track || paired!=null || !(clip instanceof EntityLookAtClip look))
                     throw new IllegalArgumentException("请通过对应的群演或多人编排入口编辑整组片段");
                 paired=look;

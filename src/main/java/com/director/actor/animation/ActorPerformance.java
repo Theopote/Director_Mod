@@ -47,14 +47,27 @@ public enum ActorPerformance {
     public List<Step> defaultSteps() { return steps.stream().map(Step::new).toList(); }
 
     /** Hold extends the last pose. Transition leads into the following step. */
-    public record Step(String motion,float speed,float amplitude,float hold,float transition,SequenceMotion embedded) {
+    public record Destination(boolean relative,float x,float y,float z,boolean faceTravel) {
+        public Destination {
+            if (!(Math.abs(x)<=30000000 && Math.abs(y)<=30000000 && Math.abs(z)<=30000000))
+                throw new IllegalArgumentException("移动坐标无效");
+        }
+    }
+
+    public record Step(String motion,float speed,float amplitude,float hold,float transition,
+                       SequenceMotion embedded,Destination destination) {
+        public Step(String motion,float speed,float amplitude,float hold,float transition,SequenceMotion embedded) {
+            this(motion,speed,amplitude,hold,transition,embedded,null);
+        }
         public Step(String motion,float speed,float amplitude,float hold,float transition) {
             this(motion,speed,amplitude,hold,transition,null);
         }
         public Step(SequenceMotion motion) { this("embedded",1,1,0,TRANSITION,Objects.requireNonNull(motion)); }
         public Step(String motion) { this(motion,1,1,0,TRANSITION); }
         public Step {
-            boolean validMotion=embedded!=null ? "embedded".equals(motion) : "wait".equals(motion)
+            boolean validMotion=destination!=null
+                    ? "move".equals(motion) && embedded==null && speed==1 && amplitude==1 && hold>=.2f
+                    : embedded!=null ? "embedded".equals(motion) : "wait".equals(motion)
                     ? speed==1 && amplitude==1 && hold>=.05f
                     : AVAILABLE.stream().anyMatch(m->m.getId().equals(motion));
             if (!validMotion
@@ -63,7 +76,10 @@ public enum ActorPerformance {
                 throw new IllegalArgumentException("无效的表演步骤");
         }
         public static Step pause(float seconds,float transition) { return new Step("wait",1,1,seconds,transition); }
-        public boolean waiting() { return motion.equals("wait"); }
+        public static Step move(Destination target,float seconds,float transition) {
+            return new Step("move",1,1,seconds,transition,null,Objects.requireNonNull(target));
+        }
+        public boolean waiting() { return motion.equals("wait") || destination!=null; }
         public float endAt(float start) { return start+duration()+hold; }
         public AnimationData action() { return BUILTINS.get(motion).orElseThrow(); }
         public float duration() { return waiting()?0:(embedded!=null?embedded.duration():action().getDuration())/speed; }
@@ -110,6 +126,16 @@ public enum ActorPerformance {
         }
 
         public float duration() { return schedule(null); }
+
+        public boolean hasMoves() {
+            return customSteps!=null && customSteps.stream().anyMatch(step->step.destination()!=null);
+        }
+
+        public void forEachMove(java.util.function.BiConsumer<Step,Float> visitor) {
+            if (hasMoves()) schedule((step,time)->{
+                if (step!=null && step.destination()!=null) visitor.accept(step,time);
+            });
+        }
 
         public AnimationAsset bake(String id,String name,RigDefinition rig) {
             return preset.generate(id,name,rig,this);
