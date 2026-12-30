@@ -100,8 +100,11 @@ public final class PerformanceDiagnosticsDialog {
 
                 ImGui.text(DirectorI18n.translate("gui.director.perf.resources_header"));
                 ImGui.text(String.format(Locale.ROOT,
-                        "Java Heap: %.1f / %.1f MiB",
-                        s.heapUsedMiB(), s.heapMaxMiB()));
+                        "Java Heap: %.1f / %.1f MiB | Timeline: %d tracks / %d clips",
+                        s.heapUsedMiB(), s.heapMaxMiB(), s.trackCount(), s.clipCount()));
+                ImGui.text(String.format(Locale.ROOT,
+                        "Sections: pending=%d (peak=%d) | staleDropped=%d",
+                        s.containerPendingSections(), s.containerMaxPendingSections(), s.containerStaleDiscarded()));
                 var dof = s.dofStats();
                 ImGui.text(String.format(Locale.ROOT,
                         "DoF: %s [%s] (%dx%d, ~%.1f MiB est.) | c=%d r=%d rel=%d",

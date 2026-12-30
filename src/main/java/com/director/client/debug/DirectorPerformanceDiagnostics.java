@@ -60,7 +60,12 @@ public final class DirectorPerformanceDiagnostics {
             double exportCpuMs,
             double heapUsedMiB,
             double heapMaxMiB,
-            CameraDepthOfFieldLifecycle.Stats dofStats
+            CameraDepthOfFieldLifecycle.Stats dofStats,
+            int trackCount,
+            int clipCount,
+            int containerPendingSections,
+            int containerMaxPendingSections,
+            long containerStaleDiscarded
     ) {}
 
     private volatile boolean enabled = false;
@@ -298,6 +303,41 @@ public final class DirectorPerformanceDiagnostics {
         PointLightRuntime.Diagnostics lightDiag = PointLightRuntime.diagnostics();
         CameraDepthOfFieldLifecycle.Stats dofStats = CameraDepthOfField.diagnostics();
 
+        int trackCount = 0;
+        int clipCount = 0;
+        try {
+            if (com.director.core.DirectorServices.isInitialized()) {
+                var model = com.director.timeline.playback.TimelinePlaybackSampler.resolveModel();
+                if (model != null) {
+                    var tracks = model.getTracks();
+                    trackCount = tracks.size();
+                    for (int i = 0; i < tracks.size(); i++) {
+                        var tr = tracks.get(i);
+                        if (tr != null) {
+                            clipCount += tr.getClips().size();
+                            clipCount += tr.getCameraPathClips().size();
+                        }
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+            // Diagnostics must never throw when headless or during project teardown.
+        }
+
+        int pendingSections = 0;
+        int maxPendingSections = 0;
+        long staleDiscarded = 0L;
+        try {
+            var client = net.minecraft.client.MinecraftClient.getInstance();
+            Object world = client != null ? client.world : null;
+            var secDiag = com.director.core.animation.WholeContainerRenderSections.getInstance().diagnostics(world);
+            pendingSections = secDiag.pendingCount();
+            maxPendingSections = secDiag.maxPendingObserved();
+            staleDiscarded = secDiag.staleResultsDiscarded();
+        } catch (Throwable ignored) {
+            // Diagnostics must never throw if render section coordinator is unavailable.
+        }
+
         return new Snapshot(
                 enabled,
                 n,
@@ -331,7 +371,12 @@ public final class DirectorPerformanceDiagnostics {
                 exportCpuNanos / 1_000_000.0,
                 heapUsedMiB,
                 heapMaxMiB,
-                dofStats
+                dofStats,
+                trackCount,
+                clipCount,
+                pendingSections,
+                maxPendingSections,
+                staleDiscarded
         );
     }
 }
