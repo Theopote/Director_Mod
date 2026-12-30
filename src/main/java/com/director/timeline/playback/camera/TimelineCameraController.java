@@ -1191,12 +1191,7 @@ public final class TimelineCameraController extends AbstractModelTimelinePlaybac
                 sample.yaw(), // y = yaw
                 sample.roll() // z = roll
         ));
-        keyframe.setFov(sample.fov());
-        keyframe.setNearPlane(sample.nearPlane());
-        keyframe.setFarPlane(sample.farPlane());
-        keyframe.setDepthOfFieldEnabled(sample.depthOfFieldEnabled());
-        keyframe.setFocusDistance(sample.focusDistance());
-        keyframe.setAperture(sample.aperture());
+        keyframe.copyOpticalFrom(sample);
 
         LOGGER.info("[TimelineCameraController] 捕捉当前视角到 CameraKeyframe@{}s", keyframe.getTime());
         return CaptureResult.CAPTURED;

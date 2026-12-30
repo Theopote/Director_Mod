@@ -301,6 +301,27 @@ public class CameraKeyframe implements TimelineSelectable {
             this.aperture = Math.clamp(aperture, 0.01f, 64.0f);
         }
     }
+
+    /**
+     * Copies optical parameters (FOV, clipping planes, and DoF) from a runtime
+     * {@link com.director.timeline.playback.camera.CameraSample} into this persistent keyframe,
+     * ensuring synthetic fade-in/fade-out temporary apertures ({@code aperture / smooth}) never
+     * leak outside the authored f-stop range {@code [1.4, 22.0]} into saved keyframes.
+     */
+    public void copyOpticalFrom(com.director.timeline.playback.camera.CameraSample sample) {
+        if (sample == null) return;
+        setFov(Float.isFinite(sample.fov()) ? sample.fov() : 70f);
+        setNearPlane(sample.nearPlane());
+        setFarPlane(sample.farPlane());
+        setFocusDistance(sample.focusDistance());
+        // Apertures >= 240 produce radius <= 0.05 in camera_dof.fsh (visually sharp / effectively OFF).
+        if (!sample.depthOfFieldEnabled() || !Float.isFinite(sample.aperture()) || sample.aperture() >= 240.0f) {
+            setDepthOfFieldEnabled(false);
+        } else {
+            setDepthOfFieldEnabled(true);
+            setAperture(Math.clamp(sample.aperture(), 1.4f, 22.0f));
+        }
+    }
     /** Copies all mutable fields from another snapshot (used for Undo/Redo). */
     public void copyFrom(CameraKeyframe other) {
         if (other == null) return;

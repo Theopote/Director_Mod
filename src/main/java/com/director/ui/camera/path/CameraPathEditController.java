@@ -1083,12 +1083,7 @@ public final class CameraPathEditController {
         CameraKeyframe keyframe = new CameraKeyframe(String.format("Camera @ %.2fs", hit.time), hit.time);
         keyframe.setPosition(new Vector3f((float) sample.position().x, (float) sample.position().y, (float) sample.position().z));
         keyframe.setRotation(new Vector3f(sample.pitch(), sample.yaw(), sample.roll()));
-        keyframe.setFov(sample.fov());
-        keyframe.setNearPlane(sample.nearPlane());
-        keyframe.setFarPlane(sample.farPlane());
-        keyframe.setDepthOfFieldEnabled(sample.depthOfFieldEnabled());
-        keyframe.setFocusDistance(sample.focusDistance());
-        keyframe.setAperture(sample.aperture());
+        keyframe.copyOpticalFrom(sample);
         if (hit.previousKeyframe != null) {
             keyframe.setKeyType(hit.previousKeyframe.getKeyType());
             keyframe.setSegmentPathType(hit.previousKeyframe.getSegmentPathType());

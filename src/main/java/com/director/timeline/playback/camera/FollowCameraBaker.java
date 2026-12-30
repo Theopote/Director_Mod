@@ -50,12 +50,7 @@ public final class FollowCameraBaker {
             key.setPosition(new Vector3f((float)p.x, (float)p.y, (float)p.z));
             key.setRotation(new Vector3f(sample.pitch(), sample.yaw(), sample.roll()));
             key.setSegmentType(CameraKeyframe.SegmentPathType.LINEAR);
-            key.setFov(sample.fov());
-            key.setNearPlane(sample.nearPlane());
-            key.setFarPlane(sample.farPlane());
-            key.setDepthOfFieldEnabled(sample.depthOfFieldEnabled());
-            key.setFocusDistance(sample.focusDistance());
-            key.setAperture(sample.aperture());
+            key.copyOpticalFrom(sample);
             baked.addKeyframe(key);
         }
         var result = new TimelineTrack(name, TrackType.CAMERA);

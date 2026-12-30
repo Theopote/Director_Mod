@@ -283,12 +283,7 @@ public final class ProceduralToCustomCameraConverter {
             CameraKeyframe kf = new CameraKeyframe("KF_" + (i + 1), t);
             kf.setPosition(new Vector3f((float) p.x, (float) p.y, (float) p.z));
             kf.setRotation(new Vector3f(s.pitch(), yaw, s.roll()));
-            kf.setFov(Float.isFinite(s.fov()) ? s.fov() : 70f);
-            kf.setNearPlane(s.nearPlane());
-            kf.setFarPlane(s.farPlane());
-            kf.setDepthOfFieldEnabled(s.depthOfFieldEnabled());
-            kf.setFocusDistance(s.focusDistance());
-            kf.setAperture(s.aperture());
+            kf.copyOpticalFrom(s);
             kf.setSegmentPathType(segmentType);
             kf.setTimeEasing(CameraKeyframe.TimeEasing.LINEAR);
             custom.addKeyframe(kf);
