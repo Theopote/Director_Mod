@@ -33,9 +33,8 @@ final class StoryLibrary {
     private Role role(String key,Recipe recipe,float delay,int gaze) {
         return new Role(tr.apply("role_"+key),recipe,1,delay,gaze);
     }
-    // Resolve choreography into ordinary delays so exported scenes need no runtime controller.
-    private Role answer(String name,Recipe response,float cue,int gaze) {
-        return role(name,response,cue-response.cueTime(0,0),gaze);
+    private Role answer(String name,Recipe response,int step,float progress,float offset,int gaze) {
+        return role(name,response,0,gaze).linked(new Link(0,step,progress,0,0,offset));
     }
     private static Story scene(String key,Theme theme,Formation formation,Role... roles) {
         return new Story(key,theme,new EnsembleTemplate(List.of(roles),formation).encode());
@@ -58,33 +57,32 @@ final class StoryLibrary {
         float recovery=guard.cueTime(3,.5f)-delay-attack.cueTime(1,1);
         var rival=recipe(RETALIATE,act("angry"),new Step("power_swing",1,1,0,recovery),
                 act("recoil"),act("guard"));
-        float welcome=presenter.cueTime(0,.5f);
         return List.of(
             solo("arrival",Theme.MEETING,arrival),
             scene("reunion",Theme.MEETING,line(5,true),
                     role("visitor",visitor,0,1),
-                    answer("host",recipe(GREETING,act("nod"),beat("welcome",.9f,.4f),act("wave")),visitor.cueTime(1,.2f),0)),
+                    answer("host",recipe(GREETING,act("nod"),beat("welcome",.9f,.4f),act("wave")),1,.2f,0,0)),
             solo("repair",Theme.WORK,labor),
             scene("briefing",Theme.WORK,new Formation(Shape.RING,3,0,true),
                     role("foreman",leader,0,1),
-                    answer("builder",recipe(LABOR,act("listen"),act("nod"),act("hammer"),act("wipe_brow")),leader.cueTime(1,.4f),0),
-                    answer("porter",recipe(DELIVERY,act("nod"),act("lift_box"),waitFor(.45f),act("set_down")),leader.cueTime(1,1)+.22f,-1)),
+                    answer("builder",recipe(LABOR,act("listen"),act("nod"),act("hammer"),act("wipe_brow")),1,.4f,0,0),
+                    answer("porter",recipe(DELIVERY,act("nod"),act("lift_box"),waitFor(.45f),act("set_down")),1,1,.22f,-1)),
             solo("clue",Theme.ADVENTURE,clue),
             scene("expedition",Theme.ADVENTURE,line(2,false),
                     role("scout",clue,0,-1),
-                    answer("guide",recipe(GUIDE,act("look_around"),act("nod"),act("show_way")),clue.cueTime(2,.4f),0),
-                    answer("traveler",recipe(PUZZLED,act("scratch_head"),act("shrug"),act("nod")),clue.cueTime(3,.3f),1)),
+                    answer("guide",recipe(GUIDE,act("look_around"),act("nod"),act("show_way")),2,.4f,0,0),
+                    answer("traveler",recipe(PUZZLED,act("scratch_head"),act("shrug"),act("nod")),3,.3f,0,1)),
             solo("encore",Theme.CELEBRATION,encore),
             scene("curtain",Theme.CELEBRATION,new Formation(Shape.CUSTOM,2,0,false,List.of(
                     new Offset(0,0,0),new Offset(-2,3,-145),new Offset(0,3,180),new Offset(2,3,145)),null),
                     role("performer",presenter,0,-1),
-                    answer("fan",recipe(APPLAUSE,act("clap"),act("cheer"),act("clap")),welcome+.18f,0),
-                    answer("guest",recipe(CELEBRATION,act("wave"),act("clap"),act("cheer")),welcome+.42f,0),
-                    answer("friend",recipe(FESTIVAL,beat("cheer",.9f,.2f),act("wave"),act("clap")),welcome+.73f,0)),
+                    answer("fan",recipe(APPLAUSE,act("clap"),act("cheer"),act("clap")),0,.5f,.18f,0),
+                    answer("guest",recipe(CELEBRATION,act("wave"),act("clap"),act("cheer")),0,.5f,.42f,0),
+                    answer("friend",recipe(FESTIVAL,beat("cheer",.9f,.2f),act("wave"),act("clap")),0,.5f,.73f,0)),
             solo("lookout",Theme.ACTION,lookout),
             scene("challenge",Theme.ACTION,line(3,true),
                     role("guard",guard,0,1),
-                    role("rival",rival,delay,0))
+                    role("rival",rival,delay,0).linked(new Link(0,2,.25f,1,4f/6,0)))
         );
     }
 }

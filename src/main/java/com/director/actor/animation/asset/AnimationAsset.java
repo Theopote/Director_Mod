@@ -200,6 +200,10 @@ public final class AnimationAsset {
     public Map<String, BoneTrack> boneTracks() { return Collections.unmodifiableMap(boneTracks); }
     public List<AnimationMarker> markers() { return Collections.unmodifiableList(markers); }
 
+    private com.director.actor.animation.pack.EnsembleTemplate.Link ensembleLink;
+    public com.director.actor.animation.pack.EnsembleTemplate.Link ensembleLink() { return ensembleLink; }
+    public void setEnsembleLink(com.director.actor.animation.pack.EnsembleTemplate.Link value) { ensembleLink=value; }
+
     private com.director.actor.animation.ActorPerformance.Recipe recipe;
     public com.director.actor.animation.ActorPerformance.Recipe recipe() { return recipe; }
     public void setRecipe(com.director.actor.animation.ActorPerformance.Recipe value) {

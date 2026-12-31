@@ -33,7 +33,26 @@ public record EnsembleTemplate(List<Role> roles,Formation formation) {
     public static final String PREFIX="director:ensemble:1|";
     private static final Gson JSON=new Gson();
 
-    public record Role(String name,ActorPerformance.Recipe recipe,float speed,float delay,int gaze) {
+    /** Only earlier roles may drive a response, so one forward pass resolves the whole cast. */
+    public record Link(int leader,int cue,float progress,int response,float phase,float offset) {
+        public Link {
+            if (leader<0 || leader>=7 || cue<0 || response<0 || !(progress>=0 && progress<=1
+                    && phase>=0 && phase<=1 && Math.abs(offset)<=60))
+                throw new IllegalArgumentException("Invalid ensemble cue");
+        }
+        public float delay(Role source,Role target) {
+            if (cue>=source.recipe.sequence().size() || response>=target.recipe.sequence().size())
+                throw new IllegalArgumentException("Missing ensemble cue");
+            return source.delay+source.recipe.cueTime(cue,progress)/source.speed+offset
+                    -target.recipe.cueTime(response,phase)/target.speed;
+        }
+    }
+
+    public record Role(String name,ActorPerformance.Recipe recipe,float speed,float delay,int gaze,Link link) {
+        public Role(String name,ActorPerformance.Recipe recipe,float speed,float delay,int gaze) {
+            this(name,recipe,speed,delay,gaze,null);
+        }
+        public Role linked(Link value) { return new Role(name,recipe,speed,delay,gaze,value); }
         public Role {
             if (name.isBlank() || name.length()>128 || name.chars().anyMatch(Character::isISOControl)
                     || !(speed>=.25f && speed<=4 && delay>=0 && delay<=60))
@@ -44,14 +63,22 @@ public record EnsembleTemplate(List<Role> roles,Formation formation) {
     }
 
     public EnsembleTemplate {
-        roles=List.copyOf(roles);
+        roles=new java.util.ArrayList<>(roles);
         if (formation!=null && formation.offsets()!=null && formation.offsets().size()!=roles.size())
             throw new IllegalArgumentException("Role count does not match formation");
         if (roles.size()<2 || roles.size()>8) throw new IllegalArgumentException("Invalid cast size");
         for (int i=0;i<roles.size();i++) {
+            var role=roles.get(i);
+            var link=role.link;
+            if (link!=null) {
+                if (link.leader>=i) throw new IllegalArgumentException("Invalid ensemble leader");
+                float delay=link.delay(roles.get(link.leader),role);
+                roles.set(i,new Role(role.name,role.recipe,role.speed,delay,role.gaze,link));
+            }
             int gaze=roles.get(i).gaze();
             if (gaze==i || gaze< -1 || gaze>=roles.size()) throw new IllegalArgumentException("Invalid gaze role");
         }
+        roles=List.copyOf(roles);
     }
 
     public String encode() {

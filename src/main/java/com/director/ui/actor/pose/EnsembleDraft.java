@@ -109,7 +109,15 @@ record EnsembleDraft(EnsembleTemplate template,List<TimelineTrack> tracks,UUID b
             }
             float delay=motion.getStartTime()-start;
             if (delay>60.001f) throw invalid();
-            roles.add(new EnsembleTemplate.Role(asset.name(),recipe,motion.getSpeed(),Math.min(60,delay),gaze));
+            var role=new EnsembleTemplate.Role(asset.name(),recipe,motion.getSpeed(),Math.min(60,delay),gaze);
+            var link=asset.ensembleLink();
+            // Keep manual timeline edits authoritative when recovering a draft.
+            if (link!=null && link.leader()<roles.size() && link.response()<recipe.sequence().size()
+                    && link.cue()<roles.get(link.leader()).recipe().sequence().size()) {
+                float expected=link.delay(roles.get(link.leader()),role);
+                if (expected>=0 && expected<=60 && Math.abs(expected-delay)<.002f) role=role.linked(link);
+            }
+            roles.add(role);
         }
         var paths=new HashMap<TimelineTrack,List<ActorRouteClip>>();
         for (var track:tracks) paths.put(track,track.getActorTrackPayload().getClips().stream()

@@ -5,6 +5,7 @@ import com.director.actor.animation.ActorPerformance;
 import com.director.actor.animation.asset.AnimationAssetLibrary;
 import com.director.actor.animation.pack.*;
 import com.director.actor.animation.pack.EnsembleTemplate.Role;
+import com.director.actor.animation.pack.EnsembleTemplate.Link;
 import com.director.actor.rig.ActorRigCompatibility;
 import com.director.actor.rig.skeleton.*;
 import com.director.timeline.model.*;
@@ -101,6 +102,7 @@ final class EnsemblePanel {
             if (rig!=HumanoidRig.DEFINITION && rig!=ArticulatedPlayerRig.DEFINITION)
                 throw new IllegalArgumentException(actor.getName()+" 需要人形骨骼");
             var asset=role.recipe().bake(prefix+i,role.name(),rig);
+            asset.setEnsembleLink(role.link());
             var gaze=role.gaze()<0?null:new ActorCrowd.Gaze(ids.get(role.gaze()),.8f);
             parts.add(new Part(tracks.get(i),role,asset,gaze));
         }
@@ -127,6 +129,38 @@ final class EnsemblePanel {
 
     static float draggedDelay(float original,float delta) {
         return Math.clamp(Math.round((original+delta)*100)/100f,0,60);
+    }
+
+    private static int cue(String key,Role role,int current) {
+        var steps=role.recipe().sequence();
+        var labels=new String[steps.size()+(current>=steps.size()?1:0)];
+        for (int j=0;j<steps.size();j++) labels[j]=(j+1)+" · "+steps.get(j).motion();
+        if (current>=steps.size()) labels[steps.size()]=tr("sync_missing");
+        var index=new ImInt(Math.min(current,steps.size()));
+        ImGui.combo(tr(key),index,labels);
+        return index.get()==steps.size()?current:index.get();
+    }
+
+    private Link timing(int i,Role role,Link link) {
+        if (i==0) return null;
+        var names=new String[i+1];
+        names[0]=tr("sync_free");
+        for (int j=0;j<i;j++) names[j+1]=(char)('A'+j)+" · "+roles.get(j).name();
+        var driver=new ImInt(link==null?0:link.leader()+1);
+        ImGui.combo(tr("sync_leader"),driver,names);
+        if (driver.get()==0) return null;
+        int leader=driver.get()-1;
+        var source=roles.get(leader);
+        if (link==null || leader!=link.leader()) link=new Link(leader,0,1,0,0,0);
+        int from=cue("sync_cue",source,link.cue());
+        float[] progress={link.progress()},phase={link.phase()},offset={link.offset()};
+        ImGui.sliderFloat(tr("sync_progress"),progress,0,1,"%.3f",imgui.flag.ImGuiSliderFlags.AlwaysClamp);
+        int to=cue("sync_response",role,link.response());
+        ImGui.sliderFloat(tr("sync_phase"),phase,0,1,"%.3f",imgui.flag.ImGuiSliderFlags.AlwaysClamp);
+        ImGui.sliderFloat(tr("sync_offset"),offset,-60,60,"%.2f s",imgui.flag.ImGuiSliderFlags.AlwaysClamp);
+        if (!Float.isFinite(progress[0]+phase[0]+offset[0])) return link;
+        ImGui.textWrapped(tr("sync_hint"));
+        return new Link(leader,from,progress[0],to,phase[0],offset[0]);
     }
 
     private void bars(TimelineModel model) {
@@ -232,7 +266,8 @@ final class EnsemblePanel {
                 choose(i,old);
                 var role=roles.get(i);
                 float[] delay={role.delay()},speed={role.speed()};
-                ImGui.sliderFloat(tr("ensemble_delay"),delay,0,60,"%.2f s",imgui.flag.ImGuiSliderFlags.AlwaysClamp);
+                var link=timing(i,role,old.link());
+                if (link==null) ImGui.sliderFloat(tr("ensemble_delay"),delay,0,60,"%.2f s",imgui.flag.ImGuiSliderFlags.AlwaysClamp);
                 ImGui.sliderFloat(tr("rate"),speed,.25f,4,"%.2fx",imgui.flag.ImGuiSliderFlags.AlwaysClamp);
                 var gaze=new ImInt(role.gaze()<0?0:role.gaze()<i?role.gaze()+1:role.gaze());
                 var targets=new String[roles.size()];
@@ -255,7 +290,7 @@ final class EnsemblePanel {
                         move++;
                     }
                 }
-                var next=new Role(role.name(),recipe,speed[0],delay[0],target);
+                var next=new Role(role.name(),recipe,speed[0],delay[0],target,link);
                 if (!next.equals(old)) code=null;
                 roles.set(i,next);
             } finally { ImGui.popID(); }
@@ -268,11 +303,20 @@ final class EnsemblePanel {
         if (roles.size()>2 && ImGui.button(tr("ensemble_less"),-1,0)) {
             roles.removeLast();
             bindings[roles.size()]=null;
-            roles.replaceAll(r->r.gaze()<roles.size()?r:new Role(r.name(),r.recipe(),r.speed(),r.delay(),-1));
+            roles.replaceAll(r->r.gaze()<roles.size()?r:new Role(r.name(),r.recipe(),r.speed(),r.delay(),-1,r.link()));
             code=null;
             return;
         }
-        var template=new EnsembleTemplate(roles,formation);
+        EnsembleTemplate template;
+        try {
+            template=new EnsembleTemplate(roles,formation);
+        } catch (IllegalArgumentException invalid) {
+            SoloRehearsal.stop();
+            ImGui.textWrapped(tr("Missing ensemble cue".equals(invalid.getMessage())?"sync_missing":"sync_invalid"));
+            return;
+        }
+        roles.clear();
+        roles.addAll(template.roles());
         if (code==null) {
             try { code=template.encode(); }
             catch (IllegalArgumentException tooLarge) { code=""; }

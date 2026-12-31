@@ -397,6 +397,28 @@ class SoloStagingTest {
                 .map(c->EnsembleGround.path(c.mark(),c.paths(),new ActorCollisionDimensions(.6,1.8))).toList();
     }
 
+    @Test void linkedTimingSurvivesAssetRoundTripAndUndo() {
+        var template=EnsembleTemplate.decode(new StoryLibrary(k->k).stories().stream()
+                .filter(s->s.key().equals("reunion")).findFirst().orElseThrow().code());
+        var tracks=List.of(first,second);
+        EnsemblePanel.insert(model,library,template,tracks,0);
+        model.selectItem(inserted().getTimelineClip(),false);
+        var draft=EnsembleDraft.selected(model,library);
+        var asset=library.find(draft.motions().get(second).getAnimationId()).orElseThrow();
+        var json=com.director.actor.animation.asset.AnimationAssetPersistence.toJsonObject(asset);
+        var restored=com.director.actor.animation.asset.AnimationAssetPersistence.fromJsonObject(json);
+        assertEquals(template.roles().getLast().link(),restored.ensembleLink());
+        var a=template.roles().getFirst();
+        var faster=new EnsembleTemplate.Role(a.name(),a.recipe(),1.25f,0,a.gaze());
+        var edited=new EnsembleTemplate(List.of(faster,template.roles().getLast()),template.formation());
+        new EnsembleUpdate(draft,library).apply(model,edited,tracks);
+        var updated=EnsembleDraft.resolve(model,library,draft.batch());
+        assertEquals(edited,updated.template());
+        assertTrue(updated.template().roles().getLast().delay()<template.roles().getLast().delay());
+        assertTrue(history.undo());
+        assertEquals(template,EnsembleDraft.resolve(model,library,draft.batch()).template());
+    }
+
     @Test void everyFeaturedEnsembleCanRehearseInsertAndUndoOnEmptyTracks() {
         var tracks=new java.util.ArrayList<>(List.of(first,second));
         for (var name:List.of("C","D")) {

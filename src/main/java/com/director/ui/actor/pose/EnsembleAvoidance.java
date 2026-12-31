@@ -70,7 +70,7 @@ final class EnsembleAvoidance {
         var roles=new ArrayList<>(template.roles());
         var role=roles.get(index);
         var recipe=SequenceDetour.replace(role.recipe(),move,change);
-        roles.set(index,new Role(role.name(),recipe,role.speed(),role.delay(),role.gaze()));
+        roles.set(index,new Role(role.name(),recipe,role.speed(),role.delay(),role.gaze(),role.link()));
         return new EnsembleTemplate(roles,template.formation());
     }
 
@@ -160,7 +160,8 @@ final class EnsembleAvoidance {
         float end=cast.getFirst().keys().getLast().time();
         if (!keepTiming) for (int step=1;step<=16;step++) for (var i:choices) {
             var role=template.roles().get(i);
-            if (!role.recipe().hasMoves()) continue;
+            if (!role.recipe().hasMoves() || role.link()!=null
+                    || template.roles().stream().anyMatch(r->r.link()!=null && r.link().leader()==i)) continue;
             for (float delta:new float[]{step*.25f,-step*.25f}) {
                 if (done()) return;
                 float t=role.delay()+delta;

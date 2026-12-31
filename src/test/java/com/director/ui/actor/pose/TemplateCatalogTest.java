@@ -69,6 +69,22 @@ class TemplateCatalogTest {
         }
     }
 
+    @Test void chainedCuesResolveInOrderAndRejectImpossibleTimings() {
+        var pair=cast("reunion");
+        var a=pair.getFirst();
+        var b=pair.getLast();
+        var fast=new EnsembleTemplate.Role(a.name(),a.recipe(),2,1,a.gaze());
+        var c=b.linked(new EnsembleTemplate.Link(1,0,1,0,0,.3f));
+        var template=new EnsembleTemplate(List.of(fast,b,c));
+        var roles=EnsembleTemplate.decode(template.encode()).roles();
+        assertEquals(at(fast,1,.2f),at(roles.get(1),0,0),.001f);
+        assertEquals(at(roles.get(1),0,1)+.3f,at(roles.get(2),0,0),.001f);
+        assertThrows(IllegalArgumentException.class,()->new EnsembleTemplate(List.of(a,c)));
+        for (var link:List.of(new EnsembleTemplate.Link(0,99,1,0,0,0),
+                new EnsembleTemplate.Link(0,0,0,0,0,-10),new EnsembleTemplate.Link(0,0,1,0,0,60)))
+            assertThrows(IllegalArgumentException.class,()->new EnsembleTemplate(List.of(a,b.linked(link))));
+    }
+
     @Test void featuredBreathsRemainEditableAndSubtle() {
         var breath=cast("curtain").getFirst().recipe().sequence().get(1);
         assertEquals("breathe",breath.motion());

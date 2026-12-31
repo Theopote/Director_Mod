@@ -245,6 +245,7 @@ public final class AnimationAssetPersistence {
         out.addProperty("purpose", asset.purpose().name());
         if (!asset.category().isEmpty()) out.addProperty("category", asset.category());
         if (!asset.author().isEmpty()) out.addProperty("author", asset.author());
+        if (asset.ensembleLink()!=null) out.add("ensembleLink",GSON.toJsonTree(asset.ensembleLink()));
         if (asset.recipe()!=null) out.add("performanceRecipe",GSON.toJsonTree(asset.recipe()));
         if (!asset.description().isEmpty()) out.addProperty("description", asset.description());
         if (!asset.tags().isEmpty()) {
@@ -317,6 +318,13 @@ public final class AnimationAssetPersistence {
                 if (frame.time() > asset.duration() || !scale.isFinite()
                         || scale.x <= 0 || scale.y <= 0 || scale.z <= 0)
                     throw new IllegalArgumentException("Invalid scale keyframe");
+            }
+        }
+        if (in.has("ensembleLink")) {
+            try {
+                asset.setEnsembleLink(GSON.fromJson(in.get("ensembleLink"),com.director.actor.animation.pack.EnsembleTemplate.Link.class));
+            } catch (RuntimeException invalidLink) {
+                asset.setEnsembleLink(null);
             }
         }
         if (in.has("performanceRecipe")) {

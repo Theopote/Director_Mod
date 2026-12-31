@@ -98,6 +98,7 @@ record EnsembleUpdate(EnsembleDraft source,AnimationAssetLibrary library) {
         var asset=library.find(motion.getAnimationId()).orElseThrow(EnsembleUpdate::edited);
         if (asset.rig()!=part.asset().rig()) throw edited();
         var expected=asset.recipe().bake(asset.id(),asset.name(),asset.rig());
+        expected.setEnsembleLink(asset.ensembleLink());
         if (!AnimationAssetPersistence.toJsonObject(asset).equals(AnimationAssetPersistence.toJsonObject(expected)))
             throw new IllegalArgumentException("动作资产已经单独编辑，请保留原片段");
         if (replace(asset,part.asset()) && ActorAnimationAssetEditing.referenceCount(model,asset.id())!=1)
@@ -127,7 +128,7 @@ record EnsembleUpdate(EnsembleDraft source,AnimationAssetLibrary library) {
     }
 
     private static boolean replace(AnimationAsset old,AnimationAsset next) {
-        return !old.recipe().equals(next.recipe()) || !old.name().equals(next.name());
+        return !Objects.equals(old.ensembleLink(),next.ensembleLink()) || !old.recipe().equals(next.recipe()) || !old.name().equals(next.name());
     }
 
     void apply(TimelineModel model,EnsembleTemplate template,List<TimelineTrack> tracks) {
