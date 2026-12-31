@@ -49,20 +49,36 @@ If you need collaborative editing across clients, that would require a separate 
 
 ## Requirements
 
-| Dependency | Version |
-|------------|---------|
-| Minecraft | 1.21.10 |
-| Fabric Loader | ≥ 0.18.4 |
-| Fabric API | 0.138.4+1.21.10 |
+| Dependency | Version | Required |
+|------------|---------|----------|
+| Minecraft | 1.21.10 | Required |
+| Java Runtime | Java 21 (≥ 21) | Required |
+| Fabric Loader | ≥ 0.18.4 | Required |
+| Fabric API | ≥ 0.138.4+1.21.10 | Required |
+| FFmpeg | Any recent build with `libx264` + `aac` (`libvpx-vp9` + `libopus` for WebM) | Optional (only needed for MP4/WebM video export) |
+| Sodium / Iris | Verified on Windows x64 with Sodium + Iris 1.9.7 + BSL | Optional (Director runs without them; OptiFabric is incompatible) |
 
-> Check [fabricmc.net/develop](https://fabricmc.net/develop) for the latest compatible versions.
+> **Platform Status**: ImGui native libraries for Windows/Linux/macOS are bundled in the JAR, but current end-to-end client verification covers **Windows x64** only. Linux and macOS (including Apple Silicon) have not yet been runtime-verified.
+> Check [fabricmc.net/develop](https://fabricmc.net/develop) for the latest compatible Fabric versions.
 
 ## Installation
 
-1. Install [Fabric Loader](https://fabricmc.net/use/installer/) for Minecraft 1.21.10.
-2. Download [Fabric API](https://modrinth.com/mod/fabric-api) and place it in your `mods/` folder.
-3. Place the Director `.jar` file in your `mods/` folder.
-4. Launch Minecraft with the Fabric profile.
+1. Install **Java 21** and [Fabric Loader](https://fabricmc.net/use/installer/) (`≥ 0.18.4`) for Minecraft `1.21.10`.
+2. Download [Fabric API](https://modrinth.com/mod/fabric-api) (`≥ 0.138.4+1.21.10`) and place it in your `mods/` folder.
+3. Place `director-<version>.jar` in your `mods/` folder (ImGui bindings and natives are bundled via Jar-in-Jar).
+4. *(Recommended)* Allocate `4G–8G` JVM heap (`-Xmx8G -Xms2G` recommended for large container projects).
+5. *(Optional, for MP4/WebM export)* Install **FFmpeg** separately (FFmpeg is **not** bundled in the mod JAR). Place `ffmpeg.exe` / `ffmpeg` in your game directory (e.g. `.minecraft/ffmpeg.exe` or `.minecraft/ffmpeg/bin/ffmpeg.exe`), add it to your system `PATH`, or pass `-Ddirector.ffmpeg=<full-path>`. Editing, previewing, and PNG sequence export work without FFmpeg.
+6. Launch Minecraft with the Fabric profile.
+
+## Backup, Troubleshooting & Known Limitations
+
+- **Project & Asset Backups**: Projects and world-scoped assets are stored under your world save's `director/` folder (plus `.director` snapshot archives exported via Save As). Back up your world save and `.director` archives regularly before major edits.
+- **Logs & Diagnostics**: Runtime errors, missing audio/asset warnings, and FFmpeg diagnostics are written to Minecraft's `logs/latest.log`.
+- **Known Limitations**:
+  - Single-player / local integrated server only (`environment: client`); dedicated multiplayer servers are not supported.
+  - Video export mixes Director timeline audio tracks and actor animation `PLAY_SOUND` cues offline; vanilla Minecraft ambient/BGM/weather sounds are intentionally excluded.
+  - Built-in Depth of Field has been verified on Vanilla, Sodium, and Iris 1.9.7 + BSL; unverified shader packs automatically fall back safely.
+  - Extreme-scale projects (hundreds of thousands to 1M blocks, 64+ actors, 4K shaders) depend heavily on host GPU/VRAM and CPU hardware.
 
 ## Building from Source
 
