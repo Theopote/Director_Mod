@@ -43,7 +43,10 @@ public final class AnimationPackIO {
         RENAME
     }
 
-    public record InspectedPack(AnimationPackManifest manifest, List<AnimationAsset> assets, List<String> warnings) {
+    public record InspectedPack(AnimationPackManifest manifest, List<AnimationAsset> assets, List<String> warnings,PackCover cover) {
+        public InspectedPack(AnimationPackManifest manifest,List<AnimationAsset> assets,List<String> warnings) {
+            this(manifest,assets,warnings,null);
+        }
         public InspectedPack {
             assets = List.copyOf(assets);
             warnings = List.copyOf(warnings);
@@ -84,15 +87,68 @@ public final class AnimationPackIO {
     public static AnimationPackManifest exportPack(Path outputFile,String packId,String name,String author,
             String version,String category,String description,List<String> tags,List<AnimationAsset> assets,
             List<PerformanceTemplate> templates) throws IOException {
+        return exportPack(outputFile,packId,name,author,version,category,description,tags,assets,templates,null);
+    }
+
+    public static AnimationPackManifest exportPack(Path outputFile,String packId,String name,String author,
+            String version,String category,String description,List<String> tags,List<AnimationAsset> assets,
+            List<PerformanceTemplate> templates,PackCover cover) throws IOException {
         Objects.requireNonNull(outputFile, "outputFile");
+        var payload=prepare(packId,name,author,version,category,description,tags,assets,templates,cover);
+        var filePayloads=payload.files();
+        var manifestJson=payload.json();
+        var manifest=payload.manifest();
+        var png=payload.png();
+        Path parent = outputFile.toAbsolutePath().getParent();
+        if (parent != null) Files.createDirectories(parent);
+        Path tmp = Files.createTempFile(parent != null ? parent : Path.of("."), "director-pack-", ".tmp");
+        try {
+            try (ZipOutputStream zos = new ZipOutputStream(Files.newOutputStream(tmp), StandardCharsets.UTF_8)) {
+                writeZipEntry(zos, MANIFEST_ENTRY, manifestJson);
+                if (png!=null) {
+                    zos.putNextEntry(new ZipEntry("cover.png"));
+                    zos.write(png);
+                    zos.closeEntry();
+                }
+                for (var entry : filePayloads.entrySet()) {
+                    writeZipEntry(zos,entry.getKey(),entry.getValue());
+                }
+            }
+            var verified=inspectPack(tmp);
+            if (!manifest.equals(verified.manifest()) || !verified.warnings().isEmpty()
+                    || verified.assets().size()!=assets.size() || (verified.cover()==null)!=(cover==null))
+                throw new IOException("资源包回读检查失败");
+            try {
+                Files.move(tmp, outputFile, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+            } catch (IOException atomicUnsupported) {
+                Files.move(tmp, outputFile, StandardCopyOption.REPLACE_EXISTING);
+            }
+        } finally {
+            Files.deleteIfExists(tmp);
+        }
+        return manifest;
+    }
+
+    private record Payload(AnimationPackManifest manifest,String json,Map<String,String> files,byte[] png,long bytes) {}
+
+    public static long checkExport(String packId,String name,String author,String version,String category,
+            String description,List<String> tags,List<AnimationAsset> assets,List<PerformanceTemplate> templates,
+            PackCover cover) throws IOException {
+        return prepare(packId,name,author,version,category,description,tags,assets,templates,cover).bytes();
+    }
+
+    private static Payload prepare(String packId,String name,String author,String version,String category,
+            String description,List<String> tags,List<AnimationAsset> assets,List<PerformanceTemplate> templates,
+            PackCover cover) throws IOException {
         if (assets == null || assets.isEmpty() && templates.isEmpty()) {
             throw new IllegalArgumentException("动作包至少需要包含 1 个动画资产");
         }
         List<AnimationPackManifest.Entry> entries = new ArrayList<>();
         Map<String, String> filePayloads = new LinkedHashMap<>();
         int index = 0;
+        var ids=new java.util.HashSet<String>();
         for (AnimationAsset asset : assets) {
-            if (asset == null) continue;
+            if (asset==null || !ids.add(asset.id())) throw new IOException("动作缺失或 ID 重复");
             JsonObject assetJson = AnimationAssetPersistence.toJsonObject(asset);
             // Validate round-trip before writing.
             AnimationAssetPersistence.fromJsonObject(assetJson);
@@ -116,27 +172,11 @@ public final class AnimationPackIO {
         String manifestJson=GSON.toJson(writeManifest(manifest));
         long bytes=manifestJson.getBytes(StandardCharsets.UTF_8).length;
         for (var payload:filePayloads.values()) bytes+=payload.getBytes(StandardCharsets.UTF_8).length;
-        if (bytes>MAX_PACK_BYTES || filePayloads.size()+1>MAX_ENTRIES)
+        byte[] png=cover==null?null:cover.bytes();
+        if (png!=null) bytes+=png.length;
+        if (bytes>MAX_PACK_BYTES || filePayloads.size()+1+(png==null?0:1)>MAX_ENTRIES)
             throw new IOException("动作包超过 32 MiB 或 512 个条目，请拆分导出");
-        Path parent = outputFile.toAbsolutePath().getParent();
-        if (parent != null) Files.createDirectories(parent);
-        Path tmp = Files.createTempFile(parent != null ? parent : Path.of("."), "director-pack-", ".tmp");
-        try {
-            try (ZipOutputStream zos = new ZipOutputStream(Files.newOutputStream(tmp), StandardCharsets.UTF_8)) {
-                writeZipEntry(zos, MANIFEST_ENTRY, manifestJson);
-                for (var payload : filePayloads.entrySet()) {
-                    writeZipEntry(zos, payload.getKey(), payload.getValue());
-                }
-            }
-            try {
-                Files.move(tmp, outputFile, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
-            } catch (IOException atomicUnsupported) {
-                Files.move(tmp, outputFile, StandardCopyOption.REPLACE_EXISTING);
-            }
-        } finally {
-            Files.deleteIfExists(tmp);
-        }
-        return manifest;
+        return new Payload(manifest,manifestJson,filePayloads,png,bytes);
     }
 
     /** Safely inspect and decode a {@code .dirpack} archive without modifying any library. */
@@ -145,8 +185,10 @@ public final class AnimationPackIO {
         if (!Files.isRegularFile(packFile)) {
             throw new IOException("动作包文件不存在: " + packFile);
         }
-        Map<String, String> textEntries = readZipTextEntries(packFile);
-        String manifestJson = textEntries.get(MANIFEST_ENTRY);
+        var entries=readZipEntries(packFile);
+        byte[] coverBytes=entries.remove("cover.png");
+        var cover=coverBytes==null?null:PackCover.decode(coverBytes);
+        String manifestJson = text(entries.get(MANIFEST_ENTRY));
         if (manifestJson == null) {
             throw new IOException("动作包缺少 manifest.json");
         }
@@ -154,7 +196,7 @@ public final class AnimationPackIO {
         List<AnimationAsset> decoded = new ArrayList<>();
         List<String> warnings = new ArrayList<>();
         for (AnimationPackManifest.Entry entry : manifest.entries()) {
-            String assetText = textEntries.get(normalizeEntryPath(entry.file()));
+            String assetText = text(entries.get(normalizeEntryPath(entry.file())));
             if (assetText == null) {
                 warnings.add("缺少动画文件: " + entry.file());
                 continue;
@@ -173,7 +215,7 @@ public final class AnimationPackIO {
                 warnings.add("跳过无效动画 \"" + entry.assetId() + "\": " + invalid.getMessage());
             }
         }
-        return new InspectedPack(manifest, decoded, warnings);
+        return new InspectedPack(manifest,decoded,warnings,cover);
     }
 
     /** Import all valid animations from a {@code .dirpack} into {@code targetLibrary}. */
@@ -238,8 +280,12 @@ public final class AnimationPackIO {
         return new ImportReport(inspected.manifest(),imported,skipped,renamed,inspected.warnings());
     }
 
-    private static Map<String, String> readZipTextEntries(Path packFile) throws IOException {
-        Map<String, String> entries = new LinkedHashMap<>();
+    private static String text(byte[] bytes) {
+        return bytes==null?null:new String(bytes,StandardCharsets.UTF_8);
+    }
+
+    private static Map<String,byte[]> readZipEntries(Path packFile) throws IOException {
+        Map<String,byte[]> entries = new LinkedHashMap<>();
         long totalBytes = 0L;
         int entryCount = 0;
         try (ZipInputStream zis = new ZipInputStream(Files.newInputStream(packFile), StandardCharsets.UTF_8)) {
@@ -250,9 +296,11 @@ public final class AnimationPackIO {
                     throw new IOException("动作包条目数超过上限 (" + MAX_ENTRIES + ")");
                 }
                 String normalized = normalizeEntryPath(entry.getName());
-                byte[] bytes = readBounded(zis, MAX_PACK_BYTES - totalBytes);
+                if (entries.containsKey(normalized)) throw new IOException("重复的资源包条目 "+normalized);
+                long budget=MAX_PACK_BYTES-totalBytes;
+                byte[] bytes=readBounded(zis,normalized.equals("cover.png")?Math.min(budget,PackCover.LIMIT):budget);
                 totalBytes += bytes.length;
-                entries.put(normalized, new String(bytes, StandardCharsets.UTF_8));
+                entries.put(normalized,bytes);
             }
         }
         return entries;

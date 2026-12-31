@@ -77,6 +77,7 @@ public final class ActorAnimationAssetPanel {
     private static final imgui.type.ImInt conflictChoice=new imgui.type.ImInt(),packScope=new imgui.type.ImInt();
     private static final ImString packQuery=new ImString(192),pendingQuery=new ImString(192);
     private static PendingPack pendingPack;
+    private static PackPublishing publishing=new PackPublishing(),actionPublishing=new PackPublishing();
     private static GlobalAnimationPackStore.Slot pendingToggle;
     private static final ImString packVersion=new ImString("1.0.0",48);
     private static ActorAssetShelf shelf;
@@ -990,6 +991,8 @@ public final class ActorAnimationAssetPanel {
             PerformancePackPanel.clear();
             TemplateBrowser.clear();
             needsCastTarget=crowdCamera=false;
+            publishing=new PackPublishing();
+            actionPublishing=new PackPublishing();
             duetSection=crowdSection=0;
             editingCrowd=crowdTarget=crowdGroup=partnerTrack=editingDuet=editingLead=null;
             thumbnails.clear();
@@ -1538,6 +1541,7 @@ public final class ActorAnimationAssetPanel {
                     packNameDraft.set(defaultName);
                     packVersion.set("1.0.0");
                     savePackError = "";
+                    actionPublishing=new PackPublishing();
                     openSavePackModal = true;
                 }
             } finally {
@@ -1545,6 +1549,7 @@ public final class ActorAnimationAssetPanel {
             }
         }
         PerformancePackPanel.draw();
+        publishing.draw();
         ImGui.textUnformatted(label("pack_summary_export")+" "+(PerformancePackPanel.assetScope.get()==2 ? 0 :
                 PerformancePackPanel.assetScope.get()==1 ? (selected==null?0:1) : library.size())
                 +" · "+label("template_count")+" "+PerformancePackPanel.selection().size());
@@ -1557,6 +1562,18 @@ public final class ActorAnimationAssetPanel {
         var templates=PerformancePackPanel.selection();
         ImGui.beginDisabled(exporting || projectAssets.isEmpty() && (templates.isEmpty() || scope==1));
         try {
+            if (ImGui.button(label("publish_check"),-1,btnH)) {
+                try {
+                    String title=publishing.title("animations");
+                    long bytes=AnimationPackIO.checkExport(GlobalAnimationPackStore.packIdForName(title),title,
+                            publishing.author(),version(PerformancePackPanel.version.get()),publishing.category(),
+                            publishing.description(),publishing.tags(),projectAssets,templates,publishing.cover());
+                    setStatus(com.director.ui.feedback.InlineNotice.Level.INFO,
+                            I18n.translate("gui.director.actor.assets.publish_ready",projectAssets.size(),templates.size(),(bytes+1023)/1024));
+                } catch (java.io.IOException | RuntimeException failure) {
+                    setStatus(com.director.ui.feedback.InlineNotice.Level.ERROR,failure.getMessage());
+                }
+            }
             if (ImGui.button(I18n.translate("gui.director.actor.assets.export_pack") + "##assetExportPack", -1f, btnH)) {
                 try {
                     String bundleVersion=version(PerformancePackPanel.version.get());
@@ -1568,9 +1585,11 @@ public final class ActorAnimationAssetPanel {
                             path = path.resolveSibling(fileName + com.director.actor.animation.pack.AnimationPackIO.FILE_EXTENSION);
                         }
                         String packName = path.getFileName().toString().replaceAll("(?i)\\.dirpack$", "");
+                        packName=publishing.title(packName);
                         String packId = GlobalAnimationPackStore.packIdForName(packName);
                         var manifest = com.director.actor.animation.pack.AnimationPackIO.exportPack(
-                                path, packId, packName, "", bundleVersion, "", "", List.of(), projectAssets,templates);
+                                path,packId,packName,publishing.author(),bundleVersion,publishing.category(),
+                                publishing.description(),publishing.tags(),projectAssets,templates,publishing.cover());
                         setStatus(com.director.ui.feedback.InlineNotice.Level.INFO, I18n.translate("gui.director.actor.assets.export_pack_done",
                                 manifest.entries().size(), path.toString())+" · "+label("template_count")+" "+templates.size());
                     }
@@ -1737,6 +1756,7 @@ public final class ActorAnimationAssetPanel {
                 String title=(slot.active()?"":label("removed_pack")+" · ")+pack.name()+" · "+pack.version();
                 if (!ImGui.treeNode(title+"###installed")) continue;
                 try {
+                    PackPublishing.preview(store.cover(slot));
                     packDetails(pack);
                     ImGui.textWrapped(slot.file().getFileName().toString());
                     for (var warning:slot.warnings()) ImGui.textWrapped(warning);
@@ -1791,6 +1811,7 @@ public final class ActorAnimationAssetPanel {
         var inspection=pendingPack.inspection();
         var pack=inspection.manifest();
         ImGui.textWrapped(pack.name()+" · "+pack.version());
+        if (inspection.cover()!=null) PackPublishing.preview(inspection.cover().thumbnail());
         packDetails(pack);
         boolean global=installImportedPackGlobally.get();
         var store=GlobalAnimationPackStore.getInstance();
@@ -1960,6 +1981,7 @@ public final class ActorAnimationAssetPanel {
             ImGui.inputText("##savePackDesc", packDescDraft);
             com.director.ui.properties.PropertyRow.field(I18n.translate("gui.director.actor.assets.pack_tags"));
             ImGui.inputText("##savePackTags", packTagsDraft);
+            actionPublishing.coverControls();
             ImGui.separator();
 
             String category = PACK_CATEGORIES[Math.clamp(packCategoryIdx.get(), 0, PACK_CATEGORIES.length - 1)];
@@ -1972,7 +1994,7 @@ public final class ActorAnimationAssetPanel {
                             model, library, actorId, packNameDraft.get(), category, packAuthorDraft.get(), tags);
                     var savedPath = com.director.actor.animation.pack.GlobalAnimationPackStore.getInstance()
                             .saveAssetAsGlobalPack(packNameDraft.get(), category, packAuthorDraft.get(),
-                                    packDescDraft.get(), tags, extracted.asset(), library,version());
+                                    packDescDraft.get(), tags, extracted.asset(), library,version(),actionPublishing.cover());
                     selectAsset(extracted.asset(), library);
                     savePackError = "";
                     setStatus(com.director.ui.feedback.InlineNotice.Level.INFO, I18n.translate("gui.director.actor.assets.save_global_done",
@@ -1998,7 +2020,7 @@ public final class ActorAnimationAssetPanel {
                         String packId = GlobalAnimationPackStore.packIdForName(packTitle);
                         com.director.actor.animation.pack.AnimationPackIO.exportPack(
                                 path, packId, packTitle, packAuthorDraft.get().trim(), version(),
-                                category, packDescDraft.get().trim(), tags, List.of(extracted.asset()));
+                                category, packDescDraft.get().trim(), tags, List.of(extracted.asset()),List.of(),actionPublishing.cover());
                         savePackError = "";
                         setStatus(com.director.ui.feedback.InlineNotice.Level.INFO, I18n.translate("gui.director.actor.assets.export_pack_done", 1, path.toString()));
                         ImGui.closeCurrentPopup();

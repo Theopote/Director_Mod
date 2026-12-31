@@ -42,6 +42,8 @@ public final class GlobalAnimationPackStore {
                        java.nio.file.attribute.FileTime modified,List<String> warnings) {}
     private static final String DISABLED=".disabled";
     private List<Slot> slots=List.of();
+    private final java.util.Map<Path,PackCover.Thumbnail> covers=new java.util.HashMap<>();
+    public synchronized PackCover.Thumbnail cover(Slot slot) { return covers.get(slot.file()); }
     private String lastFingerprint;
     public synchronized List<Slot> slots() { return slots; }
     public synchronized Slot active(String id) {
@@ -273,6 +275,12 @@ public final class GlobalAnimationPackStore {
     public synchronized Path saveAssetAsGlobalPack(String packName,String category,String author,
             String description,List<String> tags,AnimationAsset asset,AnimationAssetLibrary activeLibrary,
             String version) throws IOException {
+        return saveAssetAsGlobalPack(packName,category,author,description,tags,asset,activeLibrary,version,null);
+    }
+
+    public synchronized Path saveAssetAsGlobalPack(String packName,String category,String author,
+            String description,List<String> tags,AnimationAsset asset,AnimationAssetLibrary activeLibrary,
+            String version,PackCover cover) throws IOException {
         Objects.requireNonNull(asset, "asset");
         Path dir=getPacksDirectory().toAbsolutePath().normalize();
         Files.createDirectories(dir);
@@ -295,7 +303,7 @@ public final class GlobalAnimationPackStore {
                 category == null ? "" : category.trim(),
                 description == null ? "" : description.trim(),
                 tags == null ? List.of() : tags,
-                List.of(asset));
+                List.of(asset),List.of(),cover);
         invalidateCache();
         if (activeLibrary != null) {
             syncInto(activeLibrary);
@@ -312,6 +320,7 @@ public final class GlobalAnimationPackStore {
             cachedPackCount = 0;
             manifests=List.of();
             slots=List.of();
+            covers.clear();
             lastFingerprint = null;
             return;
         }
@@ -342,12 +351,14 @@ public final class GlobalAnimationPackStore {
         }
 
         List<AnimationAsset> loaded = new ArrayList<>();
+        covers.clear();
         var scanned=new ArrayList<Slot>();
         int validPacks = 0;
         var summaries=new ArrayList<AnimationPackManifest>();
         for (Path packFile : packFiles) {
             try {
                 var inspected = AnimationPackIO.inspectPack(packFile);
+                if (inspected.cover()!=null) covers.put(packFile,inspected.cover().thumbnail());
                 boolean enabled=!packFile.getFileName().toString().toLowerCase(Locale.ROOT).endsWith(DISABLED);
                 scanned.add(new Slot(packFile,inspected.manifest(),enabled,Files.size(packFile),
                         Files.getLastModifiedTime(packFile),inspected.warnings()));

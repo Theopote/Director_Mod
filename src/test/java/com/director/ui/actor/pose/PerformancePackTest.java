@@ -26,6 +26,41 @@ class PerformancePackTest {
         return AnimationPackIO.exportPack(file,"test:show","Show","Creator",version,"","",List.of(),assets,presets);
     }
 
+    @Test void publishingRoundTripKeepsCoverAndChecksBeforeReplacement() throws Exception {
+        var png=root.resolve("image.png");
+        var image=new java.awt.image.BufferedImage(16,9,java.awt.image.BufferedImage.TYPE_INT_ARGB);
+        image.setRGB(0,0,0xff123456);
+        javax.imageio.ImageIO.write(image,"png",png.toFile());
+        var cover=PackCover.read(png);
+        var output=root.resolve("published.dirpack");
+        var tags=List.of("节日","Stage");
+        var bytes=AnimationPackIO.checkExport("demo:stage","Stage","Alex","1.2","Show","介绍",tags,List.of(),templates,cover);
+        assertTrue(bytes>cover.bytes().length);
+        assertFalse(java.nio.file.Files.exists(output));
+        var manifest=AnimationPackIO.exportPack(output,"demo:stage","Stage","Alex","1.2","Show","介绍",tags,List.of(),templates,cover);
+        var inspected=AnimationPackIO.inspectPack(output);
+        assertEquals(manifest,inspected.manifest());
+        assertEquals(tags,manifest.tags());
+        assertEquals("介绍",manifest.description());
+        assertArrayEquals(java.nio.file.Files.readAllBytes(png),inspected.cover().bytes());
+        assertEquals(0xff563412,inspected.cover().thumbnail().color(0,0));
+        var store=GlobalAnimationPackStore.forDirectory(root.resolve("global"));
+        store.install(output,manifest,null,new AnimationAssetLibrary(),RENAME);
+        var slot=store.active("demo:stage");
+        assertEquals(16,store.cover(slot).width());
+        var motion=ActorPerformance.GREETING.bake("test:duplicate","Hello",HumanoidRig.DEFINITION,1,1);
+        assertThrows(java.io.IOException.class,()->write(output,"1",List.of(motion,motion),List.of()));
+        assertEquals(manifest,AnimationPackIO.inspectPack(output).manifest());
+        Files.write(png,java.util.Arrays.copyOf(cover.bytes(),cover.bytes().length-12));
+        assertThrows(java.io.IOException.class,()->PackCover.read(png));
+        Files.write(png,new byte[2*1024*1024+1]);
+        assertThrows(java.io.IOException.class,()->PackCover.read(png));
+        java.nio.file.Files.writeString(png,"not png");
+        assertThrows(java.io.IOException.class,()->PackCover.read(png));
+        javax.imageio.ImageIO.write(new java.awt.image.BufferedImage(2049,1,2),"png",png.toFile());
+        assertThrows(java.io.IOException.class,()->PackCover.read(png));
+    }
+
     @Test void reviewReservesOriginalIdsAndBothPoliciesMatchThePreview() throws Exception {
         var file=root.resolve("preview.dirpack");
         var a=ActorPerformance.GREETING.bake("local:wave","Wave",HumanoidRig.DEFINITION,1,1);
