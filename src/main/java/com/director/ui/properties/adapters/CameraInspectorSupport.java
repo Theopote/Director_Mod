@@ -409,55 +409,178 @@ final class CameraInspectorSupport {
             return new FovEditResult(false, false);
         }
         if (com.director.ui.properties.Card.begin(cardId,
-                com.director.i18n.CameraPropertyAdapterI18n.tr("gui.director.camera.fov_section"), true)) {
-            boolean customEnabled = clip.hasFovOverride();
-            var enabledBox = new imgui.type.ImBoolean(customEnabled);
-            com.director.ui.properties.PropertyRow.label(
-                    com.director.i18n.CameraPropertyAdapterI18n.tr("gui.director.camera.fov_override"));
-            if (imgui.ImGui.checkbox("##clip_fov_en_" + cardId, enabledBox)) {
-                if (enabledBox.get()) {
-                    float initial = 70.0f;
-                    var cur = TimelineCameraController.getInstance().getCurrentSample();
-                    if (cur != null && cur != com.director.timeline.playback.camera.CameraSample.EMPTY
-                            && Float.isFinite(cur.fov())) {
-                        initial = Math.clamp(cur.fov(), 5.0f, 170.0f);
-                    }
-                    clip.setFovOverride(initial);
-                } else {
-                    clip.setFovOverride(null);
+                com.director.i18n.CameraPropertyAdapterI18n.tr("gui.director.camera.projection_section"), true)) {
+            // 1. 投影类型切换（透视 / 正交），互不破坏各自参数
+            var projIdx = new imgui.type.ImInt(clip.isOrthographicProjection() ? 1 : 0);
+            String[] projLabels = {
+                    com.director.i18n.CameraPropertyAdapterI18n.tr("gui.director.camera.projection.perspective"),
+                    com.director.i18n.CameraPropertyAdapterI18n.tr("gui.director.camera.projection.orthographic")
+            };
+            com.director.ui.properties.PropertyRow.field(
+                    com.director.i18n.CameraPropertyAdapterI18n.tr("gui.director.camera.projection.type"));
+            if (imgui.ImGui.combo("##clip_proj_" + cardId, projIdx, projLabels)) {
+                var nextMode = projIdx.get() == 1
+                        ? com.director.timeline.model.camera.CameraProjectionMode.TRUE_ORTHO
+                        : com.director.timeline.model.camera.CameraProjectionMode.PERSPECTIVE;
+                if (nextMode != clip.getProjectionMode()) {
+                    clip.setProjectionMode(nextMode);
+                    editing = true;
+                    committed = true;
                 }
-                editing = true;
-                committed = true;
             }
 
-            if (clip.hasFovOverride()) {
-                float[] fovVal = {clip.getFovOverride()};
-                com.director.ui.properties.PropertyRow.field("FOV");
-                if (imgui.ImGui.dragFloat("##clip_fov_val_" + cardId, fovVal, 0.25f, 5.0f, 170.0f,
-                        "%.1f°", imgui.flag.ImGuiSliderFlags.AlwaysClamp)) {
-                    clip.setFovOverride(fovVal[0]);
+            if (clip.isOrthographicProjection()) {
+                // 2A. 正交模式：显示垂直视野高度 H (blocks) + 当前画幅世界范围 + 视角预设 + 适配对象
+                float[] vertH = { clip.getOrthoVerticalHeight() };
+                float speed = Math.max(0.5f, vertH[0] * 0.02f);
+                com.director.ui.properties.PropertyRow.field(
+                        com.director.i18n.CameraPropertyAdapterI18n.tr("gui.director.camera.ortho.vertical_height"));
+                if (imgui.ImGui.dragFloat("##clip_ortho_h_" + cardId, vertH, speed,
+                        com.director.client.camera.CameraProjectionMath.MIN_ORTHO_HALF_HEIGHT * 2.0f,
+                        com.director.client.camera.CameraProjectionMath.MAX_ORTHO_HALF_HEIGHT * 2.0f,
+                        "%.2f blocks", imgui.flag.ImGuiSliderFlags.AlwaysClamp)) {
+                    clip.setOrthoVerticalHeight(vertH[0]);
                     editing = true;
                 }
                 if (imgui.ImGui.isItemDeactivatedAfterEdit()) {
                     committed = true;
                 }
-                if (com.director.ui.properties.NumericFieldReset.apply(fovVal, 70.0f)) {
-                    clip.setFovOverride(fovVal[0]);
+                if (com.director.ui.properties.NumericFieldReset.apply(
+                        vertH, com.director.client.camera.CameraProjectionMath.DEFAULT_ORTHO_VERTICAL_HEIGHT)) {
+                    clip.setOrthoVerticalHeight(vertH[0]);
                     editing = true;
                     committed = true;
                 }
-                com.director.ui.properties.NumericFieldReset.tip("70.0°");
+                com.director.ui.properties.NumericFieldReset.tip("32.0 blocks");
 
+                TimelineTrack ownerTrack = findOwnerTrack(clip);
+                float aspect = (ownerTrack != null && ownerTrack.getCameraViewportProfile() != null)
+                        ? ownerTrack.getCameraViewportProfile().getAspectRatio()
+                        : (16.0f / 9.0f);
+                float worldH = clip.getOrthoVerticalHeight();
+                float worldW = worldH * com.director.client.camera.CameraProjectionMath.sanitizeAspect(aspect);
+                imgui.ImGui.textDisabled(String.format("%s: %.2f x %.2f blocks",
+                        com.director.i18n.CameraPropertyAdapterI18n.tr("gui.director.camera.ortho.world_extent"),
+                        worldW, worldH));
+
+                // 紧凑视角预设（仅修改朝向，不改位置/尺寸/路径；动态朝向模式下明确提示）
                 com.director.ui.theme.UITheme.spacingSmall();
-                float pickedPreset = renderFovPresetRow("clip_fov_p_" + cardId);
-                if (Float.isFinite(pickedPreset)) {
-                    clip.setFovOverride(pickedPreset);
-                    editing = true;
-                    committed = true;
+                String orientDisabledReason = orthoOrientationPresetDisabledReason(clip);
+                if (orientDisabledReason != null) {
+                    imgui.ImGui.textDisabled(orientDisabledReason);
+                } else {
+                    float avail = imgui.ImGui.getContentRegionAvailX();
+                    float sp = imgui.ImGui.getStyle().getItemSpacingX();
+                    float w3 = Math.max(44f, (avail - sp * 2f) / 3.0f);
+                    float w4 = Math.max(34f, (avail - sp * 3f) / 4.0f);
+                    com.director.timeline.model.camera.path.OrthoViewPreset picked = null;
+                    if (imgui.ImGui.button(com.director.i18n.CameraPropertyAdapterI18n.tr("gui.director.camera.ortho.preset.axonometric_sw") + "##p_iso_" + cardId, w3, 0))
+                        picked = com.director.timeline.model.camera.path.OrthoViewPreset.AXONOMETRIC_SW;
+                    imgui.ImGui.sameLine();
+                    if (imgui.ImGui.button(com.director.i18n.CameraPropertyAdapterI18n.tr("gui.director.camera.ortho.preset.top_45") + "##p_t45_" + cardId, w3, 0))
+                        picked = com.director.timeline.model.camera.path.OrthoViewPreset.TOP_45;
+                    imgui.ImGui.sameLine();
+                    if (imgui.ImGui.button(com.director.i18n.CameraPropertyAdapterI18n.tr("gui.director.camera.ortho.preset.plan") + "##p_top_" + cardId, w3, 0))
+                        picked = com.director.timeline.model.camera.path.OrthoViewPreset.PLAN_TOP;
+
+                    if (imgui.ImGui.button(com.director.i18n.CameraPropertyAdapterI18n.tr("gui.director.camera.ortho.preset.front") + "##p_f_" + cardId, w4, 0))
+                        picked = com.director.timeline.model.camera.path.OrthoViewPreset.ELEVATION_SOUTH;
+                    imgui.ImGui.sameLine();
+                    if (imgui.ImGui.button(com.director.i18n.CameraPropertyAdapterI18n.tr("gui.director.camera.ortho.preset.back") + "##p_b_" + cardId, w4, 0))
+                        picked = com.director.timeline.model.camera.path.OrthoViewPreset.ELEVATION_NORTH;
+                    imgui.ImGui.sameLine();
+                    if (imgui.ImGui.button(com.director.i18n.CameraPropertyAdapterI18n.tr("gui.director.camera.ortho.preset.left") + "##p_l_" + cardId, w4, 0))
+                        picked = com.director.timeline.model.camera.path.OrthoViewPreset.ELEVATION_WEST;
+                    imgui.ImGui.sameLine();
+                    if (imgui.ImGui.button(com.director.i18n.CameraPropertyAdapterI18n.tr("gui.director.camera.ortho.preset.right") + "##p_r_" + cardId, w4, 0))
+                        picked = com.director.timeline.model.camera.path.OrthoViewPreset.ELEVATION_EAST;
+
+                    if (picked != null && applyOrientationPresetToClip(clip, picked)) {
+                        editing = true;
+                        committed = true;
+                    }
+                }
+
+                // 自动构图：适配当前选中对象（容器 / 体素图形 / 演员 / 演员组 / 选区）
+                com.director.ui.theme.UITheme.spacingSmall();
+                var targetBoxOpt = resolveAutoFramingTargetBounds();
+                imgui.ImGui.beginDisabled(targetBoxOpt.isEmpty());
+                try {
+                    if (imgui.ImGui.button(
+                            com.director.i18n.CameraPropertyAdapterI18n.tr("gui.director.camera.ortho.fit_object") + "##fit_" + cardId,
+                            -1f, 0) && targetBoxOpt.isPresent()) {
+                        var sample = TimelineCameraController.getInstance().getCurrentSample();
+                        float yaw = sample != null ? sample.yaw() : 45.0f;
+                        float pitch = sample != null ? sample.pitch() : 35.26439f;
+                        float roll = sample != null ? sample.roll() : 0.0f;
+                        var fitOpt = com.director.client.camera.OrthoAutoFraming.computeFit(
+                                targetBoxOpt.get(), yaw, pitch, roll, aspect,
+                                com.director.client.camera.OrthoAutoFraming.DEFAULT_MARGIN_RATIO);
+                        if (fitOpt.isPresent()) {
+                            var fit = fitOpt.get();
+                            clip.setOrthoVerticalHeight(fit.orthoVerticalHeight());
+                            if (clip instanceof OrbitPathClip orbit) {
+                                orbit.setCenter(fit.targetCenter());
+                                orbit.setLookAt(fit.targetCenter());
+                            }
+                            editing = true;
+                            committed = true;
+                        }
+                    }
+                } finally {
+                    imgui.ImGui.endDisabled();
                 }
             } else {
-                imgui.ImGui.textDisabled(
-                        com.director.i18n.CameraPropertyAdapterI18n.tr("gui.director.camera.fov_inherit_hint"));
+                // 2B. 透视模式：仅显示原有 FOV 控制
+                boolean customEnabled = clip.hasFovOverride();
+                var enabledBox = new imgui.type.ImBoolean(customEnabled);
+                com.director.ui.properties.PropertyRow.label(
+                        com.director.i18n.CameraPropertyAdapterI18n.tr("gui.director.camera.fov_override"));
+                if (imgui.ImGui.checkbox("##clip_fov_en_" + cardId, enabledBox)) {
+                    if (enabledBox.get()) {
+                        float initial = 70.0f;
+                        var cur = TimelineCameraController.getInstance().getCurrentSample();
+                        if (cur != null && cur != com.director.timeline.playback.camera.CameraSample.EMPTY
+                                && Float.isFinite(cur.fov())) {
+                            initial = Math.clamp(cur.fov(), 5.0f, 170.0f);
+                        }
+                        clip.setFovOverride(initial);
+                    } else {
+                        clip.setFovOverride(null);
+                    }
+                    editing = true;
+                    committed = true;
+                }
+
+                if (clip.hasFovOverride()) {
+                    float[] fovVal = {clip.getFovOverride()};
+                    com.director.ui.properties.PropertyRow.field("FOV");
+                    if (imgui.ImGui.dragFloat("##clip_fov_val_" + cardId, fovVal, 0.25f, 5.0f, 170.0f,
+                            "%.1f°", imgui.flag.ImGuiSliderFlags.AlwaysClamp)) {
+                        clip.setFovOverride(fovVal[0]);
+                        editing = true;
+                    }
+                    if (imgui.ImGui.isItemDeactivatedAfterEdit()) {
+                        committed = true;
+                    }
+                    if (com.director.ui.properties.NumericFieldReset.apply(fovVal, 70.0f)) {
+                        clip.setFovOverride(fovVal[0]);
+                        editing = true;
+                        committed = true;
+                    }
+                    com.director.ui.properties.NumericFieldReset.tip("70.0°");
+
+                    com.director.ui.theme.UITheme.spacingSmall();
+                    float pickedPreset = renderFovPresetRow("clip_fov_p_" + cardId);
+                    if (Float.isFinite(pickedPreset)) {
+                        clip.setFovOverride(pickedPreset);
+                        editing = true;
+                        committed = true;
+                    }
+                } else {
+                    imgui.ImGui.textDisabled(
+                            com.director.i18n.CameraPropertyAdapterI18n.tr("gui.director.camera.fov_inherit_hint"));
+                }
             }
         }
         com.director.ui.properties.Card.end();
@@ -465,6 +588,114 @@ final class CameraInspectorSupport {
             TimelineCameraController.getInstance().onKeyframePreviewMoved();
         }
         return new FovEditResult(editing, committed);
+    }
+
+    /** 检查当前片段是否允许应用仅朝向视角预设（动态朝向模式明确给出禁用提示）。 */
+    static String orthoOrientationPresetDisabledReason(CameraPathClip clip) {
+        if (clip == null) return "";
+        if (clip.hasLookAtTarget()) {
+            return com.director.i18n.CameraPropertyAdapterI18n.tr("gui.director.camera.ortho.preset_disabled_dynamic");
+        }
+        if (clip instanceof CustomPathClip custom) {
+            if (custom.getOrientationMode() != CustomPathClip.OrientationMode.KEYFRAMED) {
+                return com.director.i18n.CameraPropertyAdapterI18n.tr("gui.director.camera.ortho.preset_disabled_dynamic");
+            }
+            if (custom.getKeyframes().isEmpty()) {
+                return com.director.i18n.CameraPropertyAdapterI18n.tr("gui.director.camera.ortho.preset_disabled_no_kf");
+            }
+            return null;
+        }
+        if (clip instanceof DollyPathClip || clip instanceof CranePathClip) {
+            return null;
+        }
+        return com.director.i18n.CameraPropertyAdapterI18n.tr("gui.director.camera.ortho.preset_disabled_dynamic");
+    }
+
+    /** 仅修改朝向数据（不改位置、正交尺寸、运动路径或片段时长）。 */
+    static boolean applyOrientationPresetToClip(CameraPathClip clip,
+                                                com.director.timeline.model.camera.path.OrthoViewPreset preset) {
+        if (clip == null || preset == null || orthoOrientationPresetDisabledReason(clip) != null) {
+            return false;
+        }
+        if (clip instanceof DollyPathClip dolly) {
+            dolly.setEntryYaw(preset.defaultYaw());
+            dolly.setEntryPitch(preset.defaultPitch());
+            return true;
+        }
+        if (clip instanceof CranePathClip crane) {
+            crane.setEntryYaw(preset.defaultYaw());
+            crane.setEntryPitch(preset.defaultPitch());
+            return true;
+        }
+        if (clip instanceof CustomPathClip custom && !custom.getKeyframes().isEmpty()) {
+            TimelineModel model = findModel();
+            float t = model != null ? model.getCurrentTime() : custom.getStartTime();
+            CameraKeyframe nearest = null;
+            float bestDiff = Float.MAX_VALUE;
+            for (CameraKeyframe kf : custom.getKeyframes()) {
+                if (kf == null) continue;
+                float d = Math.abs(kf.getTime() - t);
+                if (d < bestDiff) {
+                    bestDiff = d;
+                    nearest = kf;
+                }
+            }
+            if (nearest != null) {
+                var rot = nearest.getRotation();
+                float roll = rot != null ? rot.z : 0.0f;
+                nearest.setRotation(new org.joml.Vector3f(preset.defaultPitch(), preset.defaultYaw(), roll));
+                custom.onKeyframeChanged();
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** 复用已有对象包围盒（容器 / 体素图形 / 选区），禁止全场景方块扫描。 */
+    static java.util.Optional<net.minecraft.util.math.Box> resolveAutoFramingTargetBounds() {
+        java.util.List<net.minecraft.util.math.Box> boxes = new java.util.ArrayList<>();
+        try {
+            var container = DirectorServices.get().containers().getSelectedContainer();
+            if (container != null && container.getTotalBlockCount() > 0) {
+                var blocks = container.getBlocksView();
+                int minX = Integer.MAX_VALUE, minY = Integer.MAX_VALUE, minZ = Integer.MAX_VALUE;
+                int maxX = Integer.MIN_VALUE, maxY = Integer.MIN_VALUE, maxZ = Integer.MIN_VALUE;
+                for (var p : blocks) {
+                    if (p == null) continue;
+                    if (p.getX() < minX) minX = p.getX();
+                    if (p.getY() < minY) minY = p.getY();
+                    if (p.getZ() < minZ) minZ = p.getZ();
+                    if (p.getX() > maxX) maxX = p.getX();
+                    if (p.getY() > maxY) maxY = p.getY();
+                    if (p.getZ() > maxZ) maxZ = p.getZ();
+                }
+                if (minX <= maxX) {
+                    boxes.add(new net.minecraft.util.math.Box(minX, minY, minZ, maxX + 1.0, maxY + 1.0, maxZ + 1.0));
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        try {
+            var sel = DirectorServices.get().selection().getSelectionSet().asUnmodifiableSet();
+            if (sel != null && !sel.isEmpty()) {
+                int minX = Integer.MAX_VALUE, minY = Integer.MAX_VALUE, minZ = Integer.MAX_VALUE;
+                int maxX = Integer.MIN_VALUE, maxY = Integer.MIN_VALUE, maxZ = Integer.MIN_VALUE;
+                for (var p : sel) {
+                    if (p == null) continue;
+                    if (p.getX() < minX) minX = p.getX();
+                    if (p.getY() < minY) minY = p.getY();
+                    if (p.getZ() < minZ) minZ = p.getZ();
+                    if (p.getX() > maxX) maxX = p.getX();
+                    if (p.getY() > maxY) maxY = p.getY();
+                    if (p.getZ() > maxZ) maxZ = p.getZ();
+                }
+                if (minX <= maxX) {
+                    boxes.add(new net.minecraft.util.math.Box(minX, minY, minZ, maxX + 1.0, maxY + 1.0, maxZ + 1.0));
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return com.director.client.camera.OrthoAutoFraming.mergeBounds(boxes);
     }
 
     /**
@@ -581,11 +812,14 @@ final class CameraInspectorSupport {
         private final UUID lookAtGroupId;
         private final boolean followActorMovement;
         private final Float fovOverride;
+        private final com.director.timeline.model.camera.CameraProjectionMode projectionMode;
+        private final float orthoHalfHeight;
         private final CameraKeyframe.TimeEasing motionEasing;
         private final boolean keepLevelHorizon;
 
         // Custom
         private Map<UUID, Float> customKeyframeTimes;
+        private Map<UUID, float[]> customKeyframeRotations;
         private CustomPathClip.SpeedMode customSpeedMode;
         private CustomPathClip.OrientationMode customOrientationMode;
         private CustomPathClip.HorizonMode customHorizonMode;
@@ -659,6 +893,8 @@ final class CameraInspectorSupport {
             this.lookAtGroupId = clip.getLookAtGroupId();
             this.followActorMovement = clip.isFollowActorMovement();
             this.fovOverride = clip.getFovOverride();
+            this.projectionMode = clip.getProjectionMode();
+            this.orthoHalfHeight = clip.getOrthoHalfHeight();
             this.motionEasing = clip.getMotionEasing();
             this.keepLevelHorizon = clip.isKeepLevelHorizon();
 
@@ -670,9 +906,13 @@ final class CameraInspectorSupport {
                 this.customLookAtPosition = custom.getLookAtPosition();
                 this.customLookAtTargetHeightOffset = custom.getLookAtTargetHeightOffset();
                 this.customKeyframeTimes = new HashMap<>();
+                this.customKeyframeRotations = new HashMap<>();
                 for (CameraKeyframe kf : custom.getKeyframes()) {
                     if (kf != null && kf.getId() != null) {
                         this.customKeyframeTimes.put(kf.getId(), kf.getTime());
+                        var rot = kf.getRotation();
+                        this.customKeyframeRotations.put(kf.getId(),
+                                rot != null ? new float[] { rot.x, rot.y, rot.z } : new float[] { 0f, 0f, 0f });
                     }
                 }
             } else if (clip instanceof OrbitPathClip o) {
@@ -744,6 +984,8 @@ final class CameraInspectorSupport {
             else if (lookAtActorId == null) clip.setLookAtGroupId(null);
             clip.setFollowActorMovement(followActorMovement);
             clip.setFovOverride(fovOverride);
+            clip.setProjectionMode(projectionMode);
+            clip.setOrthoHalfHeight(orthoHalfHeight);
             clip.setMotionEasing(motionEasing);
             clip.setKeepLevelHorizon(keepLevelHorizon);
 
@@ -764,6 +1006,11 @@ final class CameraInspectorSupport {
                     for (CameraKeyframe kf : custom.getKeyframes()) {
                         if (kf != null && kf.getId() != null && customKeyframeTimes.containsKey(kf.getId())) {
                             kf.setTime(customKeyframeTimes.get(kf.getId()));
+                        }
+                        if (kf != null && kf.getId() != null && customKeyframeRotations != null
+                                && customKeyframeRotations.containsKey(kf.getId())) {
+                            float[] rot = customKeyframeRotations.get(kf.getId());
+                            kf.setRotation(new org.joml.Vector3f(rot[0], rot[1], rot[2]));
                         }
                     }
                 }

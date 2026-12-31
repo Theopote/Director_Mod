@@ -14,6 +14,8 @@ import net.minecraft.util.math.Vec3d;
 public enum OrthoViewPreset {
     /** 平面图（俯视 -Y，屏幕上方为正北 -Z） */
     PLAN_TOP(0.0f, 89.9f, "plan"),
+    /** 45° 俯视（适合城市规划与施工演示） */
+    TOP_45(45.0f, 45.0f, "top_45"),
     /** 北立面（从北向南看 +Z） */
     ELEVATION_NORTH(0.0f, 0.0f, "elevation_north"),
     /** 南立面（从南向北看 -Z） */

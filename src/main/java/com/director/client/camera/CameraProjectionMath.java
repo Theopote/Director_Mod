@@ -1,6 +1,8 @@
 package com.director.client.camera;
 
+import net.minecraft.util.math.Vec3d;
 import org.joml.Matrix4f;
+import org.joml.Quaternionf;
 import org.joml.Vector3f;
 import org.joml.Vector4f;
 
@@ -115,5 +117,64 @@ public final class CameraProjectionMath {
         Vector4f view = new Vector4f(ndcX, ndcY, ndcZ, 1.0f).mul(inv);
         float invW = Math.abs(view.w) > 1e-7f ? (1.0f / view.w) : 1.0f;
         return new Vector3f(view.x * invW, view.y * invW, view.z * invW);
+    }
+
+    /** World-space picking ray. */
+    public record PickRay(Vec3d origin, Vec3d direction) {}
+
+    /**
+     * Compute a world-space picking ray from NDC coordinates ({@code ndcX, ndcY in [-1, 1]}).
+     *
+     * <p>In perspective mode all rays share {@code cameraPos} as origin and diverge by screen position.
+     * In true orthographic mode all rays share the same parallel forward direction while each screen
+     * coordinate shifts its world-space ray origin along the camera's near plane.</p>
+     */
+    public static PickRay computePickRay(
+            Vec3d cameraPos,
+            Quaternionf cameraRotation,
+            Matrix4f projection,
+            float ndcX,
+            float ndcY,
+            boolean orthographic) {
+        Vec3d safeCamPos = cameraPos != null ? cameraPos : Vec3d.ZERO;
+        Quaternionf q = cameraRotation != null ? cameraRotation : new Quaternionf();
+        Matrix4f invProj = new Matrix4f(projection).invert();
+
+        Vector4f nearClip = new Vector4f(ndcX, ndcY, -1.0f, 1.0f).mul(invProj);
+        Vector4f farClip = new Vector4f(ndcX, ndcY, 1.0f, 1.0f).mul(invProj);
+        if (Math.abs(nearClip.w) > 1e-7f) nearClip.div(nearClip.w);
+        if (Math.abs(farClip.w) > 1e-7f) farClip.div(farClip.w);
+
+        Vec3d viewDir = new Vec3d(
+                farClip.x - nearClip.x,
+                farClip.y - nearClip.y,
+                farClip.z - nearClip.z).normalize();
+        Vec3d worldDir = rotateByQuaternion(q, viewDir).normalize();
+
+        if (!orthographic) {
+            return new PickRay(safeCamPos, worldDir);
+        }
+        // True orthographic: ray starts on the near plane at the unprojected screen offset
+        Vec3d nearOffsetWorld = rotateByQuaternion(q, new Vec3d(nearClip.x, nearClip.y, nearClip.z));
+        return new PickRay(safeCamPos.add(nearOffsetWorld), worldDir);
+    }
+
+    /** Check whether a screen/framebuffer point lies inside the active viewport rectangle (excluding letterbox bars). */
+    public static boolean isInsideActiveViewport(double x, double y, float innerX, float innerY, float innerW, float innerH) {
+        return x >= innerX && x <= (innerX + innerW) && y >= innerY && y <= (innerY + innerH);
+    }
+
+    private static Vec3d rotateByQuaternion(Quaternionf q, Vec3d v) {
+        float x = (float) v.x;
+        float y = (float) v.y;
+        float z = (float) v.z;
+        float qx = q.x, qy = q.y, qz = q.z, qw = q.w;
+        float cx1 = qy * z - qz * y;
+        float cy1 = qz * x - qx * z;
+        float cz1 = qx * y - qy * x;
+        float rx = x + 2.0f * (qy * cz1 - qz * cy1 + qw * cx1);
+        float ry = y + 2.0f * (qz * cx1 - qx * cz1 + qw * cy1);
+        float rz = z + 2.0f * (qx * cy1 - qy * cx1 + qw * cz1);
+        return new Vec3d(rx, ry, rz);
     }
 }

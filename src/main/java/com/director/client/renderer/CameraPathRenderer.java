@@ -72,6 +72,81 @@ public final class CameraPathRenderer {
             Vec3d bottomLeft,
             Vec3d topApex) {}
 
+    /** Phase 2.12-B: 正交相机矩形世界空间辅助体（近框 + 远框 + 平行棱线 + 投影方向箭头，显示深度与 Far Plane 解耦）。 */
+    public record OrthoHelperGeometry(
+            Vec3d nearTL, Vec3d nearTR, Vec3d nearBR, Vec3d nearBL,
+            Vec3d farTL, Vec3d farTR, Vec3d farBR, Vec3d farBL,
+            Vec3d topApex, Vec3d centerStart, Vec3d centerEnd) {}
+
+    public static OrthoHelperGeometry computeOrthoHelperCorners(
+            Vec3d origin, float yawDeg, float pitchDeg, float rollDeg,
+            float orthoHalfHeight, float aspect, double helperDepth) {
+        double d = Math.clamp(Double.isFinite(helperDepth) ? helperDepth : 16.0, 2.0, 64.0);
+        double halfH = com.director.client.camera.CameraProjectionMath.sanitizeHalfHeight(orthoHalfHeight);
+        double safeAspect = com.director.client.camera.CameraProjectionMath.sanitizeAspect(aspect);
+        double halfW = halfH * safeAspect;
+
+        double yawRad = Math.toRadians(Float.isFinite(yawDeg) ? yawDeg : 0f);
+        double pitchRad = Math.toRadians(Float.isFinite(pitchDeg) ? Math.clamp(pitchDeg, -89.9f, 89.9f) : 0f);
+        double rollRad = Math.toRadians(Float.isFinite(rollDeg) ? rollDeg : 0f);
+
+        Vec3d forward = new Vec3d(
+                -Math.sin(yawRad) * Math.cos(pitchRad),
+                -Math.sin(pitchRad),
+                Math.cos(yawRad) * Math.cos(pitchRad)).normalize();
+        Vec3d right0 = new Vec3d(-Math.cos(yawRad), 0.0, -Math.sin(yawRad)).normalize();
+        Vec3d up0 = right0.crossProduct(forward).normalize();
+
+        double cosR = Math.cos(rollRad);
+        double sinR = Math.sin(rollRad);
+        Vec3d right = right0.multiply(cosR).add(up0.multiply(sinR));
+        Vec3d up = up0.multiply(cosR).subtract(right0.multiply(sinR));
+
+        Vec3d nTL = origin.subtract(right.multiply(halfW)).add(up.multiply(halfH));
+        Vec3d nTR = origin.add(right.multiply(halfW)).add(up.multiply(halfH));
+        Vec3d nBR = origin.add(right.multiply(halfW)).subtract(up.multiply(halfH));
+        Vec3d nBL = origin.subtract(right.multiply(halfW)).subtract(up.multiply(halfH));
+
+        Vec3d farCenter = origin.add(forward.multiply(d));
+        Vec3d fTL = farCenter.subtract(right.multiply(halfW)).add(up.multiply(halfH));
+        Vec3d fTR = farCenter.add(right.multiply(halfW)).add(up.multiply(halfH));
+        Vec3d fBR = farCenter.add(right.multiply(halfW)).subtract(up.multiply(halfH));
+        Vec3d fBL = farCenter.subtract(right.multiply(halfW)).subtract(up.multiply(halfH));
+        Vec3d apex = origin.add(up.multiply(halfH * 1.12));
+
+        return new OrthoHelperGeometry(nTL, nTR, nBR, nBL, fTL, fTR, fBR, fBL, apex, origin, farCenter);
+    }
+
+    private void renderOrthoCameraHelper(
+            VertexConsumerProvider consumers, Matrix4f matrix, Vec3d cameraPos,
+            Vec3d worldOrigin, float yawDeg, float pitchDeg, float rollDeg,
+            float orthoHalfHeight, float r, float g, float b, float a) {
+        if (!showCameraFrustum) return;
+        if (worldOrigin.squaredDistanceTo(cameraPos) < 0.12) return;
+        double helperDepth = Math.clamp(orthoHalfHeight * 1.8, 6.0, 40.0);
+        OrthoHelperGeometry og = computeOrthoHelperCorners(
+                worldOrigin.subtract(cameraPos), yawDeg, pitchDeg, rollDeg,
+                orthoHalfHeight, activeTrackAspectRatio(), helperDepth);
+        VertexConsumer vc = consumers.getBuffer(RenderLayers.getGizmoLinesVisible());
+        emitLine(vc, matrix, og.nearTL(), og.nearTR(), r, g, b, a);
+        emitLine(vc, matrix, og.nearTR(), og.nearBR(), r, g, b, a);
+        emitLine(vc, matrix, og.nearBR(), og.nearBL(), r, g, b, a);
+        emitLine(vc, matrix, og.nearBL(), og.nearTL(), r, g, b, a);
+        float fa = a * 0.65f;
+        emitLine(vc, matrix, og.farTL(), og.farTR(), r, g, b, fa);
+        emitLine(vc, matrix, og.farTR(), og.farBR(), r, g, b, fa);
+        emitLine(vc, matrix, og.farBR(), og.farBL(), r, g, b, fa);
+        emitLine(vc, matrix, og.farBL(), og.farTL(), r, g, b, fa);
+        float ea = a * 0.78f;
+        emitLine(vc, matrix, og.nearTL(), og.farTL(), r, g, b, ea);
+        emitLine(vc, matrix, og.nearTR(), og.farTR(), r, g, b, ea);
+        emitLine(vc, matrix, og.nearBR(), og.farBR(), r, g, b, ea);
+        emitLine(vc, matrix, og.nearBL(), og.farBL(), r, g, b, ea);
+        emitLine(vc, matrix, og.nearTL(), og.topApex(), r, g, b, a * 0.9f);
+        emitLine(vc, matrix, og.nearTR(), og.topApex(), r, g, b, a * 0.9f);
+        emitLine(vc, matrix, og.centerStart(), og.centerEnd(), r, g, b, a * 0.7f);
+    }
+
     public void setShowCameraFrustum(boolean show) {
         this.showCameraFrustum = show;
     }
@@ -767,9 +842,15 @@ public final class CameraPathRenderer {
         if (showDirectionArrow) {
             renderDirectionArrow(consumers, matrix, x, y, z, sample.yaw(), sample.pitch());
         }
-        renderCameraFrustum(consumers, matrix, cameraPos,
-                sample.position(), sample.yaw(), sample.pitch(), sample.roll(), sample.fov(),
-                1.0, 0.25f, 0.95f, 0.80f, 0.90f);
+        if (sample.hasValidOrthographic()) {
+            renderOrthoCameraHelper(consumers, matrix, cameraPos,
+                    sample.position(), sample.yaw(), sample.pitch(), sample.roll(), sample.orthoHalfHeight(),
+                    0.30f, 0.78f, 1.0f, 0.90f);
+        } else {
+            renderCameraFrustum(consumers, matrix, cameraPos,
+                    sample.position(), sample.yaw(), sample.pitch(), sample.roll(), sample.fov(),
+                    1.0, 0.25f, 0.95f, 0.80f, 0.90f);
+        }
     }
 
     private Optional<CameraSample> resolveCurrentRenderSample(
@@ -822,9 +903,15 @@ public final class CameraPathRenderer {
         if (opt.isPresent()) {
             CameraSample s = opt.get();
             if (s != null && s != CameraSample.EMPTY && s.position() != null) {
-                renderCameraFrustum(consumers, matrix, cameraPos,
-                        s.position(), s.yaw(), s.pitch(), s.roll(), s.fov(),
-                        0.95, 1.0f, 0.84f, 0.25f, 0.92f);
+                if (s.hasValidOrthographic()) {
+                    renderOrthoCameraHelper(consumers, matrix, cameraPos,
+                            s.position(), s.yaw(), s.pitch(), s.roll(), s.orthoHalfHeight(),
+                            1.0f, 0.84f, 0.25f, 0.92f);
+                } else {
+                    renderCameraFrustum(consumers, matrix, cameraPos,
+                            s.position(), s.yaw(), s.pitch(), s.roll(), s.fov(),
+                            0.95, 1.0f, 0.84f, 0.25f, 0.92f);
+                }
                 return;
             }
         }
@@ -841,10 +928,16 @@ public final class CameraPathRenderer {
             yaw = (float) Math.toDegrees(Math.atan2(-dir.x, dir.z));
             pitch = (float) Math.toDegrees(Math.asin(clampedY));
         }
-        float fov = selected.hasFovOverride() ? selected.getFovOverride() : 70.0f;
-        renderCameraFrustum(consumers, matrix, cameraPos,
-                pos, yaw, pitch, 0f, fov,
-                0.95, 1.0f, 0.84f, 0.25f, 0.92f);
+        if (selected.isOrthographicProjection()) {
+            renderOrthoCameraHelper(consumers, matrix, cameraPos,
+                    pos, yaw, pitch, 0f, selected.getOrthoHalfHeight(),
+                    1.0f, 0.84f, 0.25f, 0.92f);
+        } else {
+            float fov = selected.hasFovOverride() ? selected.getFovOverride() : 70.0f;
+            renderCameraFrustum(consumers, matrix, cameraPos,
+                    pos, yaw, pitch, 0f, fov,
+                    0.95, 1.0f, 0.84f, 0.25f, 0.92f);
+        }
     }
 
     private void renderCrossPoint(VertexConsumerProvider consumers,

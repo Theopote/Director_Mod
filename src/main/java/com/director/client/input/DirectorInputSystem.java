@@ -122,51 +122,23 @@ public final class DirectorInputSystem {
         // 这里无法访问 matrices，因此改为使用相机位置作为原点并通过 near/far 反投影视线来构造方向
         // 后续我们用 inv(proj * modelView) 需要在调用方提供 matrices；此处简化为以相机为原点，用 near/far 反投影自投影空间构造方向
 
-        // 6. 计算 inv(proj) 近似反投影到视空间，再由相机姿态转世界
-        Matrix4f invProj = new Matrix4f(projMatrix).invert();
-
-        // 7. 反投影计算（Unproject）
-        // 将NDC坐标转换为世界坐标
-        // z=1 代表远裁剪平面上的点，用于计算方向向量
-        // 注意：ndcY已经在计算时翻转过了（屏幕Y向下，NDC Y向上），所以这里不需要再取负号
-        Vector4f nearClip = new Vector4f((float)ndcX, (float)ndcY, -1.0f, 1.0f).mul(invProj);
-        Vector4f farClip  = new Vector4f((float)ndcX, (float)ndcY,  1.0f, 1.0f).mul(invProj);
-
-        // 8. 透视除法
-        // 将齐次坐标转换为3D坐标
-        if (nearClip.w != 0.0f) nearClip.div(nearClip.w);
-        if (farClip.w  != 0.0f)  farClip.div(farClip.w);
-
-        // 9. 计算射线方向
-        // 将视空间方向旋转到世界方向
-        // 视空间射线方向（从 near 指向 far）
-        Vec3d viewDir = new Vec3d(farClip.x - nearClip.x, farClip.y - nearClip.y, farClip.z - nearClip.z).normalize();
-        // 使用相机四元数将视空间方向旋转到世界
-        var q = camera.getRotation();
-        // q * v * q^{-1}
-        float x = (float) viewDir.x;
-        float y = (float) viewDir.y;
-        float z = (float) viewDir.z;
-        // 将方向用四元数旋转（展开计算以避免依赖额外库）
-        float qx = q.x;
-        float qy = q.y;
-        float qz = q.z;
-        float qw = q.w;
-        // v' = v + 2*cross(q.xyz, cross(q.xyz, v) + qw*v)
-        float cx1 = qy * z - qz * y;
-        float cy1 = qz * x - qx * z;
-        float cz1 = qx * y - qy * x;
-        float rx = x + 2.0f * (qy * cz1 - qz * cy1 + qw * cx1);
-        float ry = y + 2.0f * (qz * cx1 - qx * cz1 + qw * cy1);
-        float rz = z + 2.0f * (qx * cy1 - qy * cx1 + qw * cz1);
-        Vec3d rayDir = new Vec3d(rx, ry, rz).normalize();
+        // 6-9. 使用统一投影射线计算（透视共享相机原点，正交按近平面屏幕偏移平行发射，并拦截黑边外点击）
+        var override = com.director.client.camera.CameraRenderOverride.get();
+        boolean isOrtho = override.isTimelineOwner() && override.sample() != null && override.sample().hasValidOrthographic();
+        if (isOutsideLetterboxViewport(mouseX, mouseY, fbw, fbh)) {
+            return null;
+        }
+        var pickRay = com.director.client.camera.CameraProjectionMath.computePickRay(
+                cameraPos, camera.getRotation(), projMatrix, (float) ndcX, (float) ndcY, isOrtho);
+        Vec3d rayOrigin = pickRay.origin();
+        Vec3d rayDir = pickRay.direction();
 
         // 10. 执行光线追踪
         double maxDistance = getMaxRaycastDistance();
-        Vec3d endPos = cameraPos.add(rayDir.multiply(maxDistance));
+        Vec3d endPos = rayOrigin.add(rayDir.multiply(maxDistance));
         
         BlockHitResult result = MC.world.raycast(new RaycastContext(
-                cameraPos,
+                rayOrigin,
                 endPos,
                 RaycastContext.ShapeType.OUTLINE,
                 RaycastContext.FluidHandling.NONE,
@@ -233,32 +205,36 @@ public final class DirectorInputSystem {
             fov = (float) MC.options.getFov().getValue();
         }
         Matrix4f projMatrix = new Matrix4f(gr.getBasicProjectionMatrix(fov));
-        Matrix4f invProj = new Matrix4f(projMatrix).invert();
+        var override = com.director.client.camera.CameraRenderOverride.get();
+        boolean isOrtho = override.isTimelineOwner() && override.sample() != null && override.sample().hasValidOrthographic();
+        if (isOutsideLetterboxViewport(mouseX, mouseY, fbw, fbh)) {
+            return null;
+        }
+        var pickRay = com.director.client.camera.CameraProjectionMath.computePickRay(
+                cameraPos, camera.getRotation(), projMatrix, (float) ndcX, (float) ndcY, isOrtho);
+        return new ImGuiRay(pickRay.origin(), pickRay.direction());
+    }
 
-        Vector4f nearClip = new Vector4f((float) ndcX, (float) ndcY, -1.0f, 1.0f).mul(invProj);
-        Vector4f farClip = new Vector4f((float) ndcX, (float) ndcY, 1.0f, 1.0f).mul(invProj);
-
-        if (nearClip.w != 0.0f) nearClip.div(nearClip.w);
-        if (farClip.w != 0.0f) farClip.div(farClip.w);
-
-        Vec3d viewDir = new Vec3d(farClip.x - nearClip.x, farClip.y - nearClip.y, farClip.z - nearClip.z).normalize();
-        var q = camera.getRotation();
-        float x = (float) viewDir.x;
-        float y = (float) viewDir.y;
-        float z = (float) viewDir.z;
-        float qx = q.x;
-        float qy = q.y;
-        float qz = q.z;
-        float qw = q.w;
-        float cx1 = qy * z - qz * y;
-        float cy1 = qz * x - qx * z;
-        float cz1 = qx * y - qy * x;
-        float rx = x + 2.0f * (qy * cz1 - qz * cy1 + qw * cx1);
-        float ry = y + 2.0f * (qz * cx1 - qx * cz1 + qw * cy1);
-        float rz = z + 2.0f * (qx * cy1 - qy * cx1 + qw * cz1);
-
-        Vec3d rayDir = new Vec3d(rx, ry, rz).normalize();
-        return new ImGuiRay(cameraPos, rayDir);
+    /**
+     * 处于时间线摄像机预览且启用了 FIT Letterbox 黑边遮罩时，拦截黑边外的点击，防止误拾取世界对象。
+     */
+    private static boolean isOutsideLetterboxViewport(double fbX, double fbY, int fbw, int fbh) {
+        var override = com.director.client.camera.CameraRenderOverride.get();
+        if (!override.isTimelineOwner()) {
+            return false;
+        }
+        var activeTrack = com.director.timeline.playback.camera.TimelineCameraController.getInstance().getActiveCameraTrack();
+        if (activeTrack == null) {
+            return false;
+        }
+        var profile = activeTrack.getCameraViewportProfile();
+        if (profile == null || !profile.isShowLetterboxMask()
+                || profile.getPreviewScalePolicy() != com.director.timeline.model.camera.CameraViewportProfile.PreviewScalePolicy.FIT) {
+            return false;
+        }
+        var rect = com.director.timeline.model.camera.ViewportMath.computeFit(0, 0, fbw, fbh, profile.getAspectRatio());
+        return !com.director.client.camera.CameraProjectionMath.isInsideActiveViewport(
+                fbX, fbY, rect.innerX, rect.innerY, rect.innerW, rect.innerH);
     }
 
     public record FramebufferPoint(double x, double y) {}
