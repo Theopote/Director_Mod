@@ -386,6 +386,107 @@ class SoloStagingTest {
         assertNull(EnsembleAvoidance.suggest(fix.template(),after,90));
     }
 
+    private EnsembleTemplate.Role walkingRole(String name,float dx,float dz) {
+        var recipe=new ActorPerformance.Recipe(ActorPerformance.GREETING,1,1,false,0,0,0,
+                List.of(Step.move(new Destination(true,dx,0,dz,true),2,.2f),new Step("nod")));
+        return new EnsembleTemplate.Role(name,recipe,1,0,-1);
+    }
+
+    private List<CrowdTraffic.Reservation> reservations(EnsembleTemplate template,List<TimelineTrack> tracks) {
+        return EnsembleUpdate.inspect(model,template,tracks,0,null).stream()
+                .map(c->EnsembleGround.path(c.mark(),c.paths(),new ActorCollisionDimensions(.6,1.8))).toList();
+    }
+
+    @Test void independentCrossingsAreSolvedTogether() {
+        var tracks=new java.util.ArrayList<>(List.of(first,second));
+        for (var name:List.of("C","D")) {
+            var track=new TimelineTrack(name,TrackType.ACTOR);
+            track.getOrCreateActorTrackPayload().setActorRef(ActorRef.of(actors.createActor(name,ActorType.PLAYER)));
+            model.addTrack(track);
+            add(track,new EntitySpawnClip("Spawn",0,12));
+            tracks.add(track);
+        }
+        var formation=new EnsembleTemplate.Formation(EnsembleTemplate.Shape.CUSTOM,2,0,false,List.of(
+                new EnsembleTemplate.Offset(0,0,0),new EnsembleTemplate.Offset(2,-2,0),
+                new EnsembleTemplate.Offset(10,0,0),new EnsembleTemplate.Offset(12,-2,0)),null);
+        var template=new EnsembleTemplate(List.of(walkingRole("A",4,0),walkingRole("B",0,4),
+                walkingRole("C",4,0),walkingRole("D",0,4)),formation);
+        var paths=reservations(template,tracks);
+        assertEquals(2,EnsembleAvoidance.conflicts(paths).size());
+        var fix=EnsembleAvoidance.suggest(template,paths,0);
+        assertEquals(2,fix.changes().size());
+        assertEquals(formation,fix.template().formation());
+        EnsembleGround.checkCast(reservations(fix.template(),tracks));
+        assertFalse(history.undo());
+    }
+
+    @Test void fixedTimingDetourSurvivesTemplateAndTimelineRoundTrip(@org.junit.jupiter.api.io.TempDir java.nio.file.Path root) throws Exception {
+        var tracks=List.of(first,second);
+        var template=new EnsembleTemplate(List.of(walkingRole("A",4,0),walkingRole("B",-4,0)),
+                new EnsembleTemplate.Formation(EnsembleTemplate.Shape.LINE,4,0,false));
+        var fix=EnsembleAvoidance.options(template,reservations(template,tracks),0,true).getFirst();
+        var file=root.resolve("detour.dirpack");
+        var item=new com.director.actor.animation.pack.PerformanceTemplate("Pass",fix.template().encode());
+        AnimationPackIO.exportPack(file,"demo:detour","Detour","Director","1.0.0","","",List.of(),List.of(),List.of(item));
+        var pack=AnimationPackIO.importPack(file,library,AnimationPackIO.ConflictPolicy.RENAME);
+        var copy=EnsembleTemplate.decode(pack.manifest().templates().getFirst().code());
+        assertEquals(fix.template(),copy);
+        assertEquals(template.formation(),copy.formation());
+        assertEquals(0,copy.roles().getLast().delay());
+        assertEquals(template.roles().getLast().end(),copy.roles().getLast().end());
+        EnsembleGround.checkCast(reservations(copy,tracks));
+        var preview=new EnsembleRehearsal(model,new EnsembleRehearsal.Custom(copy,tracks),()->0L);
+        preview.seek(1,true);
+        var sampler=new EntityClipSampler(second.getActorTrackPayload());
+        var halfway=preview.sample(model).sample(second,sampler,1).position;
+        assertTrue(Math.abs(halfway.z)>.6f);
+        EnsemblePanel.insert(model,library,copy,tracks,0);
+        model.selectItem(inserted().getTimelineClip(),false);
+        assertEquals(copy,EnsembleDraft.selected(model,library).template());
+        assertEquals(halfway,sampler.sampleSnapshot(1).position);
+        assertEquals(0,sampler.sampleSnapshot(2).position.x,.001f);
+        assertTrue(history.undo());
+    }
+
+    @Test void repeatedBendKeepsEndpointsAndUsesFinalTangentForNextTurn() {
+        var recipe=new ActorPerformance.Recipe(ActorPerformance.GREETING,1,2,false,0,0,0,List.of(
+                Step.move(new Destination(true,4,0,0,true),2,.2f),new Step("nod")));
+        var template=new EnsembleTemplate(List.of(new EnsembleTemplate.Role("Walk",recipe,1,0,-1),
+                walkingRole("B",2,0)));
+        var candidate=EnsembleAvoidance.blocked(template,0,1).getFirst().template();
+        var moved=candidate.roles().getFirst().recipe();
+        var payload=first.getActorTrackPayload();
+        var routes=SequenceRoutes.build(payload,SoloStaging.plan(payload,0,moved.duration(),1,PLAYHEAD),moved);
+        assertEquals(2,routes.size());
+        assertEquals(1,routes.getFirst().points().get(1).z);
+        assertEquals(1,routes.getLast().points().get(1).z);
+        assertEquals(8,routes.getLast().to().x);
+        heading((float)Math.toDegrees(Math.atan2(-2,-1)),routes.getLast().entryYaw());
+        assertEquals(recipe.duration(),moved.duration());
+        assertThrows(IllegalArgumentException.class,()->new Destination(true,2,0,0,true,.2f,true,9f));
+        assertThrows(IllegalArgumentException.class,()->SequenceRoutes.polyline(new Vector3f(),new Vector3f(0,1,0),1));
+    }
+
+    @Test void blockedGroundStepCanDetourAroundSolidWall() {
+        var ground=terrain(1.8,new Box(-2,63,-10,8,64,10),new Box(1.5,64,-.5,2.5,68,.5));
+        var blocked=assertThrows(SequenceTerrain.Blocked.class,()->projectWalk(ground));
+        var template=new EnsembleTemplate(List.of(new EnsembleTemplate.Role("Walk",groundWalk(),1,0,-1),
+                walkingRole("B",2,0)));
+        var track=first.getActorTrackPayload();
+        for (var fix:EnsembleAvoidance.blocked(template,0,blocked.completed.size())) {
+            var recipe=fix.template().roles().getFirst().recipe();
+            try {
+                var routes=SequenceRoutes.build(track,SoloStaging.plan(track,1,recipe.duration(),1,PLAYHEAD),recipe,ground);
+                assertEquals(4,routes.getFirst().to().x,.001);
+                assertEquals(0,routes.getFirst().to().z,.001);
+                assertTrue(routes.getFirst().points().stream().anyMatch(p->Math.abs(p.z)>.8));
+                assertEquals(3,routes.getFirst().end());
+                return;
+            } catch (SequenceTerrain.Blocked ignored) { }
+        }
+        fail("Expected an open route around the wall");
+    }
+
     @Test void ensembleRejectsDuplicatesAndRollsBackLateFailure() {
         var template=EnsemblePanel.example(k->k);
         assertThrows(IllegalArgumentException.class,()->EnsemblePanel.insert(model,library,template,List.of(first,first),0));

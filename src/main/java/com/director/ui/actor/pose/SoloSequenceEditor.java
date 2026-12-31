@@ -29,7 +29,7 @@ final class SoloSequenceEditor {
     static Step atPoint(Step old,Vec3d point) {
         var d=old.destination();
         return Step.move(new ActorPerformance.Destination(false,(float)point.x,(float)point.y,(float)point.z,
-                d.faceTravel(),d.turnSeconds(),d.ground()),old.hold(),old.transition());
+                d.faceTravel(),d.turnSeconds(),d.ground(),d.bend()),old.hold(),old.transition());
     }
 
     void cancelPick() {
@@ -261,10 +261,11 @@ final class SoloSequenceEditor {
             if (ground.get()) ImGui.textWrapped(text("ground_hint"));
             ImGui.checkbox(text("face"),facing);
             float turn=facing.get()?slider("turn",d.turnSeconds(),0,2,"%.2f s"):d.turnSeconds();
+            float lateral=slider("bend",d.lateral(),-8,8,"%.2f");
             float seconds=slider("travel_time",old.hold(),.2f,10,"%.2f s");
             if (java.util.Arrays.stream(new double[]{xyz[0],xyz[1],xyz[2]}).allMatch(v->Math.abs(v)<=30000000))
                 steps.set(current,Step.move(new ActorPerformance.Destination(relative.get(),xyz[0],xyz[1],xyz[2],
-                        facing.get(),turn,ground.get()),seconds,transition));
+                        facing.get(),turn,ground.get(),lateral),seconds,transition));
             pickControls(steps.get(current));
             return;
         }

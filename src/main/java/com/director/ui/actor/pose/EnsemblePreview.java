@@ -22,6 +22,9 @@ final class EnsemblePreview {
     private List<CrowdTraffic.Reservation> cast=List.of();
     private List<EnsembleAvoidance.Conflict> hits=List.of();
     private EnsembleAvoidance.Fix fix;
+    private final ArrayDeque<EnsembleAvoidance.Fix> pending=new ArrayDeque<>();
+    private SequenceTerrain.Blocked obstacle;
+    private List<Line> proposed=List.of();
     private float heading;
     private String message;
     private boolean ready;
@@ -35,6 +38,9 @@ final class EnsemblePreview {
         cast=List.of();
         hits=List.of();
         ready=false;
+        pending.clear();
+        obstacle=null;
+        proposed=List.of();
         message=null;
         fix=null;
     }
@@ -83,15 +89,20 @@ final class EnsemblePreview {
         } catch (IllegalArgumentException conflict) {
             message=conflict.getMessage();
             if (conflict instanceof SequenceTerrain.Blocked blocked) {
+                if (blocked.role>=0) {
+                    obstacle=blocked;
+                    message=(char)('A'+blocked.role)+" · "+message;
+                }
                 SequenceRoutePreview.show(model,blocked.completed,blocked);
                 lines=SequenceRoutePreview.lines(model);
             }
         }
     }
 
-    private void validate(TimelineModel model,EnsembleTemplate candidate) {
+    private List<Line> validate(TimelineModel model,EnsembleTemplate candidate) {
         var cues=EnsembleUpdate.inspect(model,candidate,request.tracks,request.origin,request.edit);
-        EnsembleGround.checkCast(EnsembleUpdate.reservations(cues));
+        if (candidate.formation()!=null) EnsembleGround.checkCast(EnsembleUpdate.reservations(cues));
+        return geometry(cues,List.of());
     }
 
     EnsembleTemplate draw(TimelineModel model,EnsembleTemplate template,List<TimelineTrack> tracks,
@@ -117,32 +128,52 @@ final class EnsemblePreview {
         }
         if (!ready && now-changed>=150_000_000L) inspect(model);
         if (!ready) return null;
-        SequenceRoutePreview.publish(model,lines);
+        // Terrain reads must stay on the client thread. Test at most one candidate per UI pass.
+        if (!pending.isEmpty()) {
+            var candidate=pending.removeFirst();
+            try {
+                proposed=validate(model,candidate.template());
+                fix=candidate;
+                message=null;
+                pending.clear();
+            } catch (IllegalArgumentException failed) {
+                if (pending.isEmpty()) message=tr("no_fix")+" "+failed.getMessage();
+            }
+        }
+        SequenceRoutePreview.publish(model,fix==null?lines:proposed);
         if (message!=null) ImGui.textWrapped(message);
-        if (hits.isEmpty()) {
+        if (hits.isEmpty() && obstacle==null) {
             if (message==null) ImGui.textWrapped(tr(cast.isEmpty()?"overlay_only":"overlay_clear"));
             return null;
         }
-        for (var hit:hits) ImGui.textWrapped(tr("hit")+String.format(Locale.ROOT,"  %c / %c · %.2f s",
-                (char)('A'+hit.first()),(char)('A'+hit.second()),hit.contact().time()-next.origin));
-        if (ImGui.button(tr("suggest"),-1,0)) {
-            message=null;
-            fix=EnsembleAvoidance.suggest(template,cast,heading,candidate->{
-                try {
-                    validate(model,candidate);
-                    return true;
-                } catch (IllegalArgumentException blocked) {
-                    message=blocked.getMessage();
-                    return false;
-                }
-            });
-            if (fix!=null) message=null;
-            else if (message==null) message=tr("no_fix");
+        if (!pending.isEmpty()) {
+            ImGui.textWrapped(tr("checking"));
+            return null;
         }
-        if (fix!=null) {
-            char actor=(char)('A'+fix.index());
-            ImGui.textWrapped(fix.seconds()!=0?tr("delay_fix")+String.format(Locale.ROOT,"  %c  %+.2f s",actor,fix.seconds()):
-                    tr("move_fix")+String.format(Locale.ROOT,"  %c  X %+.2f · Z %+.2f",actor,fix.dx(),fix.dz()));
+        if (fix==null) {
+            for (var hit:hits) ImGui.textWrapped(tr("hit")+String.format(Locale.ROOT,"  %c / %c · %.2f s",
+                    (char)('A'+hit.first()),(char)('A'+hit.second()),hit.contact().time()-next.origin));
+            boolean joint=obstacle==null && ImGui.button(tr("suggest"),-1,0);
+            if (joint || ImGui.button(tr("detour"),-1,0)) {
+                message=null;
+                pending.addAll(obstacle==null?EnsembleAvoidance.options(template,cast,heading,!joint)
+                        :EnsembleAvoidance.blocked(template,obstacle.role,obstacle.completed.size()));
+                if (pending.isEmpty()) message=tr("no_fix");
+            }
+        } else {
+            ImGui.textWrapped(tr("proposal"));
+            for (var change:fix.changes()) {
+                char actor=(char)('A'+change.index());
+                if (change.move()>=0)
+                    ImGui.textWrapped(tr("bend_fix")+String.format(Locale.ROOT,"  %c · #%d  %+.2f",actor,change.move()+1,change.lateral()));
+                else if (change.seconds()!=0)
+                    ImGui.textWrapped(tr("delay_fix")+String.format(Locale.ROOT,"  %c  %+.2f s",actor,change.seconds()));
+                else ImGui.textWrapped(tr("move_fix")+String.format(Locale.ROOT,"  %c  X %+.2f · Z %+.2f",actor,change.dx(),change.dz()));
+            }
+            if (ImGui.button(tr("discard_fix"),-1,0)) {
+                reset();
+                return null;
+            }
             if (ImGui.button(tr("accept_fix"),-1,0)) {
                 try {
                     validate(model,fix.template());

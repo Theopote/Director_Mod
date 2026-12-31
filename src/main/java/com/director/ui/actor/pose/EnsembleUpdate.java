@@ -55,7 +55,13 @@ record EnsembleUpdate(EnsembleDraft source,AnimationAssetLibrary library) {
             if (edit!=null) edit.verify(model,part,ignored);
             var plan=SoloStaging.plan(payload,origin+role.delay(),asset.duration(),role.speed(),SoloStaging.Timing.PLAYHEAD);
             ActorMotionDrop.validateExcluding(model,track,payload,payload.getActorId(),plan.start(),plan.end(),ignored);
-            var paths=SequenceRoutes.build(payload,plan,asset.recipe(),new SequenceTerrain(),ignored,marks.get(track));
+            List<SequenceRoutes.Segment> paths;
+            try {
+                paths=SequenceRoutes.build(payload,plan,asset.recipe(),new SequenceTerrain(),ignored,marks.get(track));
+            } catch (SequenceTerrain.Blocked blocked) {
+                blocked.role=result.size();
+                throw blocked;
+            }
             var p=new ActorCrowd.Part(track,payload,payload.getActorId(),role.name(),asset.rig(),
                     role.recipe(),plan.start(),plan.end(),role.speed());
             var gaze=part.gaze();

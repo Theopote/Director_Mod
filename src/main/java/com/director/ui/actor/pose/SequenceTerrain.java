@@ -16,7 +16,7 @@ import java.util.UUID;
 
 /** Terrain snapshots are reused only for UI previews. A commit always has its own resolver. */
 final class SequenceTerrain {
-    private record Key(Vec3d from,Vec3d to,ActorCollisionDimensions dimensions) {}
+    private record Key(List<Vec3d> points,ActorCollisionDimensions dimensions) {}
     private final HashMap<Key,ActorPathGroundProjection.Result> cache=new HashMap<>();
     private long refreshed;
     private java.lang.ref.WeakReference<Object> world=new java.lang.ref.WeakReference<>(null);
@@ -28,7 +28,11 @@ final class SequenceTerrain {
     static Vec3d vec(Vector3f v) { return new Vec3d(v.x,v.y,v.z); }
 
     ActorPathGroundProjection.Result project(UUID actor,Vector3f scale,Vector3f from,Vector3f to) {
-        if (testTerrain!=null) return project(from,to,testTerrain);
+        return project(actor,scale,List.of(from,to));
+    }
+
+    ActorPathGroundProjection.Result project(UUID actor,Vector3f scale,List<Vector3f> points) {
+        if (testTerrain!=null) return project(points,testTerrain);
         var client=MinecraftClient.getInstance();
         if (client==null || client.world==null) throw new IllegalArgumentException("贴地移动需要已加载的世界");
         var dimensions=ActorCollisionDimensions.forActor(
@@ -39,21 +43,23 @@ final class SequenceTerrain {
             refreshed=now;
             world=new java.lang.ref.WeakReference<>(client.world);
         }
-        return cache.computeIfAbsent(new Key(vec(from),vec(to),dimensions),
-                k->project(from,to,new ActorGroundTerrain(client.world,dimensions)));
+        return cache.computeIfAbsent(new Key(points.stream().map(SequenceTerrain::vec).toList(),dimensions),
+                k->project(points,new ActorGroundTerrain(client.world,dimensions)));
     }
 
-    private static ActorPathGroundProjection.Result project(Vector3f from,Vector3f to,GroundRoute.Terrain terrain) {
+    private static ActorPathGroundProjection.Result project(List<Vector3f> points,GroundRoute.Terrain terrain) {
+        var from=points.getFirst();
         // Disallow a snap to a different floor at the start of a sequence.
         if (terrain.floor(from.x,from.z,from.y,.6,1.25).isEmpty())
             return new ActorPathGroundProjection.Result(List.of(),"起点附近没有可站立地面或区块未加载",true);
-        return ActorPathGroundProjection.project(List.of(from,to),ActorRouteClip.InterpolationMode.LINEAR,terrain);
+        return ActorPathGroundProjection.project(points,ActorRouteClip.InterpolationMode.LINEAR,terrain);
     }
 
     static final class Blocked extends IllegalArgumentException {
         final List<SequenceRoutes.Segment> completed;
         final List<Vector3f> reachable;
         final Vector3f goal;
+        int role=-1;
         Blocked(List<SequenceRoutes.Segment> completed,List<Vector3f> reachable,Vector3f goal,String reason) {
             super("移动 "+(completed.size()+1)+" 无法贴地完成："+reason);
             this.completed=List.copyOf(completed);

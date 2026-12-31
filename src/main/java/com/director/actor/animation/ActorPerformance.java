@@ -47,7 +47,12 @@ public enum ActorPerformance {
     public List<Step> defaultSteps() { return steps.stream().map(Step::new).toList(); }
 
     /** Hold extends the last pose. Transition leads into the following step. */
-    public record Destination(boolean relative,float x,float y,float z,boolean faceTravel,float turnSeconds,boolean ground) {
+    public record Destination(boolean relative,float x,float y,float z,boolean faceTravel,float turnSeconds,boolean ground,
+                              Float bend) {
+        public Destination(boolean relative,float x,float y,float z,boolean faceTravel,float turnSeconds,boolean ground) {
+            this(relative,x,y,z,faceTravel,turnSeconds,ground,null);
+        }
+        public float lateral() { return bend==null?0:bend; }
         public Destination(boolean relative,float x,float y,float z,boolean faceTravel,float turnSeconds) {
             this(relative,x,y,z,faceTravel,turnSeconds,false);
         }
@@ -55,6 +60,8 @@ public enum ActorPerformance {
             this(relative,x,y,z,faceTravel,.35f);
         }
         public Destination {
+            if (bend!=null && !(Math.abs(bend)<=8)) throw new IllegalArgumentException("绕行偏移超出范围");
+            if (bend!=null && bend==0) bend=null;
             if (!(turnSeconds>=0 && turnSeconds<=2)) throw new IllegalArgumentException("转身时长无效");
             if (!(Math.abs(x)<=30000000 && Math.abs(y)<=30000000 && Math.abs(z)<=30000000))
                 throw new IllegalArgumentException("移动坐标无效");

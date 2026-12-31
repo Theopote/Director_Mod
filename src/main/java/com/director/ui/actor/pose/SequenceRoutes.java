@@ -44,6 +44,22 @@ final class SequenceRoutes {
         }
     }
 
+    static List<Vector3f> polyline(Vector3f from,Vector3f to,float lateral) {
+        if (lateral==0) return List.of(new Vector3f(from),new Vector3f(to));
+        double dx=to.x-from.x,dz=to.z-from.z,length=Math.hypot(dx,dz);
+        if (length<.001) throw new IllegalArgumentException("绕行需要水平位移");
+        var mid=new Vector3f(from).lerp(to,.5f).add((float)(-dz*lateral/length),0,(float)(dx*lateral/length));
+        if (!mid.isFinite() || Math.abs(mid.x)>30000000 || Math.abs(mid.z)>30000000)
+            throw new IllegalArgumentException("绕行超出世界范围");
+        return List.of(new Vector3f(from),mid,new Vector3f(to));
+    }
+
+    static float length(List<Vector3f> points) {
+        float total=0;
+        for (int i=1;i<points.size();i++) total+=points.get(i-1).distance(points.get(i));
+        return total;
+    }
+
     static List<ActorCrowd.Part> gazeWindows(ActorCrowd.Part part,List<Segment> routes,boolean atStops) {
         if (!atStops || routes.isEmpty()) return List.of(part);
         var windows=new ArrayList<ActorCrowd.Part>();
@@ -97,20 +113,19 @@ final class SequenceRoutes {
             float start=plan.start()+time/plan.speed();
             float stop=plan.start()+step.endAt(time)/plan.speed();
             if (!(stop>start && stop<=plan.end())) throw new IllegalArgumentException("移动时间无效");
-            List<Vector3f> points=List.of(new Vector3f(position),new Vector3f(end));
-            float length=position.distance(end);
+            var points=polyline(position,end,d.lateral());
+            float length=length(points);
             if (d.ground()) {
-                double horizontal=Math.hypot(end.x-position.x,end.z-position.z);
+                double horizontal=length;
                 if (horizontal<.001 || horizontal>20*(stop-start)+.001 || (budget[0]-=horizontal)<0)
                     throw new IllegalArgumentException("贴地路径需有水平位移，速度不超过 20 格/秒，累计不超过 1024 格");
-                var result=terrain.project(track.getActorId(),initial.scale,position,end);
+                var result=terrain.project(track.getActorId(),initial.scale,points);
                 if (!result.valid() || result.truncated() || !result.warning().isEmpty())
                     throw new SequenceTerrain.Blocked(routes,result.waypoints().isEmpty()
                             ?List.of(new Vector3f(position)):result.waypoints(),end,result.warning());
                 points=result.waypoints();
                 end.set(points.getLast());
-                length=0;
-                for (int i=1;i<points.size();i++) length+=points.get(i-1).distance(points.get(i));
+                length=length(points);
             }
             float speed=length/(stop-start);
             if (!(speed>=.05f && speed<=20))
@@ -118,7 +133,8 @@ final class SequenceRoutes {
             float yaw=initial.rotation.x;
             if (!routes.isEmpty() && routes.getLast().facing()) {
                 var previous=routes.getLast();
-                yaw=(float)Math.toDegrees(Math.atan2(previous.from.x-previous.to.x,previous.to.z-previous.from.z));
+                var before=previous.points.get(previous.points.size()-2);
+                yaw=(float)Math.toDegrees(Math.atan2(before.x-previous.to.x,previous.to.z-before.z));
             }
             float turn=d.faceTravel()?Math.min(stop-start,d.turnSeconds()/plan.speed()):0;
             routes.add(new Segment(points.getFirst(),end,start,stop,d.faceTravel(),yaw,turn,points,length));
