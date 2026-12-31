@@ -116,4 +116,55 @@ class GizmoInteractionControllerTest {
         assertTrue(second.lengthSquared() > 1e-6,
                 "visual pivot follow must not cancel further translate deltas");
     }
+
+    /**
+     * Phase 2.11-E.1 regression: focus-loss cancelDrag() must abort active drag without
+     * calling endDragSession() (no Undo commit) and allow the next drag to start cleanly.
+     */
+    @Test void cancelDragAbortsWithoutCommittingAndAllowsCleanNextDrag() {
+        var center = new CenterHandle("center", Vec3d.ZERO, .25);
+        controller.setHandles(List.of(center));
+        context.setMode(GizmoMode.TRANSLATE);
+        class Capture extends TransformApplier {
+            int started;
+            int ended;
+            int moves;
+            Capture() { super(null); }
+            @Override public void beginDragSession() { started++; }
+            @Override public void endDragSession() { ended++; }
+            @Override public void applyMove(Vec3d delta) { moves++; }
+        }
+        var capture = new Capture();
+        controller.setTransformApplier(capture);
+
+        // Start drag and move
+        controller.update(origin, ray(0, 0), true, false);
+        assertEquals(GizmoState.DRAGGING, controller.getState());
+        assertSame(center, controller.getActiveHandle());
+        assertEquals(1, capture.started);
+
+        controller.update(origin, ray(0.5, 0), true, false);
+        assertTrue(capture.moves >= 1);
+
+        // Cancel on focus loss: must return to IDLE without committing endDragSession
+        controller.cancelDrag();
+        assertEquals(GizmoState.IDLE, controller.getState());
+        assertNull(controller.getActiveHandle());
+        assertNull(controller.getHoveredHandle());
+        assertEquals(0, capture.ended, "cancelDrag must not commit Undo session");
+
+        // Releasing mouse after cancel must not trigger commit
+        controller.update(origin, ray(0, 0), false, true);
+        assertEquals(0, capture.ended);
+
+        // Subsequent drag must start and commit cleanly
+        controller.update(origin, ray(0, 0), true, false);
+        assertEquals(GizmoState.DRAGGING, controller.getState());
+        assertSame(center, controller.getActiveHandle());
+        assertEquals(2, capture.started);
+
+        controller.update(origin, ray(0, 0), false, true);
+        assertEquals(GizmoState.IDLE, controller.getState());
+        assertEquals(1, capture.ended);
+    }
 }

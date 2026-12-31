@@ -944,9 +944,20 @@ public class TimelinePanel extends AbstractPanel
         cancelInteraction();
         commandHistory.clear();
         clipboard.clear();
+        if (DirectorServices.isInitialized()) {
+            DirectorServices.get().uiSelection().clearSelection();
+        }
+        com.director.ui.properties.PropertyContextService.get().clear();
         com.director.ui.actor.selection.ActorSelectionHub.clearSelection();
         com.director.ui.actor.pose.ActorAnimationEditingLifecycle.cancelTransientWork();
+        com.director.ui.actor.pose.ActorAnimationAssetPanel.clearPendingModals();
+        com.director.ui.actor.placement.ActorPlacementController.getInstance().cancelPlacement();
+        com.director.ui.actor.placement.ActorWorldDragPlacer.getInstance().cancel();
+        com.director.ui.camera.path.CameraLookAtTargetPicker.getInstance().cancel();
         com.director.ui.actor.path.ActorPathController.getInstance().resetForProjectSwitch();
+        com.director.ui.lighting.PointLightController.get().stop();
+        com.director.client.gizmo.GizmoRenderEvents.cancelActiveWorldGizmoDrag(
+                com.director.client.gizmo.GizmoManager.get());
         try {
             com.director.actor.preview.ActorPreviewManager.getInstance().clear();
         } catch (Throwable ignored) {

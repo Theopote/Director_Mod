@@ -100,6 +100,21 @@ public class GizmoInteractionController {
         if(state==GizmoState.DRAGGING) return;
         hoveredHandle=null; hoveredRotationHandle=null; state=GizmoState.IDLE;
     }
+
+    /**
+     * 取消正在进行的 Gizmo 句柄拖拽，不触发 {@link #endDrag()} 或 {@code onEndDrag()} 提交，
+     * 并将状态机恢复至 {@link GizmoState#IDLE}，确保后续拖拽能够正常启动。
+     */
+    public void cancelDrag() {
+        state = GizmoState.IDLE;
+        activeHandle = null;
+        activeRotationHandle = null;
+        hoveredHandle = null;
+        hoveredRotationHandle = null;
+        previousMouseDown = false;
+        boundsMoveCarry = Vec3d.ZERO;
+        actorDragSnap.reset();
+    }
     private GizmoMode currentMode() {
         if (context == null || context.getMode() == null) {
             return GizmoMode.TRANSLATE;

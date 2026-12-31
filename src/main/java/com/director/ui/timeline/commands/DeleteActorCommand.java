@@ -179,6 +179,25 @@ public final class DeleteActorCommand extends BaseTimelineCommand {
                 }
             }
         }
+        for (var light : model.getPointLights()) {
+            if (light != null && actor.getActorId().equals(light.rig().actorId())) {
+                UUID lightId = light.id();
+                references.add(new TargetReference(
+                        () -> {
+                            var current = model.getPointLight(lightId);
+                            return current != null ? current.rig().actorId() : null;
+                        },
+                        nextActorId -> {
+                            var current = model.getPointLight(lightId);
+                            if (current != null) {
+                                var r = current.rig();
+                                model.replacePointLight(lightId, current.withRig(new com.director.lighting.LightRig(
+                                        r.spotlight(), r.angle(), r.softness(), r.emitterSize(), nextActorId)));
+                            }
+                        }
+                ));
+            }
+        }
         return references;
     }
 

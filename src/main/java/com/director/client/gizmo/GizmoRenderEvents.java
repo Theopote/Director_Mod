@@ -159,9 +159,13 @@ public class GizmoRenderEvents {
         }
         com.director.ui.lighting.PointLightController.get().cancelDrag();
         com.director.ui.camera.path.CameraPathEditController.getInstance().discardUncommittedGizmoEdit();
-        if (gm != null && gm.isActive() && gm.getController() != null
-                && gm.getController().getState() == GizmoState.DRAGGING) {
-            gm.getController().clearHover();
+        VoxelGizmo.stop();
+        if (gm != null && gm.getController() != null) {
+            if (gm.getController().getState() == GizmoState.DRAGGING) {
+                gm.getController().cancelDrag();
+            } else {
+                gm.getController().clearHover();
+            }
         }
     }
 

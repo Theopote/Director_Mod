@@ -102,6 +102,8 @@ public class DirectorScreen extends Screen {
         private final long worldTimeOfDay;
         private final Long serverWorldTimeOfDay;
         private final Boolean serverDoDaylightCycle;
+        private final long sessionGeneration;
+        private final String worldId;
         private int ticksRemaining;
 
         private PendingRestoreState(
@@ -109,12 +111,16 @@ public class DirectorScreen extends Screen {
             long worldTimeOfDay,
             Long serverWorldTimeOfDay,
             Boolean serverDoDaylightCycle,
+            long sessionGeneration,
+            String worldId,
             int ticksRemaining
         ) {
             this.worldTime = worldTime;
             this.worldTimeOfDay = worldTimeOfDay;
             this.serverWorldTimeOfDay = serverWorldTimeOfDay;
             this.serverDoDaylightCycle = serverDoDaylightCycle;
+            this.sessionGeneration = sessionGeneration;
+            this.worldId = worldId;
             this.ticksRemaining = ticksRemaining;
         }
     }
@@ -965,13 +971,38 @@ public class DirectorScreen extends Screen {
             state.worldTimeOfDay,
             state.serverWorldTimeOfDay,
             state.serverDoDaylightCycle,
+            com.director.client.WorldPlaySession.currentGeneration(),
+            com.director.util.WorldIdentifier.getCurrentWorldId(),
             40
         );
+    }
+
+    /** 清除延迟世界时间恢复任务，防止退出存档或切换世界/维度后污染新世界。 */
+    public static void clearPendingRestore() {
+        pendingRestoreState = null;
+    }
+
+    /** 仅供回归测试检查延迟恢复任务是否处于活跃状态。 */
+    public static boolean hasPendingRestore() {
+        return pendingRestoreState != null;
+    }
+
+    /** 仅供回归测试构造挂起的延迟恢复任务以验证跨世界失效。 */
+    public static void schedulePendingRestoreForTests(long sessionGeneration, String worldId) {
+        pendingRestoreState = new PendingRestoreState(100L, 1000L, 1000L, Boolean.TRUE, sessionGeneration, worldId, 40);
     }
 
     public static void tickPendingRestore(MinecraftClient client) {
         PendingRestoreState state = pendingRestoreState;
         if (state == null || client == null || client.world == null) {
+            return;
+        }
+
+        long currentGen = com.director.client.WorldPlaySession.currentGeneration();
+        String currentWorldId = com.director.util.WorldIdentifier.getCurrentWorldId();
+        if (state.sessionGeneration != currentGen
+                || !java.util.Objects.equals(state.worldId, currentWorldId)) {
+            pendingRestoreState = null;
             return;
         }
 

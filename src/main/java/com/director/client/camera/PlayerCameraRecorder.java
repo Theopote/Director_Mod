@@ -35,6 +35,7 @@ public final class PlayerCameraRecorder {
     private static float startYaw, startPitch;
     private static boolean returnOnStop;
     private static final org.slf4j.Logger LOG = org.slf4j.LoggerFactory.getLogger(PlayerCameraRecorder.class);
+    private static final java.util.concurrent.atomic.AtomicLong recordingEpoch = new java.util.concurrent.atomic.AtomicLong();
     private static java.util.concurrent.CompletableFuture<Void> checkpoint =
             java.util.concurrent.CompletableFuture.completedFuture(null);
     private static int savedFrames;
@@ -348,11 +349,17 @@ public final class PlayerCameraRecorder {
                 || frames.getLast().seconds() < .05f) return;
         var copy = java.util.List.copyOf(frames);
         var path = draft(destination);
+        long epoch = recordingEpoch.get();
         savedFrames = copy.size();
         checkpoint = java.util.concurrent.CompletableFuture.runAsync(() -> {
+            if (recordingEpoch.get() != epoch) {
+                return;
+            }
             try {
                 var take = new RecordedPathClip("Draft", 0, copy);
-                WorldJsonFile.write(path, new com.google.gson.Gson().toJson(take.encode()));
+                if (recordingEpoch.get() == epoch) {
+                    WorldJsonFile.write(path, new com.google.gson.Gson().toJson(take.encode()));
+                }
             } catch (Exception error) {
                 LOG.warn("[RecordedCamera] Cannot save recovery draft", error);
             }
@@ -373,6 +380,7 @@ public final class PlayerCameraRecorder {
     }
 
     public static void disconnect(MinecraftClient client) {
+        recordingEpoch.incrementAndGet();
         pending = null;
         if (world != null) finish(client, false);
         cachedPath = null;
@@ -380,6 +388,7 @@ public final class PlayerCameraRecorder {
     }
 
     private static void finish(MinecraftClient client, boolean reopen) {
+        long finishEpoch = recordingEpoch.incrementAndGet();
         var editor = retained;
         var request = session;
         var sameWorld = world == client.world;
@@ -400,7 +409,13 @@ public final class PlayerCameraRecorder {
                 latest = new RecordedPathClip("Take", 0, frames);
                 cachedPath = destination;
                 WorldJsonFile.write(destination, new com.google.gson.Gson().toJson(latest.encode()));
-                try { Files.deleteIfExists(draft(destination)); } catch (Exception ignored) {}
+                Path draftPath = draft(destination);
+                checkpoint = checkpoint.whenComplete((v, err) -> {
+                    if (recordingEpoch.get() == finishEpoch) {
+                        try { Files.deleteIfExists(draftPath); } catch (Exception ignored) {}
+                    }
+                });
+                try { Files.deleteIfExists(draftPath); } catch (Exception ignored) {}
                 status = "saved";
                 if (request != null && sameWorld && reopen && request.model.getTracks().contains(request.track)
                         && !request.track.hasCameraPathOverlap(request.start, request.start + latest.sourceDuration(), null)) {
