@@ -5352,6 +5352,8 @@
   "gui.director.camera.ortho.near_plane": "近裁切面 (Near)",
   "gui.director.camera.ortho.far_plane": "远裁切面 (Far)",
   "gui.director.camera.ortho.section_offset": "剖面近裁偏移",
+  "gui.director.camera.ortho.water_fill": "水体立面 / 剖面填充",
+  "gui.director.camera.ortho.water_fill_opacity": "水体填充不透明度",
   "gui.director.camera.ortho.section.keyframes": "关键帧动画",
   "gui.director.camera.ortho.kf.capture_view": "捕获当前玩家视角",
   "gui.director.camera.ortho.kf.add_current": "在播放头添加关键帧",

@@ -55,6 +55,7 @@ public final class OrthoPathClipPropertyAdapter implements IPropertyAdapter<Orth
     private final ImInt themeIdx = new ImInt(0);
     private final ImInt exportResIdx = new ImInt(0);
     private final ImBoolean manualClipping = new ImBoolean(false);
+    private final ImBoolean waterFillEnabled = new ImBoolean(false);
     private final ImBoolean bpEnabled = new ImBoolean(true);
     private final ImBoolean bpBorder = new ImBoolean(true);
     private final ImBoolean bpScaleBar = new ImBoolean(true);
@@ -452,6 +453,23 @@ public final class OrthoPathClipPropertyAdapter implements IPropertyAdapter<Orth
                         modified = true;
                     }
                 }
+
+                waterFillEnabled.set(clip.isWaterSectionFillEnabled());
+                if (ImGui.checkbox(tr("gui.director.camera.ortho.water_fill"), waterFillEnabled)) {
+                    OrthoPathClip before = clip.copy();
+                    clip.setWaterSectionFillEnabled(waterFillEnabled.get());
+                    commitSnapshot(model, clip, before, "Toggle Ortho Water Fill");
+                    modified = true;
+                }
+                if (clip.isWaterSectionFillEnabled()) {
+                    float[] opacityPct = { clip.getWaterSectionFillOpacity() * 100.0f };
+                    PropertyRow.field(tr("gui.director.camera.ortho.water_fill_opacity"));
+                    if (ImGui.sliderFloat("##orthoWaterOpacity", opacityPct, 10.0f, 90.0f, "%.0f%%")) {
+                        clip.setWaterSectionFillOpacity(opacityPct[0] / 100.0f);
+                        if (model != null) model.markDirty();
+                        modified = true;
+                    }
+                }
             } finally {
                 ImGui.endDisabled();
             }
@@ -762,6 +780,8 @@ public final class OrthoPathClipPropertyAdapter implements IPropertyAdapter<Orth
         dst.setTelephotoFov(src.getTelephotoFov());
         dst.setPullbackDistance(src.getPullbackDistance());
         dst.setSectionNearOffset(src.getSectionNearOffset());
+        dst.setWaterSectionFillEnabled(src.isWaterSectionFillEnabled());
+        dst.setWaterSectionFillOpacity(src.getWaterSectionFillOpacity());
         dst.setManualClippingPlanes(src.isManualClippingPlanes());
         dst.setNearPlane(src.getNearPlane());
         dst.setFarPlane(src.getFarPlane());

@@ -652,6 +652,8 @@ public class TimelineModelPersistence {
         public Float orthoTelephotoFov;
         public Float orthoPullbackDistance;
         public Float orthoSectionNearOffset;
+        public Boolean orthoWaterFillEnabled;
+        public Float orthoWaterFillOpacity;
         public Boolean orthoManualClipping;
         public Float orthoNearPlane;
         public Float orthoFarPlane;
@@ -1186,6 +1188,8 @@ public class TimelineModelPersistence {
                         pathClipDTO.orthoTelephotoFov = ortho.getTelephotoFov();
                         pathClipDTO.orthoPullbackDistance = ortho.getPullbackDistance();
                         pathClipDTO.orthoSectionNearOffset = ortho.getSectionNearOffset();
+                        pathClipDTO.orthoWaterFillEnabled = ortho.isWaterSectionFillEnabled();
+                        pathClipDTO.orthoWaterFillOpacity = ortho.getWaterSectionFillOpacity();
                         pathClipDTO.orthoManualClipping = ortho.isManualClippingPlanes();
                         pathClipDTO.orthoNearPlane = ortho.getNearPlane();
                         pathClipDTO.orthoFarPlane = ortho.getFarPlane();
@@ -1974,6 +1978,8 @@ public class TimelineModelPersistence {
                                 if (pathClipDTO.orthoTelephotoFov != null) ortho.setTelephotoFov(pathClipDTO.orthoTelephotoFov);
                                 if (pathClipDTO.orthoPullbackDistance != null) ortho.setPullbackDistance(pathClipDTO.orthoPullbackDistance);
                                 if (pathClipDTO.orthoSectionNearOffset != null) ortho.setSectionNearOffset(pathClipDTO.orthoSectionNearOffset);
+                                if (pathClipDTO.orthoWaterFillEnabled != null) ortho.setWaterSectionFillEnabled(pathClipDTO.orthoWaterFillEnabled);
+                                if (pathClipDTO.orthoWaterFillOpacity != null) ortho.setWaterSectionFillOpacity(pathClipDTO.orthoWaterFillOpacity);
                                 if (pathClipDTO.orthoManualClipping != null) ortho.setManualClippingPlanes(pathClipDTO.orthoManualClipping);
                                 if (pathClipDTO.orthoNearPlane != null) ortho.setNearPlane(pathClipDTO.orthoNearPlane);
                                 if (pathClipDTO.orthoFarPlane != null) ortho.setFarPlane(pathClipDTO.orthoFarPlane);

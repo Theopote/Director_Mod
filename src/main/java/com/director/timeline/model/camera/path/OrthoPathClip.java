@@ -155,6 +155,10 @@ public class OrthoPathClip extends CameraPathClip {
     private float pullbackDistance = 64.0f;
     /** 剖面视图近裁剪面偏移（自动裁剪模式下叠加上去；0 表示默认）。 */
     private float sectionNearOffset = 0.0f;
+    /** 立面/剖面水体填充开关（解决水平正交视角下原版水面不可见或被剖切面剔除的问题）。 */
+    private boolean waterSectionFillEnabled = false;
+    /** 立面/剖面水体填充不透明度（0.10 ~ 0.90）。 */
+    private float waterSectionFillOpacity = 0.42f;
     /** 可选关联容器 ID（用于记录上次一键对齐目标）。 */
     private UUID alignedContainerId;
 
@@ -536,6 +540,8 @@ public class OrthoPathClip extends CameraPathClip {
         copy.telephotoFov = this.telephotoFov;
         copy.pullbackDistance = this.pullbackDistance;
         copy.sectionNearOffset = this.sectionNearOffset;
+        copy.waterSectionFillEnabled = this.waterSectionFillEnabled;
+        copy.waterSectionFillOpacity = this.waterSectionFillOpacity;
         copy.alignedContainerId = this.alignedContainerId;
         copy.setKeyframes(this.keyframes);
         copy.blueprintConfig = this.blueprintConfig != null ? this.blueprintConfig.copy() : new BlueprintOverlayConfig();
@@ -648,6 +654,14 @@ public class OrthoPathClip extends CameraPathClip {
     public float getSectionNearOffset() { return sectionNearOffset; }
     public void setSectionNearOffset(float sectionNearOffset) {
         if (Float.isFinite(sectionNearOffset)) this.sectionNearOffset = Math.clamp(sectionNearOffset, 0.0f, 512.0f);
+    }
+
+    public boolean isWaterSectionFillEnabled() { return waterSectionFillEnabled; }
+    public void setWaterSectionFillEnabled(boolean enabled) { this.waterSectionFillEnabled = enabled; }
+
+    public float getWaterSectionFillOpacity() { return waterSectionFillOpacity; }
+    public void setWaterSectionFillOpacity(float opacity) {
+        if (Float.isFinite(opacity)) this.waterSectionFillOpacity = Math.clamp(opacity, 0.10f, 0.90f);
     }
 
     public UUID getAlignedContainerId() { return alignedContainerId; }

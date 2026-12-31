@@ -106,6 +106,8 @@ class Phase30OrthographicCameraTest {
         ortho.setFramingPadding(0.20f);
         ortho.setTelephotoFov(3.0f);
         ortho.setSectionNearOffset(4.5f);
+        ortho.setWaterSectionFillEnabled(true);
+        ortho.setWaterSectionFillOpacity(0.55f);
         ortho.setManualClippingPlanes(true);
         ortho.setNearPlane(2.5f);
         ortho.setFarPlane(1200.0f);
@@ -136,6 +138,8 @@ class Phase30OrthographicCameraTest {
         assertEquals(0.20f, loaded.getFramingPadding(), 1e-4f);
         assertEquals(3.0f, loaded.getTelephotoFov(), 1e-4f);
         assertEquals(4.5f, loaded.getSectionNearOffset(), 1e-4f);
+        assertTrue(loaded.isWaterSectionFillEnabled());
+        assertEquals(0.55f, loaded.getWaterSectionFillOpacity(), 1e-4f);
         assertTrue(loaded.isManualClippingPlanes());
         assertEquals(2.5f, loaded.getNearPlane(), 1e-4f);
         assertEquals(1200.0f, loaded.getFarPlane(), 1e-4f);
@@ -356,6 +360,8 @@ class Phase30OrthographicCameraTest {
                 "gui.director.camera.ortho.warn.below_world",
                 "gui.director.camera.ortho.warn.inside_block",
                 "gui.director.camera.ortho.warn.near_past_target",
+                "gui.director.camera.ortho.water_fill",
+                "gui.director.camera.ortho.water_fill_opacity",
                 "gui.director.camera.ortho.export_png")) {
             assertTrue(en.has(key) && !en.get(key).getAsString().isBlank(), "Missing EN key: " + key);
             assertTrue(zh.has(key) && !zh.get(key).getAsString().isBlank(), "Missing ZH key: " + key);

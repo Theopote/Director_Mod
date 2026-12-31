@@ -264,6 +264,9 @@ public final class DirectorRendererRegistry {
                 registerRenderer(RendererStage.SELECTION_OVERLAY, "SeasonVirtualSnow",
                     DirectorRendererRegistry::renderSeasonVirtualSnow,
                     overlayOrder + 12);
+                registerRenderer(RendererStage.SELECTION_OVERLAY, "OrthoWaterFill",
+                    com.director.client.renderer.OrthoWaterFillRenderer::render,
+                    overlayOrder + 18);
             }
 
             if (RendererStage.TOOL_PREVIEW.isEnabled()) {
