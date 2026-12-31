@@ -159,6 +159,19 @@ public enum ActorPerformance {
 
         public float duration() { return schedule(null); }
 
+        /** Seconds from clip start to a point within a first-cycle step, excluding its trailing hold. */
+        public float cueTime(int index,float progress) {
+            var steps=sequence();
+            var target=steps.get(index);
+            if (!(progress>=0 && progress<=1)) throw new IllegalArgumentException("Invalid cue progress");
+            float start=fadeIn;
+            for (int i=0;i<index;i++) {
+                var step=steps.get(i);
+                start=step.endAt(start)+step.transition();
+            }
+            return start+progress*(target.waiting()?target.hold():target.duration());
+        }
+
         public boolean hasMoves() {
             return customSteps!=null && customSteps.stream().anyMatch(step->step.destination()!=null);
         }

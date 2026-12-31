@@ -42,6 +42,50 @@ class TemplateCatalogTest {
         }
     }
 
+    private List<EnsembleTemplate.Role> cast(String key) {
+        return EnsembleTemplate.decode(new StoryLibrary(k->k).stories().stream()
+                .filter(s->s.key().equals(key)).findFirst().orElseThrow().code()).roles();
+    }
+
+    private float at(EnsembleTemplate.Role role,int index,float progress) {
+        return role.delay()+role.recipe().cueTime(index,progress)/role.speed();
+    }
+
+    @Test void responsesFollowTheirPartnersAfterSerialization() {
+        var pair=cast("reunion");
+        assertTrue(at(pair.get(1),0,0)>at(pair.getFirst(),1,0));
+        var crew=cast("briefing");
+        assertTrue(at(crew.get(1),1,0)>at(crew.getFirst(),1,1));
+        assertTrue(at(crew.get(2),0,0)>at(crew.getFirst(),1,1));
+        var team=cast("expedition");
+        assertTrue(at(team.get(1),0,0)>at(team.getFirst(),2,0));
+        assertTrue(at(team.get(2),0,0)>at(team.getFirst(),3,0));
+        var stage=cast("curtain");
+        float previous=at(stage.getFirst(),0,.5f);
+        for (var audience:stage.subList(1,4)) {
+            float reaction=at(audience,0,0);
+            assertTrue(reaction>previous);
+            previous=reaction;
+        }
+    }
+
+    @Test void featuredBreathsRemainEditableAndSubtle() {
+        var breath=cast("curtain").getFirst().recipe().sequence().get(1);
+        assertEquals("breathe",breath.motion());
+        assertEquals(.25f,breath.amplitude(),.001f);
+        assertEquals(1.35f,breath.duration(),.001f);
+    }
+
+    @Test void challengeAlignsSwingAndCounterWithReactionKeys() {
+        var pair=cast("challenge");
+        var guard=pair.getFirst();
+        var rival=pair.getLast();
+        assertEquals(at(guard,2,.25f),at(rival,1,4f/6),.001f);
+        assertEquals(at(guard,3,.5f),at(rival,2,0),.001f);
+        assertEquals(guard.end()-guard.recipe().fadeOut(),at(guard,3,1),.001f);
+        assertThrows(IllegalArgumentException.class,()->guard.recipe().cueTime(0,Float.NaN));
+    }
+
     @Test void featuredScenesFilterByCastAndThemeAndTravelAsStandalonePack() throws Exception {
         var catalog=new TemplateCatalog(k->k,List.of(),List.of());
         var shelf=new ActorAssetShelf(root.resolve("prefs.json"));
