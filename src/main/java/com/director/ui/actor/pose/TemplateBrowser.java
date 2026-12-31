@@ -13,6 +13,7 @@ import java.util.*;
 final class TemplateBrowser {
     private static final ImString query=new ImString(160);
     private static final ImInt kind=new ImInt(),scope=new ImInt(),category=new ImInt();
+    private static final ImInt theme=new ImInt(),actors=new ImInt();
     private static List<String> categories=List.of();
 
     static void personalChanged() {
@@ -28,6 +29,11 @@ final class TemplateBrowser {
     private static List<AnimationPackManifest> opened;
     private static TemplateCatalog catalog;
     private static String language,packId,packName;
+
+    static void featured() {
+        reset();
+        theme.set(1);
+    }
 
     static void focus(AnimationPackManifest pack) {
         reset();
@@ -54,6 +60,8 @@ final class TemplateBrowser {
     private static void reset() {
         packId=packName=null;
         query.set("");
+        theme.set(0);
+        actors.set(0);
         kind.set(0);
         scope.set(0);
         category.set(0);
@@ -109,6 +117,17 @@ final class TemplateBrowser {
             changed=true;
             if (scope.get()==3) packId=packName=null;
         }
+        var themes=StoryLibrary.Theme.values();
+        String[] scenes=new String[themes.length+2];
+        scenes[0]=tr("story_all");
+        scenes[1]=tr("story_featured");
+        for (var item:themes) scenes[item.ordinal()+2]=tr("story_theme_"+item.name().toLowerCase(Locale.ROOT));
+        ImGui.setNextItemWidth(wide?(width-gap)*.52f:-1);
+        changed|=ImGui.combo("##storyTheme",theme,scenes);
+        if (wide) ImGui.sameLine();
+        ImGui.setNextItemWidth(-1);
+        changed|=ImGui.combo("##storyCount",actors,new String[]{tr("story_any"),tr("story_1"),tr("story_2"),
+                tr("story_3"),tr("story_4"),tr("story_5")});
         if (scope.get()==3 && !categories.isEmpty()) {
             String[] names=new String[categories.size()+1];
             names[0]=tr("personal_all");
@@ -119,7 +138,7 @@ final class TemplateBrowser {
         if (PersonalTemplatePanel.store().unreadable()) ImGui.textWrapped(tr("personal_io"));
         if (changed) { page=0; dirty=scroll=true; }
         if (dirty) {
-            results=catalog.filter(query.get(),kind.get()==0?null:kinds[kind.get()-1],scope.get(),shelf(),packId,category.get()==0?null:categories.get(category.get()-1));
+            results=catalog.filter(query.get(),kind.get()==0?null:kinds[kind.get()-1],scope.get(),shelf(),packId,category.get()==0?null:categories.get(category.get()-1),theme.get(),actors.get());
             page=Math.min(page,Math.max(0,(results.size()-1)/PAGE));
             tiles.clear();
             dirty=false;
@@ -188,6 +207,10 @@ final class TemplateBrowser {
         var draw=ImGui.getWindowDrawList();
         float line=ImGui.getTextLineHeightWithSpacing();
         String info=t.name()+"\n"+type(t.kind())+" · "+entry.source();
+        String stats=entry.count()==0?"":entry.count()==1?tr("story_1"):entry.count()+tr("story_people");
+        if (entry.duration()>0) stats+=String.format(Locale.ROOT," · %.1f s",entry.duration());
+        if (!stats.isEmpty()) info+="\n"+stats;
+        if (!entry.summary().isEmpty()) info+="\n"+entry.summary();
         if (t.kind()==PerformanceTemplate.Kind.WARDROBE) {
             var wardrobe=CrowdWardrobe.decode(t.code());
             info+="\n"+tr("stage_"+wardrobe.cast().name().toLowerCase(Locale.ROOT))+" · "+
@@ -205,7 +228,7 @@ final class TemplateBrowser {
         }
         draw.pushClipRect(x,y,x+w,y+h,true);
         try {
-            draw.addText(x+3,y+h-line,ImGui.getColorU32(ImGuiCol.TextDisabled),type(t.kind())+" · "+entry.source());
+            draw.addText(x+3,y+h-line,ImGui.getColorU32(ImGuiCol.TextDisabled),(stats.isEmpty()?type(t.kind()):stats)+" · "+entry.source());
             float r=UITheme.scaled(8),cx=x+w-1.6f*r,cy=y+1.6f*r;
             draw.addCircleFilled(cx,cy,r*1.45f,ImGui.getColorU32(ImGuiCol.WindowBg));
             int color=shelf().favorite(entry.key())?0xff4bccff:ImGui.getColorU32(star?ImGuiCol.Text:ImGuiCol.TextDisabled);

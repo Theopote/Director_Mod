@@ -947,6 +947,11 @@ public final class ActorAnimationAssetPanel {
         try {
             if (visible) {
                 if (navigation.consumeReset()) ImGui.setScrollY(0);
+                if (view.page==ActorAssetNavigation.Page.PERFORMANCE && !sequenceWindow &&
+                        ImGui.button(label("story_featured"),-1,0)) {
+                    TemplateBrowser.featured();
+                    navigation.request(ActorAssetNavigation.View.TEMPLATES);
+                }
                 switch (view) {
                     case LIBRARY -> libraryPage(model,actorId,library,actor,rig,readOnly,exporting);
                     case SOLO -> performanceControls(model,library,actorId,rig,readOnly);

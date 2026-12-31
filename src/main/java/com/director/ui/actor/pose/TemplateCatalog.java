@@ -6,10 +6,12 @@ import java.util.function.Function;
 
 /** Entries retain their source for discovery. Preferences follow the recipe across packs and renames. */
 final class TemplateCatalog {
-    record Entry(PerformanceTemplate template,String source,String keywords,String metadata,String packId,PersonalTemplates.Item personal,String key) {}
+    record Entry(PerformanceTemplate template,String source,String keywords,String metadata,String packId,PersonalTemplates.Item personal,String key,int count,
+                 float duration,StoryLibrary.Theme theme,String summary) {}
     private record Identity(String pack,String version,PerformanceTemplate template) {}
     private final Function<String,String> tr;
     private final List<Entry> rows=new ArrayList<>();
+    private final Map<String,StoryLibrary.Story> stories=new HashMap<>();
     private final Set<Identity> seen=new HashSet<>();
 
     TemplateCatalog(Function<String,String> tr,List<GlobalAnimationPackStore.Slot> slots,
@@ -20,11 +22,14 @@ final class TemplateCatalog {
     TemplateCatalog(Function<String,String> tr,List<GlobalAnimationPackStore.Slot> slots,
                     List<AnimationPackManifest> session,List<PersonalTemplates.Item> personal) {
         this.tr=tr;
+        var featured=new StoryLibrary(tr).stories();
+        for (var story:featured) stories.put(story.code(),story);
         for (var item:personal) add(item.template(),tr.apply("personal_scope")+
                 (item.category().isEmpty()?"":" · "+item.category()),"","",item);
         for (var pack:session) add(pack);
         for (var slot:slots)
             if (slot.active() && slot.warnings().isEmpty()) add(slot.manifest());
+        for (var story:featured) builtin("story_"+story.key(),story.code());
         var solo=com.director.actor.animation.ActorPerformance.GREETING;
         builtin("performance_greeting",new SoloTemplate(
                 new com.director.actor.animation.ActorPerformance.Recipe(solo,1,1,false,0,.2f,.2f),1).encode());
@@ -73,9 +78,17 @@ final class TemplateCatalog {
         add(t,source,metadata,packId,null);
     }
     private void add(PerformanceTemplate t,String source,String metadata,String packId,PersonalTemplates.Item personal) {
+        var story=stories.get(t.code());
+        String summary=story==null?"":tr.apply("story_"+story.key()+"_hint");
+        String theme=story==null?"":tr.apply("story_theme_"+lower(story.theme().name()));
+        int count=0;
+        float duration=0;
         String details=switch(t.kind()) {
             case SOLO -> {
-                var recipe=SoloTemplate.decode(t).recipe();
+                var solo=SoloTemplate.decode(t);
+                var recipe=solo.recipe();
+                count=1;
+                duration=recipe.duration()/solo.speed();
                 var preset=recipe.preset();
                 if (recipe.customSteps()!=null) yield tr.apply("sequence_title")+" "+recipe.sequence().stream()
                         .map(s->s.embedded()!=null?s.embedded().name():s.destination()!=null?tr.apply("sequence_move"):
@@ -83,10 +96,25 @@ final class TemplateCatalog {
                         .collect(java.util.stream.Collectors.joining(" "));
                 yield tr.apply("performance_"+lower(preset.name()))+" "+String.join(" ",preset.motionIds());
             }
-            case ENSEMBLE -> EnsembleTemplate.decode(t.code()).roles().stream().map(EnsembleTemplate.Role::name)
-                    .collect(java.util.stream.Collectors.joining(" "));
+            case ENSEMBLE -> {
+                var ensemble=EnsembleTemplate.decode(t.code());
+                count=ensemble.roles().size();
+                var terms=new StringJoiner(" ");
+                for (var role:ensemble.roles()) {
+                    duration=Math.max(duration,role.end());
+                    terms.add(role.name()).add(tr.apply("performance_"+lower(role.recipe().preset().name())));
+                    for (var step:role.recipe().sequence())
+                        terms.add(step.embedded()!=null?step.embedded().name():step.destination()!=null?
+                                tr.apply("sequence_move"):step.waiting()?tr.apply("sequence_wait"):step.motion());
+                }
+                if (ensemble.formation()!=null) terms.add(tr.apply("ensemble_"+lower(ensemble.formation().shape().name())));
+                yield terms.toString();
+            }
             case DUET -> {
-                var scene=ActorDuet.Recipe.decode(t.code()).scene();
+                var duet=ActorDuet.Recipe.decode(t.code());
+                var scene=duet.scene();
+                count=2;
+                duration=ActorDuet.plan(scene,0,duet.speed(),duet.pause(),duet.secondFirst(),duet.gaze()).end();
                 yield tr.apply(duet(scene))+" "+String.join(" ",scene.actions);
             }
             case CAST -> {
@@ -95,13 +123,16 @@ final class TemplateCatalog {
             }
             case CROWD -> {
                 var c=CrowdScene.Template.decode(t.code());
+                count=c.layout().count();
                 yield tr.apply(theme(c.scene().theme()))+" "+tr.apply("stage_"+lower(c.layout().shape().name()))
                         +" "+wardrobe(c.wardrobe());
             }
             case WARDROBE -> wardrobe(CrowdWardrobe.decode(t.code()));
         };
         String kind=tr.apply("template_"+lower(t.kind().name()));
-        rows.add(new Entry(t,source,lower(String.join(" ",t.name(),kind,details,source,t.preferenceKey())),metadata,packId,personal,t.preferenceKey()));
+        String key=t.preferenceKey();
+        rows.add(new Entry(t,source,lower(String.join(" ",t.name(),kind,details,source,theme,summary,key)),
+                metadata,packId,personal,key,count,duration,story==null?null:story.theme(),summary));
     }
 
     List<Entry> filter(String query,PerformanceTemplate.Kind kind,int scope,ActorAssetShelf shelf) {
@@ -112,10 +143,17 @@ final class TemplateCatalog {
         return filter(query,kind,scope,shelf,packId,null);
     }
     List<Entry> filter(String query,PerformanceTemplate.Kind kind,int scope,ActorAssetShelf shelf,String packId,String category) {
+        return filter(query,kind,scope,shelf,packId,category,0,0);
+    }
+
+    List<Entry> filter(String query,PerformanceTemplate.Kind kind,int scope,ActorAssetShelf shelf,
+                       String packId,String category,int theme,int count) {
         String[] terms=lower(query.strip()).split("\\s+");
         var result=new ArrayList<Entry>();
         Set<String> listed=new HashSet<>();
         outer: for (var entry:rows) {
+            if (theme>0 && (entry.theme==null || theme>1 && entry.theme.ordinal()!=theme-2)) continue;
+            if (count>0 && Math.min(5,entry.count)!=count) continue;
             if (packId!=null && !packId.equals(entry.packId)) continue;
             if (scope==3 && (entry.personal==null || category!=null && !category.equals(entry.personal.category()))) continue;
             var t=entry.template;

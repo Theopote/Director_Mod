@@ -397,6 +397,36 @@ class SoloStagingTest {
                 .map(c->EnsembleGround.path(c.mark(),c.paths(),new ActorCollisionDimensions(.6,1.8))).toList();
     }
 
+    @Test void everyFeaturedEnsembleCanRehearseInsertAndUndoOnEmptyTracks() {
+        var tracks=new java.util.ArrayList<>(List.of(first,second));
+        for (var name:List.of("C","D")) {
+            var track=new TimelineTrack(name,TrackType.ACTOR);
+            track.getOrCreateActorTrackPayload().setActorRef(ActorRef.of(actors.createActor(name,ActorType.PLAYER)));
+            model.addTrack(track);
+            add(track,new EntitySpawnClip("Spawn",0,12));
+            tracks.add(track);
+        }
+        int checked=0;
+        for (var story:new StoryLibrary(k->k).stories()) {
+            if (!story.code().startsWith(EnsembleTemplate.PREFIX)) continue;
+            var template=EnsembleTemplate.decode(story.code());
+            var cast=List.copyOf(tracks.subList(0,template.roles().size()));
+            EnsembleGround.checkCast(reservations(template,cast));
+            var preview=new EnsembleRehearsal(model,new EnsembleRehearsal.Custom(template,cast),()->0L);
+            for (int i=0;i<cast.size();i++) {
+                preview.seek(template.roles().get(i).delay()+.1f,true);
+                assertNotNull(preview.sample(model).pose(cast.get(i)));
+            }
+            EnsemblePanel.insert(model,library,template,cast,0);
+            model.selectItem(inserted().getTimelineClip(),false);
+            assertEquals(template,EnsembleDraft.selected(model,library).template());
+            assertTrue(history.undo());
+            for (var track:cast) assertEquals(1,track.getClips().size());
+            checked++;
+        }
+        assertEquals(5,checked);
+    }
+
     @Test void independentCrossingsAreSolvedTogether() {
         var tracks=new java.util.ArrayList<>(List.of(first,second));
         for (var name:List.of("C","D")) {

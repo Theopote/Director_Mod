@@ -24,7 +24,7 @@ class TemplateCatalogTest {
         var catalog=new TemplateCatalog(k->k,List.of(),List.of());
         var shelf=new ActorAssetShelf(root.resolve("prefs.json"));
         var rows=catalog.filter("",null,0,shelf);
-        assertEquals(14,rows.size());
+        assertEquals(24,rows.size());
         for (var kind:PerformanceTemplate.Kind.values()) {
             var matches=catalog.filter("",kind,0,shelf);
             assertFalse(matches.isEmpty());
@@ -40,6 +40,40 @@ class TemplateCatalogTest {
                 assertNotNull(ActorMotionThumbnail.project(tile.sample(0,demo.cover())));
             }
         }
+    }
+
+    @Test void featuredScenesFilterByCastAndThemeAndTravelAsStandalonePack() throws Exception {
+        var catalog=new TemplateCatalog(k->k,List.of(),List.of());
+        var shelf=new ActorAssetShelf(root.resolve("prefs.json"));
+        var stories=catalog.filter("",null,0,shelf,null,null,1,0);
+        assertEquals(10,stories.size());
+        assertEquals(10,stories.stream().map(TemplateCatalog.Entry::key).distinct().count());
+        for (var theme:StoryLibrary.Theme.values()) {
+            var matches=catalog.filter("",null,0,shelf,null,null,theme.ordinal()+2,0);
+            assertEquals(2,matches.size());
+            assertEquals(1,matches.stream().filter(e->e.count()==1).count());
+        }
+        assertEquals(1,catalog.filter("clap",null,0,shelf,null,null,1,4).size());
+        assertTrue(catalog.filter("clap",null,0,shelf,null,null,1,2).isEmpty());
+        for (var item:stories) {
+            var demo=TemplateCatalog.preview(item.template());
+            assertEquals(item.duration(),demo.duration(),.001f);
+            assertEquals(item.count(),demo.roles());
+            assertFalse(item.summary().isBlank());
+            for (var cue:demo.cues()) {
+                var tile=new PerformanceCards.Tile();
+                tile.demo=demo;
+                assertNotNull(tile.sample(cue.role(),(cue.start()+cue.end())*.5f));
+            }
+        }
+        var file=root.resolve("stories.dirpack");
+        var entries=stories.stream().map(TemplateCatalog.Entry::template).toList();
+        AnimationPackIO.exportPack(file,"demo:stories","Stories","Director","1.0.0","","",List.of(),List.of(),entries);
+        var pack=AnimationPackIO.importPack(file,new com.director.actor.animation.asset.AnimationAssetLibrary(),
+                AnimationPackIO.ConflictPolicy.RENAME);
+        assertEquals(entries,pack.manifest().templates());
+        var imported=new TemplateCatalog(k->k,List.of(),List.of(pack.manifest()));
+        assertEquals(10,imported.filter("",null,0,shelf,"demo:stories",null,1,0).size());
     }
 
     @Test void searchCombinesMetadataTranslatedCategoriesAndActionNames() {
