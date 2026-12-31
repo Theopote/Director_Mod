@@ -176,7 +176,7 @@ public class TimelineContextMenuFactory {
 
         boolean trackLocked = track.isLocked();
         if(clip instanceof com.director.lighting.LightTimelineClip lightClip) {
-            builder.command(tr(DirectorLang.Timeline.ContextMenu.DUPLICATE_CLIP),new DuplicateClipCommand(model,track,clip),"Ctrl+D", !trackLocked)
+            builder.command(tr(DirectorLang.Timeline.ContextMenu.DUPLICATE_CLIP),new DuplicateClipCommand(model,track,clip),null, !trackLocked)
                 .item(tr(DirectorLang.Timeline.ContextMenu.DELETE_CLIP), () -> deleteClipAndClearSelection(deleteCmd, clip), "Del", !trackLocked);
             appendSplit(builder, clip);
             builder.item(com.director.ui.panels.LightsPanel.tr("add_key"),() -> {
@@ -209,7 +209,7 @@ public class TimelineContextMenuFactory {
                 save.end();
                 builder.separator();
             }
-            builder.command(tr(DirectorLang.Timeline.ContextMenu.DUPLICATE_CLIP), new DuplicateClipCommand(model, track, clip), "Ctrl+D", !trackLocked)
+            builder.command(tr(DirectorLang.Timeline.ContextMenu.DUPLICATE_CLIP), new DuplicateClipCommand(model, track, clip), null, !trackLocked)
                    .item(tr(DirectorLang.Timeline.ContextMenu.DELETE_CLIP), () -> deleteClipAndClearSelection(deleteCmd, clip), "Del", !trackLocked);
             appendSplit(builder, clip);
             builder.separator();
@@ -240,7 +240,7 @@ public class TimelineContextMenuFactory {
                     "Del",
                     !locked);
         } else {
-            builder.command(tr(DirectorLang.Timeline.ContextMenu.DUPLICATE_CLIP), new DuplicateClipCommand(model, track, clip), "Ctrl+D", !locked)
+            builder.command(tr(DirectorLang.Timeline.ContextMenu.DUPLICATE_CLIP), new DuplicateClipCommand(model, track, clip), null, !locked)
                    .item(tr(DirectorLang.Timeline.ContextMenu.DELETE_CLIP), () -> deleteClipAndClearSelection(deleteCmd, clip), "Del", !locked);
             appendSplit(builder, clip);
         }

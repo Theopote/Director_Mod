@@ -158,23 +158,24 @@ public final class TimelineSnapping {
             for (TimelineTrack track : tracks) {
                 for (TimelineClip clip : track.getClips()) {
                     if (clip == null) continue;
-                    if (snapToClipEdges && clip != activeClip && clip != excluded) {
+                    boolean clipExcluded = clip == activeClip || isExcluded(clip, excluded);
+                    if (snapToClipEdges && !clipExcluded) {
                         offer(candidates, clip.getStartTime(), 2);
                         offer(candidates, clip.getEndTime(), 2);
                     }
-                    if (snapToKeyframes && clip != excluded) {
+                    if (snapToKeyframes && !isExcluded(clip, excluded)) {
                         for (var key : clip.getClipKeyframes()) {
-                            if (key != excluded) offer(candidates, key.getTime(), 3);
+                            if (!isExcluded(key, excluded)) offer(candidates, key.getTime(), 3);
                         }
                     }
-                    if (snapToClipEdges && clip != activeClip && clip != excluded
+                    if (snapToClipEdges && !clipExcluded
                             && clip instanceof com.director.timeline.model.entity.EntityTimelineClip actor
                             && actor.getEntityClip() instanceof com.director.timeline.model.entity.EntitySpawnClip spawn
                             && !spawn.isMuted()) {
                         for (var intervals : java.util.List.of(spawn.getActionIntervals(), spawn.getPoseIntervals(),
                                 spawn.getLookTargets(), spawn.getStateIntervals())) {
                             for (var interval : intervals) {
-                                if (interval == excluded || interval.isMuted()) continue;
+                                if (isExcluded(interval, excluded) || interval.isMuted()) continue;
                                 float start = Math.max(interval.getStartTime(), spawn.getStartTime());
                                 float end = Math.min(interval.getEndTime(), spawn.getEndTime());
                                 if (end > start) {
@@ -187,18 +188,18 @@ public final class TimelineSnapping {
                 }
                 if (snapToKeyframes) {
                     for (var key : track.getAutomationKeyframes()) {
-                        if (key != excluded) offer(candidates, key.getStartTime(), 3);
+                        if (!isExcluded(key, excluded)) offer(candidates, key.getStartTime(), 3);
                     }
                 }
                 for (var path : track.getCameraPathClips()) {
-                    if (path == null || !path.isEnabled() || path == excluded) continue;
+                    if (path == null || !path.isEnabled() || isExcluded(path, excluded)) continue;
                     if (snapToClipEdges) {
                         offer(candidates, path.getStartTime(), 2);
                         offer(candidates, path.getEndTime(), 2);
                     }
                     if (snapToKeyframes && path instanceof com.director.timeline.model.camera.path.CustomPathClip custom) {
                         for (var key : custom.getKeyframes()) {
-                            if (key != excluded) offer(candidates, key.getTime(), 3);
+                            if (!isExcluded(key, excluded)) offer(candidates, key.getTime(), 3);
                         }
                     }
                 }
@@ -207,24 +208,31 @@ public final class TimelineSnapping {
         }
     }
 
+    private static boolean isExcluded(Object candidate, Object excluded) {
+        if (candidate == null || excluded == null) return false;
+        if (candidate == excluded) return true;
+        return excluded instanceof java.util.Collection<?> collection && collection.contains(candidate);
+    }
+
     private static void collect(TimelineModel model, TimelineTrack track, TimelineClip activeClip,
                                 Object excluded, Candidate best) {
         for (TimelineClip clip : track.getClips()) {
             if (clip == null) continue;
-            if (model.snapToClipEdges() && clip != activeClip && clip != excluded) {
+            boolean clipExcluded = clip == activeClip || isExcluded(clip, excluded);
+            if (model.snapToClipEdges() && !clipExcluded) {
                 best.offer(clip.getStartTime(), 2); best.offer(clip.getEndTime(), 2);
             }
-            if (model.snapToKeyframes() && clip != excluded) {
-                for (var key : clip.getClipKeyframes()) if (key != excluded) best.offer(key.getTime(), 3);
+            if (model.snapToKeyframes() && !isExcluded(clip, excluded)) {
+                for (var key : clip.getClipKeyframes()) if (!isExcluded(key, excluded)) best.offer(key.getTime(), 3);
             }
-            if (model.snapToClipEdges() && clip != activeClip && clip != excluded
+            if (model.snapToClipEdges() && !clipExcluded
                     && clip instanceof com.director.timeline.model.entity.EntityTimelineClip actor
                     && actor.getEntityClip() instanceof com.director.timeline.model.entity.EntitySpawnClip spawn
                     && !spawn.isMuted()) {
                 for (var intervals : java.util.List.of(spawn.getActionIntervals(), spawn.getPoseIntervals(),
                         spawn.getLookTargets(), spawn.getStateIntervals())) {
                     for (var interval : intervals) {
-                        if (interval == excluded || interval.isMuted()) continue;
+                        if (isExcluded(interval, excluded) || interval.isMuted()) continue;
                         float start = Math.max(interval.getStartTime(), spawn.getStartTime());
                         float end = Math.min(interval.getEndTime(), spawn.getEndTime());
                         if (end > start) { best.offer(start, 2); best.offer(end, 2); }
@@ -233,12 +241,12 @@ public final class TimelineSnapping {
             }
         }
         if (model.snapToKeyframes())
-            for (var key : track.getAutomationKeyframes()) if (key != excluded) best.offer(key.getStartTime(), 3);
+            for (var key : track.getAutomationKeyframes()) if (!isExcluded(key, excluded)) best.offer(key.getStartTime(), 3);
         for (var path : track.getCameraPathClips()) {
-            if (path == null || !path.isEnabled() || path == excluded) continue;
+            if (path == null || !path.isEnabled() || isExcluded(path, excluded)) continue;
             if (model.snapToClipEdges()) { best.offer(path.getStartTime(), 2); best.offer(path.getEndTime(), 2); }
             if (model.snapToKeyframes() && path instanceof com.director.timeline.model.camera.path.CustomPathClip custom)
-                for (var key : custom.getKeyframes()) if (key != excluded) best.offer(key.getTime(), 3);
+                for (var key : custom.getKeyframes()) if (!isExcluded(key, excluded)) best.offer(key.getTime(), 3);
         }
     }
 

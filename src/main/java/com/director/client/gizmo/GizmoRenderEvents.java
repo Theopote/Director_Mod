@@ -136,6 +136,35 @@ public class GizmoRenderEvents {
                 || controller != null && controller.getTransformApplier() instanceof com.director.ui.lighting.PointLightTransformApplier;
     }
 
+    /**
+     * Cancels any in-flight world Gizmo drag when the game window loses focus (e.g. Alt+Tab),
+     * reverting uncommitted previews without committing Undo entries.
+     */
+    public static void cancelActiveWorldGizmoDrag(GizmoManager gm) {
+        var actorGizmo = com.director.ui.actor.gizmo.ActorGizmoController.getInstance();
+        if (actorGizmo.isDragging()) {
+            actorGizmo.cancelGizmoDrag();
+        }
+        var groupGizmo = com.director.ui.actor.group.ActorGroupGizmoController.getInstance();
+        if (groupGizmo.isDragging()) {
+            groupGizmo.cancelDrag();
+        }
+        var boneGizmo = com.director.ui.actor.pose.ActorBoneGizmoController.getInstance();
+        if (boneGizmo.isDragging()) {
+            boneGizmo.cancelDraft();
+        }
+        var markerDrag = com.director.ui.actor.lookat.MarkerDragController.getInstance();
+        if (markerDrag.isDragging()) {
+            markerDrag.cancelDrag();
+        }
+        com.director.ui.lighting.PointLightController.get().cancelDrag();
+        com.director.ui.camera.path.CameraPathEditController.getInstance().discardUncommittedGizmoEdit();
+        if (gm != null && gm.isActive() && gm.getController() != null
+                && gm.getController().getState() == GizmoState.DRAGGING) {
+            gm.getController().clearHover();
+        }
+    }
+
     private static void pollInteraction() {
         try {
             GizmoManager gm = GizmoManager.get();
@@ -147,10 +176,7 @@ public class GizmoRenderEvents {
                 return;
             }
             if (!client.isWindowFocused()) {
-                if (gm.isActive() && gm.getController() != null
-                        && gm.getController().getState() == GizmoState.DRAGGING) {
-                    gm.getController().update(Vec3d.ZERO, new Vec3d(0, 0, 1), false, true, false);
-                }
+                cancelActiveWorldGizmoDrag(gm);
                 lastMouseDown = false;
                 return;
             }

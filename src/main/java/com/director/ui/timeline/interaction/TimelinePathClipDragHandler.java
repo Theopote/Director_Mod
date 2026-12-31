@@ -250,8 +250,13 @@ public final class TimelinePathClipDragHandler {
 
         if (multiPathDrag != null) {
             float candidateStart = Math.max(0f, originalStart + delta);
+            java.util.Set<Object> excluded = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+            excluded.add(handle.clip);
+            for (MultiPathItem item : multiPathDrag.items) {
+                excluded.add(item.clip);
+            }
             TimelineSnapping.Result snap = TimelineSnapping.snapTime(
-                    model, candidateStart, handle.track, null, 0f, handle.clip);
+                    model, candidateStart, handle.track, null, 0f, excluded);
             float snappedDelta = Math.max(multiPathDrag.minDelta, snap.snappedTime - originalStart);
             if (hasMultiPathExternalOverlap(multiPathDrag, snappedDelta)) {
                 showOverlapHint();

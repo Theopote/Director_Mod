@@ -55,8 +55,11 @@ public class ContainerCommandService {
     }
 
     public void deleteSelectedContainers() {
-        Collection<Container> selection = containerManager.getSelectedContainersView();
-        if (selection.isEmpty()) {
+        deleteContainers(containerManager.getSelectedContainersView());
+    }
+
+    public void deleteContainers(Collection<Container> selection) {
+        if (selection == null || selection.isEmpty()) {
             return;
         }
         if (!requireAllEditable(selection, "删除")) {
@@ -69,8 +72,12 @@ public class ContainerCommandService {
     }
 
     DeleteWorldBlocksCommand prepareErase() {
+        return prepareErase(containerManager.getSelectedContainersView());
+    }
+
+    DeleteWorldBlocksCommand prepareErase(Collection<Container> selection) {
         if (commandHistory == null) throw new IllegalStateException("gui.director.container.erase.failed");
-        return new DeleteWorldBlocksCommand(containerManager, containerManager.getSelectedContainersView());
+        return new DeleteWorldBlocksCommand(containerManager, selection != null ? selection : Collections.emptyList());
     }
 
     void erase(DeleteWorldBlocksCommand command) {
@@ -139,8 +146,11 @@ public class ContainerCommandService {
     /* ---------------------- 分组 / 合并 ---------------------- */
 
     public Container groupSelectedContainers() {
-        Collection<Container> selection = containerManager.getSelectedContainersView();
-        if (selection.isEmpty()) {
+        return groupContainers(containerManager.getSelectedContainersView());
+    }
+
+    public Container groupContainers(Collection<Container> selection) {
+        if (selection == null || selection.isEmpty()) {
             return null;
         }
         if (!requireAllEditable(selection, "分组")) {
@@ -155,8 +165,11 @@ public class ContainerCommandService {
     }
 
     public void ungroupSelectedContainers() {
-        Collection<Container> selection = containerManager.getSelectedContainersView();
-        if (selection.isEmpty()) {
+        ungroupContainers(containerManager.getSelectedContainersView());
+    }
+
+    public void ungroupContainers(Collection<Container> selection) {
+        if (selection == null || selection.isEmpty()) {
             return;
         }
         List<Container> groups = selection.stream()
@@ -176,8 +189,11 @@ public class ContainerCommandService {
     }
 
     public boolean canUngroupSelection() {
-        Collection<Container> selection = containerManager.getSelectedContainersView();
-        if (selection.isEmpty()) {
+        return canUngroup(containerManager.getSelectedContainersView());
+    }
+
+    public boolean canUngroup(Collection<Container> selection) {
+        if (selection == null || selection.isEmpty()) {
             return false;
         }
         for (Container c : selection) {
@@ -190,8 +206,11 @@ public class ContainerCommandService {
     }
 
     public Container mergeSelection(String mergeName) {
-        Collection<Container> selection = containerManager.getSelectedContainersView();
-        if (selection.isEmpty()) {
+        return mergeContainers(containerManager.getSelectedContainersView(), mergeName);
+    }
+
+    public Container mergeContainers(Collection<Container> selection, String mergeName) {
+        if (selection == null || selection.isEmpty()) {
             return null;
         }
         if (!requireAllEditable(selection, "合并")) {

@@ -133,7 +133,7 @@ public final class CameraLookAtTargetPicker {
             return;
         }
         if (!client.isWindowFocused()) {
-            hoverPreviewPoint = null;
+            cancel();
             return;
         }
 

@@ -2,6 +2,7 @@ package com.director.ui.properties.adapters;
 
 import com.director.core.DirectorServices;
 import com.director.export.video.VideoExportManager;
+import com.director.i18n.DirectorI18n;
 import com.director.timeline.model.TimelineClip;
 import com.director.timeline.model.TimelineInterpolation;
 import com.director.timeline.model.TimelineModel;
@@ -38,7 +39,7 @@ public class AudioClipKeyframePropertyAdapter implements IPropertyAdapter<AudioC
             dragKey = null;
             dragStartTime = Float.NaN;
             dragStartVolume = Float.NaN;
-            UITheme.label("未选中音量关键帧", UITheme.DarkTheme.TEXT_DISABLED);
+            UITheme.label(DirectorI18n.translate("gui.director.properties.audio.keyframe.none"), UITheme.DarkTheme.TEXT_DISABLED);
             return false;
         }
 
@@ -59,13 +60,13 @@ public class AudioClipKeyframePropertyAdapter implements IPropertyAdapter<AudioC
         boolean locked = trackLocked || playing || scrubbing || exporting;
 
         boolean modified = false;
-        UITheme.title(TrackType.AUDIO.getIcon() + " 音量关键帧");
+        UITheme.title(TrackType.AUDIO.getIcon() + " " + DirectorI18n.translate("gui.director.properties.audio.keyframe.title"));
 
-        if (locked) {
-            InlineNotice.drawReason(trackLocked ? "音频轨道已锁定，当前不可编辑"
-                    : exporting ? "视频导出进行中，当前不可编辑"
-                    : playing ? "播放进行中，当前不可编辑"
-                    : "正在拖动播放头，当前不可编辑");
+        if (!exporting && (trackLocked || playing || scrubbing)) {
+            InlineNotice.drawReason(DirectorI18n.translate(trackLocked
+                    ? "gui.director.properties.lock.audio_track"
+                    : playing ? "gui.director.properties.lock.playing"
+                    : "gui.director.properties.lock.scrubbing"));
         }
 
         float minTime = owner != null ? owner.getStartTime() : 0.0f;

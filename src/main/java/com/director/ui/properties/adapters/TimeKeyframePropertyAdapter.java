@@ -2,6 +2,7 @@ package com.director.ui.properties.adapters;
 
 import com.director.core.DirectorServices;
 import com.director.export.video.VideoExportManager;
+import com.director.i18n.DirectorI18n;
 import com.director.timeline.model.TimelineModel;
 import com.director.timeline.model.TimelineTrack;
 import com.director.timeline.model.time.TimeKeyframe;
@@ -67,7 +68,7 @@ public class TimeKeyframePropertyAdapter implements IPropertyAdapter<TimeKeyfram
     public boolean renderProperties(TimeKeyframe keyframe) {
         if (keyframe == null) {
             resetTransientState(null);
-            UITheme.label("（没有选中关键帧）", UITheme.DarkTheme.TEXT_DISABLED);
+            UITheme.label(DirectorI18n.translate("gui.director.properties.time.keyframe.none"), UITheme.DarkTheme.TEXT_DISABLED);
             return false;
         }
 
@@ -82,8 +83,8 @@ public class TimeKeyframePropertyAdapter implements IPropertyAdapter<TimeKeyfram
         boolean isTrackActive = (keyframeTrack != null && keyframeTrack == activeTrack);
 
         if (!isTrackActive) {
-            UITheme.title(Icons.CLOCK + " " + TITLE);
-            InlineNotice.draw(InlineNotice.Level.WARNING, "此关键帧不属于当前激活的时间轨道，无法编辑或影响世界时间。");
+            UITheme.title(Icons.CLOCK + " " + DirectorI18n.translate("gui.director.properties.time.keyframe.title"));
+            InlineNotice.draw(InlineNotice.Level.WARNING, DirectorI18n.translate("gui.director.properties.time.keyframe.inactive"));
             if (Card.begin("time.inactive", "轨道状态")) {
                 PropertyRow.value("当前激活轨道", activeTrack != null ? activeTrack.getName() : "（无）");
                 if (keyframeTrack != null) {
@@ -114,13 +115,13 @@ public class TimeKeyframePropertyAdapter implements IPropertyAdapter<TimeKeyfram
         boolean timeChanged = false;
         boolean parameterChanged = false;
 
-        UITheme.title(Icons.CLOCK + " " + TITLE);
+        UITheme.title(Icons.CLOCK + " " + DirectorI18n.translate("gui.director.properties.time.keyframe.title"));
 
-        if (locked) {
-            InlineNotice.drawReason(trackLocked ? "时间轨道已锁定，当前不可编辑"
-                    : exporting ? "视频导出进行中，当前不可编辑"
-                    : playing ? "播放进行中，当前不可编辑"
-                    : "正在拖动播放头，当前不可编辑");
+        if (!exporting && (trackLocked || playing || scrubbing)) {
+            InlineNotice.drawReason(DirectorI18n.translate(trackLocked
+                    ? "gui.director.properties.lock.time_track"
+                    : playing ? "gui.director.properties.lock.playing"
+                    : "gui.director.properties.lock.scrubbing"));
         }
 
         ImGui.beginDisabled(locked);

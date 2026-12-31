@@ -137,21 +137,28 @@ public class ContainerDialogs {
         ImVec2 center = ImGui.getMainViewport().getCenter();
         ImGui.setNextWindowPos(center.x, center.y, ImGuiCond.Appearing, 0.5f, 0.5f);
         if (ImGui.beginPopupModal(tr(DirectorLang.ContainerPanel.ContextMenu.RELEASE_CONTAINER) + "###ConfirmDeletion", ImGuiWindowFlags.AlwaysAutoResize)) {
-            ImGui.text(Icons.WARNING + " " + tr(DirectorLang.ContainerPanel.Dialog.DELETE_CONFIRM));
-            ImGui.separator();
-            if (ImGui.button(tr(DirectorLang.ContainerPanel.Dialog.CONFIRM_DELETE), com.director.ui.theme.UITheme.scaled(120f), 0)) {
-                LOGGER.info("[ContainerDialogs] delete confirmed");
-                controller.deleteSelectedContainers();
-                state.setPendingDeletionRequested(false);
-                ImGui.closeCurrentPopup();
+            try {
+                ImGui.text(Icons.WARNING + " " + tr(DirectorLang.ContainerPanel.Dialog.DELETE_CONFIRM));
+                int hiddenCount = controller.getHiddenSelectedCount();
+                if (hiddenCount > 0) {
+                    ImGui.textDisabled(tr("gui.director.container.search_hidden_excluded", hiddenCount));
+                }
+                ImGui.separator();
+                if (ImGui.button(tr(DirectorLang.ContainerPanel.Dialog.CONFIRM_DELETE), com.director.ui.theme.UITheme.scaled(120f), 0)) {
+                    LOGGER.info("[ContainerDialogs] delete confirmed");
+                    controller.deleteSelectedContainers();
+                    state.setPendingDeletionRequested(false);
+                    ImGui.closeCurrentPopup();
+                }
+                ImGui.sameLine();
+                if (ImGui.button(tr(DirectorLang.Common.CANCEL), com.director.ui.theme.UITheme.scaled(120f), 0)) {
+                    LOGGER.info("[ContainerDialogs] delete cancelled");
+                    state.setPendingDeletionRequested(false);
+                    ImGui.closeCurrentPopup();
+                }
+            } finally {
+                ImGui.endPopup();
             }
-            ImGui.sameLine();
-            if (ImGui.button(tr(DirectorLang.Common.CANCEL), com.director.ui.theme.UITheme.scaled(120f), 0)) {
-                LOGGER.info("[ContainerDialogs] delete cancelled");
-                state.setPendingDeletionRequested(false);
-                ImGui.closeCurrentPopup();
-            }
-            ImGui.endPopup();
         }
     }
 

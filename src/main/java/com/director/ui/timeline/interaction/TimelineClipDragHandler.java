@@ -846,8 +846,16 @@ public final class TimelineClipDragHandler {
         float startMouseX = interactionManager.getDragStartMouseX();
         float rawDelta = renderer.xToTime(mouseX, contentX) - renderer.xToTime(startMouseX, contentX);
         float candidateStart = Math.max(0f, start0 + rawDelta);
+        java.util.Set<Object> excluded = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+        excluded.add(handle.clip);
+        for (MultiClipItem item : session.clips()) {
+            excluded.add(item.clip());
+        }
+        for (TimelineKeyframeMoves.Move kf : session.keyframes()) {
+            excluded.add(kf.key());
+        }
         TimelineSnapping.Result snap = TimelineSnapping.snapTimeCached(
-                model, candidateStart, handle.track, snappingCache(handle.clip), 0f);
+                model, candidateStart, handle.track, TimelineSnapping.createCache(model, excluded), 0f);
         snapGuideState.update(snap);
         float delta = Math.max(session.minDelta(), snap.snappedTime - start0);
         multiDragCurrentDelta = delta;

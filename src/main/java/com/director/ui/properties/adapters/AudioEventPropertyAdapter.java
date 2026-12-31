@@ -2,6 +2,7 @@ package com.director.ui.properties.adapters;
 
 import com.director.core.DirectorServices;
 import com.director.export.video.VideoExportManager;
+import com.director.i18n.DirectorI18n;
 import com.director.timeline.model.TimelineClip;
 import com.director.timeline.model.TimelineModel;
 import com.director.timeline.model.TimelineTrack;
@@ -44,7 +45,7 @@ public class AudioEventPropertyAdapter implements IPropertyAdapter<AudioEvent> {
     public boolean renderProperties(AudioEvent event) {
         if (event == null) {
             resetTransientState(null);
-            UITheme.label("未选中音频事件", UITheme.DarkTheme.TEXT_DISABLED);
+            UITheme.label(DirectorI18n.translate("gui.director.properties.audio.event.none"), UITheme.DarkTheme.TEXT_DISABLED);
             return false;
         }
 
@@ -62,13 +63,13 @@ public class AudioEventPropertyAdapter implements IPropertyAdapter<AudioEvent> {
 
         boolean modified = false;
 
-        UITheme.title(TrackType.AUDIO.getIcon() + " 音频事件");
+        UITheme.title(TrackType.AUDIO.getIcon() + " " + DirectorI18n.translate("gui.director.properties.audio.event.title"));
 
-        if (locked) {
-            InlineNotice.drawReason(trackLocked ? "音频轨道已锁定，当前不可编辑"
-                    : exporting ? "视频导出进行中，当前不可编辑"
-                    : playing ? "播放进行中，当前不可编辑"
-                    : "正在拖动播放头，当前不可编辑");
+        if (!exporting && (trackLocked || playing || scrubbing)) {
+            InlineNotice.drawReason(DirectorI18n.translate(trackLocked
+                    ? "gui.director.properties.lock.audio_track"
+                    : playing ? "gui.director.properties.lock.playing"
+                    : "gui.director.properties.lock.scrubbing"));
         }
 
         if (Card.begin("audio.event.basic", "基础")) {

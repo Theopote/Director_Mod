@@ -2,6 +2,7 @@ package com.director.ui.properties.adapters;
 
 import com.director.core.DirectorServices;
 import com.director.export.video.VideoExportManager;
+import com.director.i18n.DirectorI18n;
 import com.director.timeline.model.TimelineModel;
 import com.director.timeline.model.TimelineTrack;
 import com.director.timeline.model.season.SeasonKeyframe;
@@ -63,7 +64,7 @@ public class SeasonKeyframePropertyAdapter implements IPropertyAdapter<SeasonKey
     public boolean renderProperties(SeasonKeyframe keyframe) {
         if (keyframe == null) {
             resetTransientState(null);
-            UITheme.label("（没有选中关键帧）", UITheme.DarkTheme.TEXT_DISABLED);
+            UITheme.label(DirectorI18n.translate("gui.director.properties.season.keyframe.none"), UITheme.DarkTheme.TEXT_DISABLED);
             return false;
         }
 
@@ -79,8 +80,8 @@ public class SeasonKeyframePropertyAdapter implements IPropertyAdapter<SeasonKey
         boolean isTrackActive = (keyframeTrack != null && keyframeTrack == activeTrack);
 
         if (!isTrackActive) {
-            UITheme.title(Icons.CALENDAR + " " + TITLE);
-            InlineNotice.draw(InlineNotice.Level.WARNING, "此关键帧不属于当前激活的季节轨道，无法编辑或影响世界中的季节。");
+            UITheme.title(Icons.CALENDAR + " " + DirectorI18n.translate("gui.director.properties.season.keyframe.title"));
+            InlineNotice.draw(InlineNotice.Level.WARNING, DirectorI18n.translate("gui.director.properties.season.keyframe.inactive"));
             if (Card.begin("season.inactive", "轨道状态")) {
                 PropertyRow.value("当前激活轨道", activeTrack != null ? activeTrack.getName() : "（无）");
                 if (keyframeTrack != null) {
@@ -111,13 +112,13 @@ public class SeasonKeyframePropertyAdapter implements IPropertyAdapter<SeasonKey
         boolean timeChanged = false;
         boolean paramChanged = false;
 
-        UITheme.title(Icons.CALENDAR + " " + TITLE);
+        UITheme.title(Icons.CALENDAR + " " + DirectorI18n.translate("gui.director.properties.season.keyframe.title"));
 
-        if (locked) {
-            InlineNotice.drawReason(trackLocked ? "季节轨道已锁定，当前不可编辑"
-                    : exporting ? "视频导出进行中，当前不可编辑"
-                    : playing ? "播放进行中，当前不可编辑"
-                    : "正在拖动播放头，当前不可编辑");
+        if (!exporting && (trackLocked || playing || scrubbing)) {
+            InlineNotice.drawReason(DirectorI18n.translate(trackLocked
+                    ? "gui.director.properties.lock.season_track"
+                    : playing ? "gui.director.properties.lock.playing"
+                    : "gui.director.properties.lock.scrubbing"));
         }
 
         ImGui.beginDisabled(locked);

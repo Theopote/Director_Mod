@@ -172,9 +172,9 @@ public class ContainerPanel extends AbstractPanel implements ContainerManager.Co
         return _containerTreeFocused;
     }
 
-    /** 请求删除选中容器（有选中则 setPendingDeletionRequested，由 Facade/Shortcut 调用；Delete 已迁出 handleKeyboardShortcuts） */
+    /** 请求删除选中容器（有可见选中则 setPendingDeletionRequested，由 Facade/Shortcut 调用；Delete 已迁出 handleKeyboardShortcuts） */
     public void requestDeleteSelected() {
-        if (!containerManager.getSelectedContainersView().isEmpty()) {
+        if (controller.hasActionableSelection()) {
             state.setPendingDeletionRequested(true);
         }
     }

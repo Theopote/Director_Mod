@@ -72,6 +72,8 @@ public abstract class MouseMixin {
         }
 
         if (!client.isWindowFocused()) {
+            lastX = x;
+            lastY = y;
             if (director$isDragging) {
                 director$isDragging = false;
             }

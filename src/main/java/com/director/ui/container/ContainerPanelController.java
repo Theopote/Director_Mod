@@ -52,6 +52,38 @@ public class ContainerPanelController {
         return containerManager.getSelectedContainersView();
     }
 
+    /**
+     * 返回当前可执行批量操作的选中容器集合。
+     * 当启用搜索或筛选时，仅包含当前可见列表中的选中容器，避免误删或误改被搜索隐藏的容器。
+     */
+    public Set<Container> getActionableSelectedContainers() {
+        Set<Container> raw = containerManager.getSelectedContainersView();
+        if (raw.isEmpty() || filteredVisibleOrder == null) {
+            return raw;
+        }
+        java.util.Set<Container> visibleSet = new java.util.HashSet<>(filteredVisibleOrder);
+        java.util.Set<Container> scoped = new java.util.LinkedHashSet<>();
+        for (Container container : raw) {
+            if (visibleSet.contains(container)) {
+                scoped.add(container);
+            }
+        }
+        return java.util.Collections.unmodifiableSet(scoped);
+    }
+
+    /** 返回当前选中但因搜索/筛选而隐藏的容器数量。 */
+    public int getHiddenSelectedCount() {
+        Set<Container> raw = containerManager.getSelectedContainersView();
+        if (raw.isEmpty() || filteredVisibleOrder == null) {
+            return 0;
+        }
+        return Math.max(0, raw.size() - getActionableSelectedContainers().size());
+    }
+
+    public boolean hasActionableSelection() {
+        return !getActionableSelectedContainers().isEmpty();
+    }
+
     public Container getSelectedContainer() {
         return containerManager.getSelectedContainer();
     }
@@ -124,7 +156,16 @@ public class ContainerPanelController {
     }
 
     public boolean canMergeSelection() {
-        return containerManager.canMergeSelection();
+        Set<Container> selection = getActionableSelectedContainers();
+        if (selection.size() < 2) {
+            return false;
+        }
+        for (Container c : selection) {
+            if (c == null || c.isGroup() || c.isLocked()) {
+                return false;
+            }
+        }
+        return true;
     }
 
     public boolean canUndo() {
@@ -184,13 +225,16 @@ public class ContainerPanelController {
     public void deleteSelectedContainers() {
         // ✅ 删除容器时取消正在进行的重命名（避免编辑已删除的容器）
         cancelEditingIfActive();
-        
-        org.slf4j.LoggerFactory.getLogger(ContainerPanelController.class).debug("[ContainerPanelController] 执行删除选中容器");
-        commandService.deleteSelectedContainers();
+        Set<Container> targets = getActionableSelectedContainers();
+        if (targets.isEmpty()) {
+            return;
+        }
+        org.slf4j.LoggerFactory.getLogger(ContainerPanelController.class).debug("[ContainerPanelController] 执行删除选中容器 (count={})", targets.size());
+        commandService.deleteContainers(targets);
     }
 
     com.director.core.container.commands.DeleteWorldBlocksCommand prepareErase() {
-        return commandService.prepareErase();
+        return commandService.prepareErase(getActionableSelectedContainers());
     }
 
     void erase(com.director.core.container.commands.DeleteWorldBlocksCommand command) {
@@ -218,7 +262,7 @@ public class ContainerPanelController {
     /* -------------------- 分组 / 合并 -------------------- */
 
     public void groupSelectedContainers() {
-        Container group = commandService.groupSelectedContainers();
+        Container group = commandService.groupContainers(getActionableSelectedContainers());
         if (group != null) {
             state.setRenamingContainerId(group.getId());
         }
@@ -226,15 +270,15 @@ public class ContainerPanelController {
 
     public void ungroupSelectedContainers() {
         cancelEditingIfActive();
-        commandService.ungroupSelectedContainers();
+        commandService.ungroupContainers(getActionableSelectedContainers());
     }
 
     public boolean canUngroupSelection() {
-        return commandService.canUngroupSelection();
+        return commandService.canUngroup(getActionableSelectedContainers());
     }
 
     public void mergeSelection(String mergeName) {
-        Container merged = commandService.mergeSelection(mergeName);
+        Container merged = commandService.mergeContainers(getActionableSelectedContainers(), mergeName);
         if (merged != null) {
             state.setRenamingContainerId(merged.getId());
         }
@@ -276,7 +320,7 @@ public class ContainerPanelController {
      * @param tagColor 标签颜色（ARGB）
      */
     public void batchSetContainerTagColors(Integer tagColor) {
-        Set<Container> selected = containerManager.getSelectedContainersView();
+        Set<Container> selected = getActionableSelectedContainers();
         if (!selected.isEmpty()) {
             // 批量设置标签颜色
             commandService.batchSetMetadata(selected, "tagColor", tagColor);
@@ -287,7 +331,7 @@ public class ContainerPanelController {
      * 批量设置选中容器的锁定状态（一次 undo/redo）
      */
     public void batchSetContainerLocked(boolean locked) {
-        Set<Container> selected = containerManager.getSelectedContainersView();
+        Set<Container> selected = getActionableSelectedContainers();
         if (!selected.isEmpty()) {
             commandService.batchSetContainerLocked(selected, locked);
         }
@@ -297,7 +341,7 @@ public class ContainerPanelController {
      * 批量设置选中容器的可见性状态（一次 undo/redo）
      */
     public void batchSetContainerState(com.director.core.container.ContainerState state) {
-        Set<Container> selected = containerManager.getSelectedContainersView();
+        Set<Container> selected = getActionableSelectedContainers();
         if (!selected.isEmpty()) {
             commandService.batchSetContainerState(selected, state);
         }

@@ -2,6 +2,7 @@ package com.director.ui.properties.adapters;
 
 import com.director.core.DirectorServices;
 import com.director.export.video.VideoExportManager;
+import com.director.i18n.DirectorI18n;
 import com.director.timeline.model.TimelineInterpolation;
 import com.director.timeline.model.TimelineModel;
 import com.director.timeline.model.TimelineTrack;
@@ -80,7 +81,7 @@ public class WeatherKeyframePropertyAdapter implements IPropertyAdapter<WeatherK
     public boolean renderProperties(WeatherKeyframe kf) {
         if (kf == null) {
             resetTransientState(null);
-            UITheme.label("(未选中天气关键帧)", UITheme.DarkTheme.TEXT_DISABLED);
+            UITheme.label(DirectorI18n.translate("gui.director.properties.weather.keyframe.none"), UITheme.DarkTheme.TEXT_DISABLED);
             return false;
         }
 
@@ -96,8 +97,8 @@ public class WeatherKeyframePropertyAdapter implements IPropertyAdapter<WeatherK
         boolean isTrackActive = (keyframeTrack != null && keyframeTrack == activeTrack);
 
         if (!isTrackActive) {
-            UITheme.title(TITLE);
-            InlineNotice.draw(InlineNotice.Level.WARNING, "此关键帧不属于当前激活的天气轨道，无法编辑或影响世界天气。");
+            UITheme.title(Icons.LIGHTNING + " " + DirectorI18n.translate("gui.director.properties.weather.keyframe.title"));
+            InlineNotice.draw(InlineNotice.Level.WARNING, DirectorI18n.translate("gui.director.properties.weather.keyframe.inactive"));
             if (Card.begin("weather.inactive", "轨道状态")) {
                 PropertyRow.value("当前激活轨道", activeTrack != null ? activeTrack.getName() : "（无）");
                 if (keyframeTrack != null) {
@@ -128,14 +129,16 @@ public class WeatherKeyframePropertyAdapter implements IPropertyAdapter<WeatherK
         boolean timeChanged = false;
         boolean parameterChanged = false;
 
-        UITheme.title(TITLE);
+        UITheme.title(Icons.LIGHTNING + " " + DirectorI18n.translate("gui.director.properties.weather.keyframe.title"));
 
         if (locked) {
             revertPendingDragIfNeeded(weatherController);
-            InlineNotice.drawReason(trackLocked ? "天气轨道已锁定，当前不可编辑"
-                    : exporting ? "视频导出进行中，当前不可编辑"
-                    : playing ? "播放进行中，当前不可编辑"
-                    : "正在拖动播放头，当前不可编辑");
+            if (!exporting) {
+                InlineNotice.drawReason(DirectorI18n.translate(trackLocked
+                        ? "gui.director.properties.lock.weather_track"
+                        : playing ? "gui.director.properties.lock.playing"
+                        : "gui.director.properties.lock.scrubbing"));
+            }
         }
 
         ImGui.beginDisabled(locked);

@@ -137,7 +137,7 @@ class ContainerTreeInteractionHandler {
 
     boolean setupDragAndDrop(Container container, boolean hovered) {
         boolean dragSourceActive = false;
-        java.util.Collection<Container> selectedContainers = controller.getSelectedContainers();
+        java.util.Collection<Container> selectedContainers = controller.getActionableSelectedContainers();
         boolean isSelected = controller.isContainerSelected(container.getId());
         boolean hasMultipleSelection = selectedContainers.size() > 1 && isSelected;
         boolean isOnTimeline = timelineContainerIds.contains(container.getId());
@@ -306,7 +306,7 @@ class ContainerTreeInteractionHandler {
                     }
                 });
 
-                boolean hasSelection = controller.hasSelection();
+                boolean hasSelection = controller.hasActionableSelection();
                 boolean timelineSelection = hasTimelineControlledSelection();
                 renderMenuItem(tr(DirectorLang.ContainerPanel.ContextMenu.GROUP_SELECTED), "", !hasSelection || timelineSelection, controller::groupSelectedContainers);
                 renderMenuItem(tr(DirectorLang.ContainerPanel.ContextMenu.UNGROUP_SELECTED), "", !controller.canUngroupSelection() || timelineSelection, controller::ungroupSelectedContainers);
@@ -349,7 +349,7 @@ class ContainerTreeInteractionHandler {
     }
 
     private void renderItemContextMenu(Container container) {
-        int selCount = controller.getSelectedContainers().size();
+        int selCount = controller.getActionableSelectedContainers().size();
         if (selCount > 1) {
             UITheme.colored(UITheme.Semantic.INFO,
                 tr(DirectorLang.ContainerPanel.ContextMenu.SELECTED_COUNT, selCount));
@@ -357,6 +357,10 @@ class ContainerTreeInteractionHandler {
             ImGui.textDisabled("(" + container.getName() + ")");
         } else {
             UITheme.colored(UITheme.Semantic.INFO, container.getName());
+        }
+        int hiddenCount = controller.getHiddenSelectedCount();
+        if (hiddenCount > 0) {
+            ImGui.textDisabled(tr("gui.director.container.search_hidden_excluded", hiddenCount));
         }
         if (isTimelineControlled(container)) {
             ImGui.sameLine();
@@ -532,7 +536,7 @@ class ContainerTreeInteractionHandler {
     }
 
     private void renderContextMenu_CommonOrganizationActions() {
-        boolean hasSelection = controller.hasSelection();
+        boolean hasSelection = controller.hasActionableSelection();
         boolean timelineSelection = hasTimelineControlledSelection();
         renderMenuItem(tr(DirectorLang.ContainerPanel.ContextMenu.GROUP_SELECTED), "", !hasSelection || timelineSelection, controller::groupSelectedContainers);
         renderMenuItem(tr(DirectorLang.ContainerPanel.ContextMenu.UNGROUP_SELECTED), "", !controller.canUngroupSelection() || timelineSelection, controller::ungroupSelectedContainers);
@@ -555,9 +559,9 @@ class ContainerTreeInteractionHandler {
      * 仅在 hasSelection 且（存在可移动到的组 或 存在在组内的选中）时显示本区块。
      */
     private void renderContextMenu_MoveToFromGroup() {
-        if (!controller.hasSelection()) return;
+        if (!controller.hasActionableSelection()) return;
         if (hasTimelineControlledSelection()) return;
-        java.util.Collection<Container> selected = controller.getSelectedContainers();
+        java.util.Collection<Container> selected = controller.getActionableSelectedContainers();
         List<Container> validGroups = collectValidTargetGroups(selected);
         boolean anyInGroup = selected.stream().anyMatch(c -> c.getParent() != null);
         if (validGroups.isEmpty() && !anyInGroup) return;
@@ -609,7 +613,7 @@ class ContainerTreeInteractionHandler {
     }
 
     private void executeMoveOutOfGroup() {
-        java.util.Collection<Container> selected = controller.getSelectedContainers();
+        java.util.Collection<Container> selected = controller.getActionableSelectedContainers();
         Map<UUID, List<UUID>> byTarget = new HashMap<>(); // key: 目标父级 id，null 表示根
         for (Container c : selected) {
             Container p = c.getParent();
@@ -635,7 +639,7 @@ class ContainerTreeInteractionHandler {
     }
 
     private void renderContextMenu_CommonStateActions(Container container, boolean isGroup) {
-        int selCount = controller.getSelectedContainers().size();
+        int selCount = controller.getActionableSelectedContainers().size();
         boolean timelineSelection = hasTimelineControlledSelection();
         String hideLabel = isGroup
             ? tr(DirectorLang.ContainerPanel.ContextMenu.HIDE)
@@ -691,8 +695,8 @@ class ContainerTreeInteractionHandler {
         
         boolean timelineSelection = hasTimelineControlledSelection();
         renderMenu(tr(DirectorLang.ContainerPanel.ContextMenu.SET_TAG_COLOR), timelineSelection, () -> {
-            boolean hasSelection = controller.hasSelection();
-            int selectedCount = hasSelection ? controller.getSelectedContainers().size() : 1;
+            boolean hasSelection = controller.hasActionableSelection();
+            int selectedCount = hasSelection ? controller.getActionableSelectedContainers().size() : 1;
 
             ImGui.textDisabled(tr(DirectorLang.ContainerPanel.ContextMenu.TAG_COLOR_SELECTED, selectedCount));
             ImGui.separator();
@@ -723,7 +727,7 @@ class ContainerTreeInteractionHandler {
     }
 
     private boolean hasTimelineControlledSelection() {
-        for (Container container : controller.getSelectedContainers()) {
+        for (Container container : controller.getActionableSelectedContainers()) {
             if (isTimelineControlled(container)) {
                 return true;
             }
