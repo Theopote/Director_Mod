@@ -96,9 +96,12 @@ public final class OrthoPathClipPropertyAdapter implements IPropertyAdapter<Orth
         boolean scrubbing = model != null && model.isScrubbing();
         boolean exporting = VideoExportManager.getInstance().isExporting();
         boolean locked = trackLocked || playing || scrubbing || exporting;
-        float playhead = model != null
-                ? Math.clamp(model.getCurrentTime(), clip.getStartTime(), clip.getEndTime())
-                : clip.getStartTime();
+        OrthoPathClip.OrthoKeyframe selectedKf = findSelectedKeyframe(model, clip);
+        float playhead = selectedKf != null
+                ? selectedKf.getTime()
+                : (model != null
+                    ? Math.clamp(model.getCurrentTime(), clip.getStartTime(), clip.getEndTime())
+                    : clip.getStartTime());
         OrthoPathClip.SampledState live = clip.sampleState(playhead);
 
         boolean modified = false;
@@ -283,7 +286,7 @@ public final class OrthoPathClipPropertyAdapter implements IPropertyAdapter<Orth
                         OrthoPathClip.MAX_ORTHO_HALF_HEIGHT, "%.1f m")) {
                     applyLiveChange(clip, playhead, live.targetCenter(), live.yaw(), live.pitch(),
                             halfH[0], clip.isManualClippingPlanes(), live.nearPlane(), live.farPlane());
-                    refreshPreview(model);
+                    refreshPreview(model, playhead);
                     modified = true;
                 }
 
@@ -353,7 +356,7 @@ public final class OrthoPathClipPropertyAdapter implements IPropertyAdapter<Orth
                 if (ImGui.dragFloat("##orthoPullback", pullbackArr, Math.max(1.0f, clip.getPullbackDistance() * 0.02f),
                         16.0f, 4096.0f, "%.0f m")) {
                     clip.setPullbackDistance(pullbackArr[0]);
-                    refreshPreview(model);
+                    refreshPreview(model, playhead);
                     modified = true;
                 }
 
@@ -392,7 +395,7 @@ public final class OrthoPathClipPropertyAdapter implements IPropertyAdapter<Orth
                 if (ImGui.dragFloat3("##orthoCenter", pos, 0.25f, -30_000_000f, 30_000_000f, "%.1f")) {
                     applyLiveChange(clip, playhead, new Vec3d(pos[0], pos[1], pos[2]), live.yaw(), live.pitch(),
                             live.orthoHalfHeight(), clip.isManualClippingPlanes(), live.nearPlane(), live.farPlane());
-                    refreshPreview(model);
+                    refreshPreview(model, playhead);
                     modified = true;
                 }
 
@@ -401,7 +404,7 @@ public final class OrthoPathClipPropertyAdapter implements IPropertyAdapter<Orth
                 if (ImGui.dragFloat("##orthoYaw", yawArr, 0.5f, -180.0f, 180.0f, "%.1f°")) {
                     applyLiveChange(clip, playhead, live.targetCenter(), yawArr[0], live.pitch(),
                             live.orthoHalfHeight(), clip.isManualClippingPlanes(), live.nearPlane(), live.farPlane());
-                    refreshPreview(model);
+                    refreshPreview(model, playhead);
                     modified = true;
                 }
 
@@ -410,7 +413,7 @@ public final class OrthoPathClipPropertyAdapter implements IPropertyAdapter<Orth
                 if (ImGui.dragFloat("##orthoPitch", pitchArr, 0.5f, -89.9f, 89.9f, "%.1f°")) {
                     applyLiveChange(clip, playhead, live.targetCenter(), live.yaw(), pitchArr[0],
                             live.orthoHalfHeight(), clip.isManualClippingPlanes(), live.nearPlane(), live.farPlane());
-                    refreshPreview(model);
+                    refreshPreview(model, playhead);
                     modified = true;
                 }
 
@@ -430,7 +433,7 @@ public final class OrthoPathClipPropertyAdapter implements IPropertyAdapter<Orth
                             OrthoPathClip.MAX_NEAR_PLANE, "%.2f m")) {
                         applyLiveChange(clip, playhead, live.targetCenter(), live.yaw(), live.pitch(),
                                 live.orthoHalfHeight(), true, nearArr[0], live.farPlane());
-                        refreshPreview(model);
+                        refreshPreview(model, playhead);
                         modified = true;
                     }
                     float[] farArr = { live.farPlane() };
@@ -439,7 +442,7 @@ public final class OrthoPathClipPropertyAdapter implements IPropertyAdapter<Orth
                             OrthoPathClip.MAX_FAR_PLANE, "%.1f m")) {
                         applyLiveChange(clip, playhead, live.targetCenter(), live.yaw(), live.pitch(),
                                 live.orthoHalfHeight(), true, live.nearPlane(), farArr[0]);
-                        refreshPreview(model);
+                        refreshPreview(model, playhead);
                         modified = true;
                     }
                 } else if (clip.getViewPreset().isSection()) {
@@ -447,7 +450,7 @@ public final class OrthoPathClipPropertyAdapter implements IPropertyAdapter<Orth
                     PropertyRow.field(tr("gui.director.camera.ortho.section_offset"));
                     if (ImGui.dragFloat("##orthoSecOffset", secOffset, 0.5f, 0.0f, 256.0f, "%.1f m")) {
                         clip.setSectionNearOffset(secOffset[0]);
-                        refreshPreview(model);
+                        refreshPreview(model, playhead);
                         modified = true;
                     }
                 }
@@ -668,12 +671,40 @@ public final class OrthoPathClipPropertyAdapter implements IPropertyAdapter<Orth
 
     private void applyPresetWithUndo(TimelineModel model, OrthoPathClip clip, OrthoViewPreset preset) {
         OrthoPathClip before = clip.copy();
+        OrthoPathClip.OrthoKeyframe selectedKf = findSelectedKeyframe(model, clip);
+        float editTime = selectedKf != null
+                ? selectedKf.getTime()
+                : (model != null
+                    ? Math.clamp(model.getCurrentTime(), clip.getStartTime(), clip.getEndTime())
+                    : clip.getStartTime());
+        OrthoPathClip.SampledState live = clip.sampleState(editTime);
         clip.applyPreset(preset);
-        float playhead = model != null
-                ? Math.clamp(model.getCurrentTime(), clip.getStartTime(), clip.getEndTime())
-                : clip.getStartTime();
-        syncActiveKeyframeIfAnimated(clip, playhead);
+        if (clip.hasKeyframes()) {
+            // 仅更新当前关键帧的朝向角度，保留其原有的目标中心与视口半高，防止视口跳变
+            clip.upsertKeyframeFromState(
+                    editTime,
+                    live.targetCenter(),
+                    clip.getYaw(),
+                    clip.getPitch(),
+                    live.orthoHalfHeight(),
+                    clip.isManualClippingPlanes(),
+                    live.nearPlane(),
+                    live.farPlane()
+            );
+        }
         commitSnapshot(model, clip, before, "Apply Ortho View Preset");
+    }
+
+    private static OrthoPathClip.OrthoKeyframe findSelectedKeyframe(TimelineModel model, OrthoPathClip clip) {
+        if (model == null || clip == null || !clip.hasKeyframes()) {
+            return null;
+        }
+        for (OrthoPathClip.OrthoKeyframe kf : clip.getKeyframes()) {
+            if (kf != null && model.isSelected(kf)) {
+                return kf;
+            }
+        }
+        return null;
     }
 
     private static void syncActiveKeyframeIfAnimated(OrthoPathClip clip, float playhead) {
@@ -745,6 +776,16 @@ public final class OrthoPathClipPropertyAdapter implements IPropertyAdapter<Orth
         if (model != null) {
             model.markDirty();
             TimelineCameraController.getInstance().previewAt(model.getCurrentTime());
+        }
+    }
+
+    private static void refreshPreview(TimelineModel model, float previewTime) {
+        if (model != null) {
+            model.markDirty();
+            if (Math.abs(model.getCurrentTime() - previewTime) > 1e-4f) {
+                model.setCurrentTime(previewTime);
+            }
+            TimelineCameraController.getInstance().previewAt(previewTime);
         }
     }
 

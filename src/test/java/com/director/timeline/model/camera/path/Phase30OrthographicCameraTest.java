@@ -281,6 +281,10 @@ class Phase30OrthographicCameraTest {
         TimelineTrack camTrack = new TimelineTrack("Cam", TrackType.CAMERA);
         camTrack.addCameraPathClip(zoomClip);
         assertSame(zoomClip, camTrack.findOrthoPathClipForKeyframe(zoomClip.getKeyframes().get(0)));
+        // OrthoKeyframe equality by UUID preserves timeline selection across copy/undo
+        OrthoPathClip copiedZoom = zoomClip.copy();
+        assertEquals(zoomClip.getKeyframes().get(0), copiedZoom.getKeyframes().get(0));
+        assertEquals(zoomClip.getKeyframes().get(0).hashCode(), copiedZoom.getKeyframes().get(0).hashCode());
 
         // Aspect-aware blueprint export dimensions (16:9, 9:16, 1:1, 4:3)
         assertArrayEquals(new int[] { 1920, 1080 }, BlueprintOverlayLayout.computeExportDimensions(16f / 9f, 1080));

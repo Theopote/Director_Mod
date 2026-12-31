@@ -78,6 +78,16 @@ public class OrthoPathClip extends CameraPathClip {
         }
 
         @Override
+        public boolean equals(Object o) {
+            return this == o || (o instanceof OrthoKeyframe other && id.equals(other.id));
+        }
+
+        @Override
+        public int hashCode() {
+            return id.hashCode();
+        }
+
+        @Override
         public UUID getId() { return id; }
         @Override
         public String getName() { return String.format("Ortho KF @ %.2fs", time); }
