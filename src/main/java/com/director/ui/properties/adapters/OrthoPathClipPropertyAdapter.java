@@ -234,10 +234,71 @@ public final class OrthoPathClipPropertyAdapter implements IPropertyAdapter<Orth
                 }
 
                 float[] halfH = { clip.getOrthoHalfHeight() };
+                float dragSpeed = Math.max(0.25f, clip.getOrthoHalfHeight() * 0.02f);
                 PropertyRow.field(tr("gui.director.camera.ortho.half_height"));
-                if (ImGui.dragFloat("##orthoHalfH", halfH, 0.25f, OrthoPathClip.MIN_ORTHO_HALF_HEIGHT,
+                if (ImGui.dragFloat("##orthoHalfH", halfH, dragSpeed, OrthoPathClip.MIN_ORTHO_HALF_HEIGHT,
                         OrthoPathClip.MAX_ORTHO_HALF_HEIGHT, "%.1f m")) {
                     clip.setOrthoHalfHeight(halfH[0]);
+                    refreshPreview(model);
+                    modified = true;
+                }
+
+                // 快捷视野缩放（0.5x 放大细节 / 2x 扩大范围）
+                PropertyRow.field(tr("gui.director.camera.ortho.quick_zoom"));
+                float zoomAvail = ImGui.getContentRegionAvailX();
+                float zoomBtnW = Math.max(36f, (zoomAvail - spacingX) * 0.5f);
+                if (ImGui.button("0.5x (-)", zoomBtnW, 0)) {
+                    OrthoPathClip before = clip.copy();
+                    clip.setOrthoHalfHeight(clip.getOrthoHalfHeight() * 0.5f);
+                    commitSnapshot(model, clip, before, "Zoom In Ortho Viewport");
+                    modified = true;
+                }
+                ImGui.sameLine();
+                if (ImGui.button("2.0x (+)", zoomBtnW, 0)) {
+                    OrthoPathClip before = clip.copy();
+                    clip.setOrthoHalfHeight(clip.getOrthoHalfHeight() * 2.0f);
+                    commitSnapshot(model, clip, before, "Zoom Out Ortho Viewport");
+                    modified = true;
+                }
+
+                // 屏幕方向平移（按当前视口半高的 25% 平移）
+                PropertyRow.field(tr("gui.director.camera.ortho.screen_pan"));
+                float panAvail = ImGui.getContentRegionAvailX();
+                float panBtnW = Math.max(28f, (panAvail - spacingX * 3f) * 0.25f);
+                float panStep = Math.max(1.0f, clip.getOrthoHalfHeight() * 0.25f);
+                if (ImGui.button("<##panL", panBtnW, 0)) {
+                    OrthoPathClip before = clip.copy();
+                    clip.panByScreenOffset(-panStep, 0f);
+                    commitSnapshot(model, clip, before, "Pan Ortho Left");
+                    modified = true;
+                }
+                ImGui.sameLine();
+                if (ImGui.button("^##panU", panBtnW, 0)) {
+                    OrthoPathClip before = clip.copy();
+                    clip.panByScreenOffset(0f, panStep);
+                    commitSnapshot(model, clip, before, "Pan Ortho Up");
+                    modified = true;
+                }
+                ImGui.sameLine();
+                if (ImGui.button("v##panD", panBtnW, 0)) {
+                    OrthoPathClip before = clip.copy();
+                    clip.panByScreenOffset(0f, -panStep);
+                    commitSnapshot(model, clip, before, "Pan Ortho Down");
+                    modified = true;
+                }
+                ImGui.sameLine();
+                if (ImGui.button(">##panR", panBtnW, 0)) {
+                    OrthoPathClip before = clip.copy();
+                    clip.panByScreenOffset(panStep, 0f);
+                    commitSnapshot(model, clip, before, "Pan Ortho Right");
+                    modified = true;
+                }
+
+                float[] pullbackArr = { clip.getPullbackDistance() };
+                PropertyRow.field(tr("gui.director.camera.ortho.pullback_distance"));
+                if (ImGui.dragFloat("##orthoPullback", pullbackArr, Math.max(1.0f, clip.getPullbackDistance() * 0.02f),
+                        16.0f, 4096.0f, "%.0f m")) {
+                    clip.setPullbackDistance(pullbackArr[0]);
                     refreshPreview(model);
                     modified = true;
                 }
@@ -568,6 +629,7 @@ public final class OrthoPathClipPropertyAdapter implements IPropertyAdapter<Orth
         OrthoPathClip.SampledState state = clip.sampleState(time);
         VideoExportSettings settings = new VideoExportSettings();
         settings.format = VideoExportSettings.FORMAT_PNG_STILL;
+        settings.skipBlockParticleDiagnostics = true;
         settings.width = width;
         settings.height = height;
         settings.stillTime = time;

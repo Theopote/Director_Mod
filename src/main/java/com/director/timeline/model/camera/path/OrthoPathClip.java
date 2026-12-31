@@ -25,7 +25,7 @@ import java.util.UUID;
 public class OrthoPathClip extends CameraPathClip {
 
     public static final float MIN_ORTHO_HALF_HEIGHT = 1.0f;
-    public static final float MAX_ORTHO_HALF_HEIGHT = 512.0f;
+    public static final float MAX_ORTHO_HALF_HEIGHT = 1024.0f;
     public static final float DEFAULT_ORTHO_HALF_HEIGHT = 16.0f;
     public static final float DEFAULT_TELEPHOTO_FOV = 2.0f;
     public static final float MIN_TELEPHOTO_FOV = 1.0f;
@@ -34,7 +34,7 @@ public class OrthoPathClip extends CameraPathClip {
     public static final float MIN_NEAR_PLANE = 0.05f;
     public static final float MAX_NEAR_PLANE = 2048.0f;
     public static final float MIN_FAR_PLANE = 1.0f;
-    public static final float MAX_FAR_PLANE = 8192.0f;
+    public static final float MAX_FAR_PLANE = 16384.0f;
 
     /** 正交相机动画关键帧（绝对时间线秒数）。 */
     public static final class OrthoKeyframe {
@@ -274,13 +274,15 @@ public class OrthoPathClip extends CameraPathClip {
     }
 
     private double computeDistanceForHalfHeight(float halfH) {
+        double safePullback = Math.max(16.0, pullbackDistance);
         if (getProjectionMode() == CameraProjectionMode.SHADER_COMPAT_TELEPHOTO) {
             double halfFovRad = Math.toRadians(getTelephotoFov() * 0.5);
             double tanHalf = Math.tan(halfFovRad);
             double dist = halfH / Math.max(1e-5, tanHalf);
-            return Math.max(Math.max(16.0, pullbackDistance), dist);
+            return Math.max(safePullback, dist);
         }
-        return Math.max(16.0, pullbackDistance);
+        // 真正交大视野时自动联动退距，防止建筑顶层或高地落到相机背面被近裁切面切掉
+        return Math.max(safePullback, halfH * 1.5);
     }
 
     private float computeAutoNearPlane(float halfH) {
@@ -295,8 +297,20 @@ public class OrthoPathClip extends CameraPathClip {
 
     private float computeAutoFarPlane(float halfH, float resolvedNear) {
         double dist = computeDistanceForHalfHeight(halfH);
-        double span = Math.max(128.0, pullbackDistance * 2.5);
-        return (float) Math.max(resolvedNear + 64.0, dist + span);
+        double span = Math.max(512.0, Math.max(pullbackDistance * 2.5, halfH * 4.0));
+        return (float) Math.min(MAX_FAR_PLANE, Math.max(resolvedNear + 128.0, dist + span));
+    }
+
+    /** 沿当前正交视口的屏幕右/上方向平移目标中心（单位：Minecraft 方块 / 米）。 */
+    public void panByScreenOffset(float rightBlocks, float upBlocks) {
+        if (!Float.isFinite(rightBlocks) && !Float.isFinite(upBlocks)) {
+            return;
+        }
+        Vec3d right = OrthoViewPreset.rightFromYawPitch(yaw, pitch);
+        Vec3d up = OrthoViewPreset.upFromYawPitch(yaw, pitch);
+        double r = Float.isFinite(rightBlocks) ? rightBlocks : 0.0;
+        double u = Float.isFinite(upBlocks) ? upBlocks : 0.0;
+        this.targetCenter = getTargetCenter().add(right.multiply(r)).add(up.multiply(u));
     }
 
     /** 计算当前投影模式下的近裁剪面距离。 */

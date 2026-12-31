@@ -38,6 +38,8 @@ public class VideoExportSettings implements Cloneable {
     public transient String exportIdentity = "";
     /** Optional architectural blueprint overlay layout for PNG still export (Phase 3.0). */
     public transient com.director.client.camera.BlueprintOverlayLayout.Layout blueprintOverlayLayout = null;
+    /** When true, single-frame PNG still export skips live container block-particle rejection (Phase 3.0 ortho/blueprint). */
+    public transient boolean skipBlockParticleDiagnostics = false;
 
     public boolean usesOffscreenRendering() { return nativeResolution || supersampling > 1f
             || format == FORMAT_PNG_SEQUENCE || transparentBackground || exportDepth; }

@@ -211,6 +211,45 @@ class Phase30OrthographicCameraTest {
                 new BlueprintOverlayConfig(), "Building", "Plan");
         assertDoesNotThrow(() -> ActorEffectExportDiagnostics.requireSupported(model, blueprintStill),
                 "Architectural blueprint PNG still export must not be blocked by live container block particles");
+
+        // Also allow PNG still without blueprint overlay when skipBlockParticleDiagnostics is set or an OrthoPathClip is active
+        VideoExportSettings plainOrthoButtonStill = new VideoExportSettings();
+        plainOrthoButtonStill.format = VideoExportSettings.FORMAT_PNG_STILL;
+        plainOrthoButtonStill.stillTime = 5.0f;
+        plainOrthoButtonStill.skipBlockParticleDiagnostics = true;
+        assertDoesNotThrow(() -> ActorEffectExportDiagnostics.requireSupported(model, plainOrthoButtonStill));
+
+        TimelineTrack camTrack = new TimelineTrack("Ortho Cam", TrackType.CAMERA);
+        model.addTrack(camTrack);
+        camTrack.addCameraPathClip(new OrthoPathClip("Plan", 0.0f, 10.0f));
+        assertDoesNotThrow(() -> ActorEffectExportDiagnostics.requireSupported(model, regularStill),
+                "Active OrthoPathClip at stillTime must allow PNG still export from main dialog too");
+    }
+
+    @Test
+    void screenPanAndLargeViewportAutoPullbackWorkAccurately() {
+        OrthoPathClip clip = new OrthoPathClip("Huge City", 0.0f, 10.0f);
+        clip.applyPreset(OrthoViewPreset.PLAN_TOP);
+        clip.setTargetCenter(new Vec3d(100, 64, 200));
+        clip.setOrthoHalfHeight(400.0f);
+
+        OrthoPathClip.SampledState largeState = clip.sampleState(5.0f);
+        assertEquals(400.0f, largeState.orthoHalfHeight(), 1e-4f);
+        assertTrue(largeState.cameraPosition().distanceTo(clip.getTargetCenter()) >= 600.0 - 1e-3,
+                "Large viewport must auto-increase pullback distance (>= 1.5x halfH)");
+        assertTrue(largeState.farPlane() >= 2000.0f,
+                "Large viewport must auto-expand farPlane so distant terrain is not clipped");
+
+        // Screen pan in PLAN_TOP (yaw=180, looking down): right = +X, up = -Z (North)
+        Vec3d before = clip.getTargetCenter();
+        clip.panByScreenOffset(25.0f, 10.0f);
+        Vec3d delta = clip.getTargetCenter().subtract(before);
+        assertTrue(delta.length() > 26.0, "Screen pan must translate targetCenter by combined right/up distance");
+        assertEquals(0.0, delta.y, 0.2, "Plan view screen pan must stay horizontal");
+
+        // Max half-height up to 1024m
+        clip.setOrthoHalfHeight(1024.0f);
+        assertEquals(1024.0f, clip.getOrthoHalfHeight(), 1e-4f);
     }
 
     @Test
@@ -267,6 +306,9 @@ class Phase30OrthographicCameraTest {
                 "gui.director.camera.ortho.section.keyframes",
                 "gui.director.camera.ortho.kf.capture_view",
                 "gui.director.camera.ortho.export_resolution",
+                "gui.director.camera.ortho.quick_zoom",
+                "gui.director.camera.ortho.screen_pan",
+                "gui.director.camera.ortho.pullback_distance",
                 "gui.director.camera.ortho.export_png")) {
             assertTrue(en.has(key) && !en.get(key).getAsString().isBlank(), "Missing EN key: " + key);
             assertTrue(zh.has(key) && !zh.get(key).getAsString().isBlank(), "Missing ZH key: " + key);

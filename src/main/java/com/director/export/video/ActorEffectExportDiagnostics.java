@@ -14,10 +14,33 @@ public final class ActorEffectExportDiagnostics {
                 source instanceof com.director.timeline.model.TimelineModel model?model.getDuration():from;
         // Multi-frame video exports (MP4 / PNG sequence) step block & whole-container particles
         // deterministically via VideoRenderPipeline + BlockParticleBudget; single-frame PNG stills
-        // normally diagnose live-only vanilla block particles, EXCEPT architectural blueprint PNG
-        // exports which capture clean geometry without relying on live particle history.
-        boolean rejectBlockParticles = still && settings.blueprintOverlayLayout == null;
+        // normally diagnose live-only vanilla block particles, EXCEPT architectural blueprint /
+        // orthographic camera PNG exports which capture clean geometry without relying on live particle history.
+        boolean rejectBlockParticles = still
+                && !settings.skipBlockParticleDiagnostics
+                && settings.blueprintOverlayLayout == null
+                && !hasActiveOrthoCamera(source, from);
         requireSupported(source, from, to, rejectBlockParticles);
+    }
+
+    private static boolean hasActiveOrthoCamera(ActorTimelineSource source, float timeSeconds) {
+        if (source == null) {
+            return false;
+        }
+        for (var track : source.getTracks()) {
+            if (track == null || track.isMuted() || !track.isVisible()) {
+                continue;
+            }
+            for (var pathClip : track.getCameraPathClips()) {
+                if (pathClip instanceof com.director.timeline.model.camera.path.OrthoPathClip ortho
+                        && ortho.isEnabled()
+                        && timeSeconds >= ortho.getStartTime()
+                        && timeSeconds <= ortho.getEndTime()) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
     public static void requireSupported(ActorTimelineSource source,float from,float to) {
         requireSupported(source,from,to,true);
