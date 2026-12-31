@@ -212,6 +212,20 @@ public final class CameraRuntime {
      */
     public synchronized void reset() {
         lerpState = LerpState.INACTIVE;
+        if (currentSample != null && currentSample.projectionMode() != com.director.timeline.model.camera.CameraProjectionMode.PERSPECTIVE) {
+            currentSample = new CameraSample(
+                    currentSample.position(),
+                    currentSample.yaw(),
+                    currentSample.pitch(),
+                    currentSample.roll(),
+                    currentSample.fov(),
+                    currentSample.nearPlane(),
+                    currentSample.farPlane(),
+                    currentSample.depthOfFieldEnabled(),
+                    currentSample.focusDistance(),
+                    currentSample.aperture()
+            );
+        }
         setOwner(Owner.PLAYER);
         CameraRenderOverride.publishTimelineActive(false);
         publishRenderOverride();

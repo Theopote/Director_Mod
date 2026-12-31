@@ -117,10 +117,8 @@ public class GameRendererMixin {
         if (state.isTimelineOwner()) {
             var sample = state.sample();
             if (sample != null && sample.hasValidOrthographic()) {
-                float safeAspect = (Float.isFinite(aspect) && aspect > 1e-4f) ? aspect : (16.0f / 9.0f);
-                float halfH = sample.orthoHalfHeight();
-                float halfW = halfH * safeAspect;
-                return matrix.setOrtho(-halfW, halfW, -halfH, halfH, sample.nearPlane(), sample.farPlane());
+                return com.director.client.camera.CameraProjectionMath.buildOrthographicProjectionFromHalfHeight(
+                        matrix, sample.orthoHalfHeight(), aspect, sample.nearPlane(), sample.farPlane());
             }
             if (sample != null && sample.hasValidClippingPlanes()) {
                 return original.call(matrix, fov, aspect, sample.nearPlane(), sample.farPlane());

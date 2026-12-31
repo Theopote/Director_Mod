@@ -1075,6 +1075,13 @@ public class TimelineModelPersistence {
                 if (pathClip.getLookAtGroupId() != null)
                     pathClipDTO.lookAtGroupId = pathClip.getLookAtGroupId().toString();
                 pathClipDTO.fovOverride = pathClip.getFovOverride();
+                if (pathClip.getProjectionMode() != com.director.timeline.model.camera.CameraProjectionMode.PERSPECTIVE) {
+                    pathClipDTO.orthoProjectionMode = pathClip.getProjectionMode().name();
+                    pathClipDTO.orthoHalfHeight = pathClip.getOrthoHalfHeight();
+                } else if (Math.abs(pathClip.getOrthoHalfHeight()
+                        - com.director.client.camera.CameraProjectionMath.DEFAULT_ORTHO_HALF_HEIGHT) > 1e-4f) {
+                    pathClipDTO.orthoHalfHeight = pathClip.getOrthoHalfHeight();
+                }
                 if (pathClip.getMotionEasing() != CameraKeyframe.TimeEasing.LINEAR) {
                     pathClipDTO.motionEasing = pathClip.getMotionEasing().name();
                 }
@@ -2029,6 +2036,16 @@ public class TimelineModelPersistence {
                             }
                             if (pathClipDTO.fovOverride != null && Float.isFinite(pathClipDTO.fovOverride)) {
                                 pathClip.setFovOverride(pathClipDTO.fovOverride);
+                            }
+                            if (!(pathClip instanceof com.director.timeline.model.camera.path.OrthoPathClip)) {
+                                if (pathClipDTO.orthoProjectionMode != null) {
+                                    ParseUtils.setEnumIfValid(pathClipDTO.orthoProjectionMode,
+                                            com.director.timeline.model.camera.CameraProjectionMode.class,
+                                            "CameraPathClip.orthoProjectionMode", pathClip::setProjectionMode);
+                                }
+                                if (pathClipDTO.orthoHalfHeight != null && Float.isFinite(pathClipDTO.orthoHalfHeight)) {
+                                    pathClip.setOrthoHalfHeight(pathClipDTO.orthoHalfHeight);
+                                }
                             }
                             if (pathClipDTO.motionEasing != null) {
                                 ParseUtils.setEnumIfValid(pathClipDTO.motionEasing,

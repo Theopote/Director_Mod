@@ -306,7 +306,8 @@ public final class CameraTrackSampler {
         // A custom shot is self-contained. A keys-only track likewise needs no clip entry state.
         var activeClip = source.findActivePathClip(time);
         if (activeClip instanceof RecordedPathClip recorded)
-            return Optional.of(applyActorFraming(recorded, recorded.sampleCamera(time), time));
+            return Optional.of(applyClipProjection(recorded,
+                    applyActorFraming(recorded, recorded.sampleCamera(time), time)));
         if (activeClip instanceof CustomPathClip custom && !custom.getKeyframes().isEmpty()) {
             return Optional.ofNullable(sampleCustomClip(custom, time, source.getCameraDefaultInterpolation(), true));
         }
@@ -432,14 +433,15 @@ public final class CameraTrackSampler {
         if (activePathClip != null) {
             if (activePathClip instanceof RecordedPathClip recorded) {
                 lastActivePathClip = recorded;
-                lastSample = applyActorFraming(recorded, recorded.sampleCamera(timeSeconds), timeSeconds);
+                lastSample = applyClipProjection(recorded,
+                        applyActorFraming(recorded, recorded.sampleCamera(timeSeconds), timeSeconds));
                 return Optional.of(lastSample);
             }
             if (activePathClip instanceof CustomPathClip customPathClip) {
                 CameraSample customSample = sampleCustomClip(customPathClip, timeSeconds, trackInterpolation(), false);
                 if (customSample != null) {
                     lastActivePathClip = activePathClip;
-                    lastSample = customSample;
+                    lastSample = applyClipProjection(customPathClip, customSample);
                     return Optional.of(lastSample);
                 }
             }
@@ -616,24 +618,14 @@ public final class CameraTrackSampler {
             }
         }
 
-        // Phase 3.0: 正交相机片段接管投影模式、视口半高、安全裁剪面与精确朝向（支持关键帧动画）
+        // Phase 2.12-A: 通用摄像机片段投影解耦（Dolly/Orbit/Crane/Follow 等任意运动类型均可启用真正交投影）
         com.director.timeline.model.camera.CameraProjectionMode projectionMode =
                 com.director.timeline.model.camera.CameraProjectionMode.PERSPECTIVE;
         float orthoHalfHeight = 0.0f;
-        if (activePathClip instanceof com.director.timeline.model.camera.path.OrthoPathClip orthoClip) {
-            var orthoState = orthoClip.sampleState(timeSeconds);
-            projectionMode = orthoClip.getProjectionMode();
-            orthoHalfHeight = orthoState.orthoHalfHeight();
-            position = orthoState.cameraPosition();
-            yaw = orthoState.yaw();
-            pitch = orthoState.pitch();
-            roll = 0.0f;
-            fov = orthoClip.effectiveFov();
-            nearPlane = orthoState.nearPlane();
-            farPlane = orthoState.farPlane();
-            if (projectionMode == com.director.timeline.model.camera.CameraProjectionMode.TRUE_ORTHO) {
-                depthOfFieldEnabled = false;
-            }
+        if (activePathClip != null && activePathClip.isOrthographicProjection()) {
+            projectionMode = com.director.timeline.model.camera.CameraProjectionMode.TRUE_ORTHO;
+            orthoHalfHeight = activePathClip.getOrthoHalfHeight();
+            depthOfFieldEnabled = false;
         }
 
         // 组合结果：位置/朝向来自 Path Clip（如果有），其他参数来自关键帧（或默认值）
@@ -664,6 +656,27 @@ public final class CameraTrackSampler {
         lastSample = applyActorFraming(activePathClip, result, timeSeconds);
 
         return Optional.of(lastSample);
+    }
+
+    /** Phase 2.12-A: 将任意摄像机片段的解耦投影模式与正交视野尺寸应用到采样快照。 */
+    private static CameraSample applyClipProjection(CameraPathClip clip, CameraSample sample) {
+        if (clip == null || sample == null || !clip.isOrthographicProjection()) {
+            return sample;
+        }
+        return new CameraSample(
+                sample.position(),
+                sample.yaw(),
+                sample.pitch(),
+                sample.roll(),
+                sample.fov(),
+                sample.nearPlane(),
+                sample.farPlane(),
+                false,
+                sample.focusDistance(),
+                sample.aperture(),
+                com.director.timeline.model.camera.CameraProjectionMode.TRUE_ORTHO,
+                clip.getOrthoHalfHeight()
+        );
     }
 
     /**
@@ -778,7 +791,7 @@ public final class CameraTrackSampler {
                         base.depthOfFieldEnabled(), base.focusDistance(), base.aperture());
             }
         }
-        return applyFovOverride(custom, base);
+        return applyClipProjection(custom, applyFovOverride(custom, base));
     }
 
     private Vec3d resolveCustomActorTargetAt(CustomPathClip custom, float time) {
@@ -822,7 +835,8 @@ public final class CameraTrackSampler {
         if (fov == sample.fov() && roll == sample.roll()) return sample;
         return new CameraSample(sample.position(), sample.yaw(), sample.pitch(), roll,
                 fov, sample.nearPlane(), sample.farPlane(),
-                sample.depthOfFieldEnabled(), sample.focusDistance(), sample.aperture());
+                sample.depthOfFieldEnabled(), sample.focusDistance(), sample.aperture(),
+                sample.projectionMode(), sample.orthoHalfHeight());
     }
 
     private CameraSample applyActorFraming(CameraPathClip clip, CameraSample sample, float time) {
@@ -855,7 +869,8 @@ public final class CameraTrackSampler {
             }
         }
         return new CameraSample(position, yaw, pitch, sample.roll(), sample.fov(), sample.nearPlane(),
-                sample.farPlane(), sample.depthOfFieldEnabled(), sample.focusDistance(), sample.aperture());
+                sample.farPlane(), sample.depthOfFieldEnabled(), sample.focusDistance(), sample.aperture(),
+                sample.projectionMode(), sample.orthoHalfHeight());
     }
 
     /** Holds the preceding shot only in gaps bounded by two enabled clips. */
@@ -908,7 +923,15 @@ public final class CameraTrackSampler {
         }
 
         if (activePathClip instanceof RecordedPathClip recorded)
-            return Optional.of(applyActorFraming(predecessor, recorded.sampleCamera(timeSeconds), timeSeconds));
+            return Optional.of(applyClipProjection(predecessor,
+                    applyActorFraming(predecessor, recorded.sampleCamera(timeSeconds), timeSeconds)));
+        if (activePathClip instanceof com.director.timeline.model.camera.path.OrthoPathClip orthoClip) {
+            var orthoState = orthoClip.sampleState(timeSeconds);
+            return Optional.of(new CameraSample(
+                    orthoState.cameraPosition(), orthoState.yaw(), orthoState.pitch(), 0.0f,
+                    orthoClip.effectiveFov(), orthoState.nearPlane(), orthoState.farPlane(),
+                    false, 10.0f, 2.8f, orthoClip.getProjectionMode(), orthoState.orthoHalfHeight()));
+        }
         var context = resolvePathClipEnterContext(predecessor);
         if(context==null && !allowRuntimeSeed && !hasExplicitEntry(activePathClip)) return Optional.empty();
         if (context != null) activePathClip.onEnter(context);
@@ -951,7 +974,8 @@ public final class CameraTrackSampler {
             pitch = 0f;
         }
 
-        return Optional.of(applyActorFraming(predecessor, buildCameraSampleFromPath(position, yaw, pitch, timeSeconds), timeSeconds));
+        return Optional.of(applyClipProjection(predecessor,
+                applyActorFraming(predecessor, buildCameraSampleFromPath(position, yaw, pitch, timeSeconds), timeSeconds)));
     }
 
     private CameraSample buildCameraSampleFromPath(Vec3d position, float yaw, float pitch, float timeSeconds) {

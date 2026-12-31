@@ -376,6 +376,7 @@ public class CustomPathClip extends CameraPathClip {
         if (getLookAtGroupId() != null) copy.setLookAtGroupId(getLookAtGroupId());
         copy.setFollowActorMovement(isFollowActorMovement());
         copy.setFovOverride(getFovOverride());
+        copyProjectionTo(copy);
         return copy;
     }
 

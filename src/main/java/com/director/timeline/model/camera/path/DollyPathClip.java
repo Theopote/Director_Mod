@@ -486,6 +486,7 @@ public class DollyPathClip extends CameraPathClip {
         if (getLookAtGroupId() != null) copy.setLookAtGroupId(getLookAtGroupId());
         copy.setFollowActorMovement(isFollowActorMovement());
         copy.setFovOverride(getFovOverride());
+        copyProjectionTo(copy);
         copy.setMotionEasing(getMotionEasing());
         copy.setKeepLevelHorizon(isKeepLevelHorizon());
         return copy;

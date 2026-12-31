@@ -44,10 +44,55 @@ public abstract class CameraPathClip implements TimelineSelectable {
     private UUID lookAtGroupId;
     private boolean followActorMovement;
     private Float fovOverride;
+    /** Phase 2.12-A: 投影模式与正交视野尺寸与运动类型解耦，所有摄像机片段均支持透视/正交切换。 */
+    private com.director.timeline.model.camera.CameraProjectionMode projectionMode =
+            com.director.timeline.model.camera.CameraProjectionMode.PERSPECTIVE;
+    /** 正交垂直半高（单位：Minecraft 方块 / 米；垂直总视野高度 H = 2 * orthoHalfHeight，默认 32 格）。 */
+    private float orthoHalfHeight = com.director.client.camera.CameraProjectionMath.DEFAULT_ORTHO_HALF_HEIGHT;
     private com.director.timeline.model.camera.CameraKeyframe.TimeEasing motionEasing =
             com.director.timeline.model.camera.CameraKeyframe.TimeEasing.LINEAR;
     private boolean keepLevelHorizon = false;
     private transient Runnable timeChangeListener;
+
+    public com.director.timeline.model.camera.CameraProjectionMode getProjectionMode() {
+        return projectionMode != null ? projectionMode : com.director.timeline.model.camera.CameraProjectionMode.PERSPECTIVE;
+    }
+
+    public void setProjectionMode(com.director.timeline.model.camera.CameraProjectionMode mode) {
+        this.projectionMode = mode != null ? mode : com.director.timeline.model.camera.CameraProjectionMode.PERSPECTIVE;
+    }
+
+    public boolean isOrthographicProjection() {
+        return getProjectionMode() == com.director.timeline.model.camera.CameraProjectionMode.TRUE_ORTHO;
+    }
+
+    public float getOrthoHalfHeight() {
+        return com.director.client.camera.CameraProjectionMath.sanitizeHalfHeight(orthoHalfHeight);
+    }
+
+    public void setOrthoHalfHeight(float halfHeightBlocks) {
+        if (Float.isFinite(halfHeightBlocks) && halfHeightBlocks > 0.0f) {
+            this.orthoHalfHeight = com.director.client.camera.CameraProjectionMath.sanitizeHalfHeight(halfHeightBlocks);
+        }
+    }
+
+    /** 正交垂直视野高度 H（Minecraft 世界方块单位，H = 2 * orthoHalfHeight）。 */
+    public float getOrthoVerticalHeight() {
+        return getOrthoHalfHeight() * 2.0f;
+    }
+
+    /** 设置正交垂直视野高度 H（Minecraft 世界方块单位）。 */
+    public void setOrthoVerticalHeight(float verticalHeightBlocks) {
+        if (Float.isFinite(verticalHeightBlocks) && verticalHeightBlocks > 0.0f) {
+            setOrthoHalfHeight(verticalHeightBlocks * 0.5f);
+        }
+    }
+
+    protected final void copyProjectionTo(CameraPathClip target) {
+        if (target == null) return;
+        target.setProjectionMode(getProjectionMode());
+        target.setOrthoHalfHeight(getOrthoHalfHeight());
+    }
 
     public com.director.timeline.model.camera.CameraKeyframe.TimeEasing getMotionEasing() {
         return motionEasing != null ? motionEasing : com.director.timeline.model.camera.CameraKeyframe.TimeEasing.LINEAR;
