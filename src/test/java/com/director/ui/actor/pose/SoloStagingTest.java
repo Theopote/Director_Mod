@@ -397,9 +397,17 @@ class SoloStagingTest {
                 .map(c->EnsembleGround.path(c.mark(),c.paths(),new ActorCollisionDimensions(.6,1.8))).toList();
     }
 
+    @Test void twoPointSpeedAndCuesSurviveUpdateAndUndo() {
+        verifyLinkedTiming("challenge");
+    }
+
     @Test void linkedTimingSurvivesAssetRoundTripAndUndo() {
+        verifyLinkedTiming("reunion");
+    }
+
+    private void verifyLinkedTiming(String story) {
         var template=EnsembleTemplate.decode(new StoryLibrary(k->k).stories().stream()
-                .filter(s->s.key().equals("reunion")).findFirst().orElseThrow().code());
+                .filter(s->s.key().equals(story)).findFirst().orElseThrow().code());
         var tracks=List.of(first,second);
         EnsemblePanel.insert(model,library,template,tracks,0);
         model.selectItem(inserted().getTimelineClip(),false);

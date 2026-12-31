@@ -33,18 +33,51 @@ public record EnsembleTemplate(List<Role> roles,Formation formation) {
     public static final String PREFIX="director:ensemble:1|";
     private static final Gson JSON=new Gson();
 
-    /** Only earlier roles may drive a response, so one forward pass resolves the whole cast. */
-    public record Link(int leader,int cue,float progress,int response,float phase,float offset) {
-        public Link {
-            if (leader<0 || leader>=7 || cue<0 || response<0 || !(progress>=0 && progress<=1
-                    && phase>=0 && phase<=1 && Math.abs(offset)<=60))
+    public record Point(int cue,float progress,int response,float phase,float offset) {
+        public Point {
+            if (cue<0 || response<0 || !(progress>=0 && progress<=1 && phase>=0 && phase<=1 && Math.abs(offset)<=60))
                 throw new IllegalArgumentException("Invalid ensemble cue");
         }
-        public float delay(Role source,Role target) {
-            if (cue>=source.recipe.sequence().size() || response>=target.recipe.sequence().size())
-                throw new IllegalArgumentException("Missing ensemble cue");
-            return source.delay+source.recipe.cueTime(cue,progress)/source.speed+offset
-                    -target.recipe.cueTime(response,phase)/target.speed;
+        public float trigger(Role source) {
+            if (cue>=source.recipe.sequence().size()) throw new IllegalArgumentException("Missing ensemble cue");
+            return source.recipe.cueTime(cue,progress);
+        }
+        public float local(Role target) {
+            if (response>=target.recipe.sequence().size()) throw new IllegalArgumentException("Missing ensemble cue");
+            return target.recipe.cueTime(response,phase);
+        }
+    }
+
+    /** Only earlier roles may drive a response, so one forward pass resolves the whole cast. */
+    public record Link(int leader,int cue,float progress,int response,float phase,float offset,Point second) {
+        public Link(int leader,int cue,float progress,int response,float phase,float offset) {
+            this(leader,cue,progress,response,phase,offset,null);
+        }
+        public Link {
+            if (leader<0 || leader>=7) throw new IllegalArgumentException("Invalid ensemble leader");
+            new Point(cue,progress,response,phase,offset);
+        }
+        public Point first() { return new Point(cue,progress,response,phase,offset); }
+        public Link withPoints(Point a,Point b) {
+            return new Link(leader,a.cue,a.progress,a.response,a.phase,a.offset,b);
+        }
+        public Role resolve(Role source,Role target) {
+            var first=first();
+            float trigger=first.trigger(source),local=first.local(target),speed=target.speed;
+            if (second!=null) {
+                float gap=second.trigger(source)-trigger;
+                float interval=gap/source.speed+(second.offset-offset);
+                float distance=second.local(target)-local;
+                if (!(gap>0 && interval>0 && distance>0))
+                    throw new IllegalArgumentException("Reversed ensemble cues");
+                speed=distance/interval;
+                if (!(speed>=.249999f && speed<=4.00001f))
+                    throw new IllegalArgumentException("Invalid linked speed");
+                speed=Math.clamp(speed,.25f,4f);
+            }
+            float delay=source.delay+trigger/source.speed+offset-local/speed;
+            if (delay<0 && delay>-.00001f) delay=0;
+            return new Role(target.name,target.recipe,speed,delay,target.gaze,this);
         }
     }
 
@@ -72,8 +105,7 @@ public record EnsembleTemplate(List<Role> roles,Formation formation) {
             var link=role.link;
             if (link!=null) {
                 if (link.leader>=i) throw new IllegalArgumentException("Invalid ensemble leader");
-                float delay=link.delay(roles.get(link.leader),role);
-                roles.set(i,new Role(role.name,role.recipe,role.speed,delay,role.gaze,link));
+                roles.set(i,link.resolve(roles.get(link.leader),role));
             }
             int gaze=roles.get(i).gaze();
             if (gaze==i || gaze< -1 || gaze>=roles.size()) throw new IllegalArgumentException("Invalid gaze role");

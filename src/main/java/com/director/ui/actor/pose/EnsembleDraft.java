@@ -112,10 +112,14 @@ record EnsembleDraft(EnsembleTemplate template,List<TimelineTrack> tracks,UUID b
             var role=new EnsembleTemplate.Role(asset.name(),recipe,motion.getSpeed(),Math.min(60,delay),gaze);
             var link=asset.ensembleLink();
             // Keep manual timeline edits authoritative when recovering a draft.
-            if (link!=null && link.leader()<roles.size() && link.response()<recipe.sequence().size()
-                    && link.cue()<roles.get(link.leader()).recipe().sequence().size()) {
-                float expected=link.delay(roles.get(link.leader()),role);
-                if (expected>=0 && expected<=60 && Math.abs(expected-delay)<.002f) role=role.linked(link);
+            if (link!=null && link.leader()<roles.size()) {
+                try {
+                    var resolved=link.resolve(roles.get(link.leader()),role);
+                    if (Math.abs(resolved.delay()-delay)<.002f && Math.abs(resolved.speed()-role.speed())<.00001f)
+                        role=resolved;
+                } catch (IllegalArgumentException stale) {
+                    // An independently edited action may no longer have both cue points.
+                }
             }
             roles.add(role);
         }

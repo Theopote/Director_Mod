@@ -106,6 +106,39 @@ class TemplateCatalogTest {
         assertEquals(0,original.getFirst().delay());
     }
 
+    @Test void secondPointKeepsBothBeatsWhenLeaderChangesSpeed() {
+        var pair=cast("challenge");
+        var guard=pair.getFirst();
+        for (float rate:new float[]{.5f,1.25f,2f}) {
+            var leader=new EnsembleTemplate.Role(guard.name(),guard.recipe(),rate,0,guard.gaze());
+            var scene=new EnsembleTemplate(List.of(leader,pair.getLast()));
+            var roles=EnsembleTemplate.decode(scene.encode()).roles();
+            var edges=EnsembleTiming.edges(roles);
+            assertEquals(2,edges.size());
+            assertEquals(rate,roles.getLast().speed(),.0001f);
+            for (var edge:edges) assertEquals(edge.trigger(),edge.response(),.0001f);
+            var moved=EnsembleTiming.move(roles,1,2,.05f);
+            var changed=EnsembleTiming.edges(moved);
+            assertEquals(edges.getFirst().response(),changed.getFirst().response(),.0001f);
+            assertEquals(edges.getLast().response()+.05f,changed.getLast().response(),.0001f);
+            assertTrue(moved.getLast().speed()<roles.getLast().speed());
+        }
+    }
+
+    @Test void secondPointRejectsReversedMissingAndExcessiveRate() {
+        var pair=cast("challenge");
+        var b=pair.getLast();
+        var link=b.link();
+        for (var point:List.of(link.first(),new EnsembleTemplate.Point(3,.5f,0,0,0),
+                new EnsembleTemplate.Point(99,0,2,0,0),new EnsembleTemplate.Point(3,.5f,2,0,-5),
+                new EnsembleTemplate.Point(3,.5f,2,0,30))) {
+            var invalid=b.linked(link.withPoints(link.first(),point));
+            assertThrows(IllegalArgumentException.class,()->new EnsembleTemplate(List.of(pair.getFirst(),invalid)));
+        }
+        var single=b.linked(link.withPoints(link.first(),null));
+        assertEquals(1,EnsembleTiming.edges(new EnsembleTemplate(List.of(pair.getFirst(),single)).roles()).size());
+    }
+
     @Test void featuredBreathsRemainEditableAndSubtle() {
         var breath=cast("curtain").getFirst().recipe().sequence().get(1);
         assertEquals("breathe",breath.motion());

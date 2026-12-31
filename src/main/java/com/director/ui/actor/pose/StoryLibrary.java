@@ -82,7 +82,7 @@ final class StoryLibrary {
             solo("lookout",Theme.ACTION,lookout),
             scene("challenge",Theme.ACTION,line(3,true),
                     role("guard",guard,0,1),
-                    role("rival",rival,delay,0).linked(new Link(0,2,.25f,1,4f/6,0)))
+                    role("rival",rival,delay,0).linked(new Link(0,2,.25f,1,4f/6,0,new Point(3,.5f,2,0,0))))
         );
     }
 }
