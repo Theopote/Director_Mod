@@ -17,6 +17,12 @@ final class EnsembleFormation {
         double angle=Math.toRadians(heading),cos=Math.cos(angle),sin=Math.sin(angle);
         double x=0,z=0,cx=0,cz=0;
         switch (layout.shape()) {
+            case CUSTOM -> {
+                var offset=layout.offsets().get(i);
+                x=offset.x();
+                z=offset.z();
+                heading+=offset.yaw();
+            }
             case LINE -> { x=i*layout.spacing(); cx=(count-1)*layout.spacing()/2; }
             case COLUMN -> { z=-i*layout.spacing(); cz=-(count-1)*layout.spacing()/2; }
             case RING -> {
@@ -34,6 +40,12 @@ final class EnsembleFormation {
 
     static Map<TimelineTrack,EntityTransformClip> build(EnsembleTemplate template,List<TimelineTrack> tracks,
                                                          float start,EnsembleDraft old) {
+        return build(template,tracks,start,old,EnsembleGround::terrain);
+    }
+
+    static Map<TimelineTrack,EntityTransformClip> build(EnsembleTemplate template,List<TimelineTrack> tracks,
+            float start,EnsembleDraft old,java.util.function.BiFunction<TimelineTrack,org.joml.Vector3f,
+            com.director.actor.path.ActorGroundTerrain> resolver) {
         var layout=template.formation();
         if (layout==null) return Map.of();
         var lead=tracks.getFirst();
@@ -68,8 +80,10 @@ final class EnsembleFormation {
             float yaw=slot.yaw();
             var mark=new EntityTransformClip("Ensemble",start,end);
             var scale=spawn.getScale();
-            mark.setFromPos(px,anchor.position.y,pz);
-            mark.setToPos(px,anchor.position.y,pz);
+            float py=anchor.position.y;
+            if (layout.grounded()) py=EnsembleGround.floor(resolver.apply(track,scale),px,py,pz,i);
+            mark.setFromPos(px,py,pz);
+            mark.setToPos(px,py,pz);
             mark.setFromRot(yaw,spawn.getPitchDeg(),spawn.getRollDeg());
             mark.setToRot(yaw,spawn.getPitchDeg(),spawn.getRollDeg());
             mark.setFromScale(scale.x,scale.y,scale.z);

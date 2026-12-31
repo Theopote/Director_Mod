@@ -165,6 +165,7 @@ public record ActorMotionDrop(TimelineModel owner,String id,Object source,float 
 
     static final class Batch {
         final java.util.UUID id=java.util.UUID.randomUUID();
+        final java.util.Map<TimelineTrack,List<SequenceRoutes.Segment>> paths=new java.util.HashMap<>();
         java.util.Map<TimelineTrack,EntityTransformClip> marks=java.util.Map.of();
         final List<Runnable> checks=new java.util.ArrayList<>();
         final List<ActorAnimationAssetCommand.Change> changes=new java.util.ArrayList<>();
@@ -241,6 +242,7 @@ public record ActorMotionDrop(TimelineModel owner,String id,Object source,float 
         });
         if (target==null) {
             if (group!=null) {
+                group.paths.put(track,routes);
                 group.checks.add(check);
                 group.changes.add(creation);
                 if (mark!=null) appendClip(model,track,mark,group.id,group.changes);

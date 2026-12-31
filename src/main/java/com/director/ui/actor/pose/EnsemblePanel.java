@@ -17,68 +17,8 @@ final class EnsemblePanel {
     private final List<Role> roles=new ArrayList<>();
     private final UUID[] bindings=new UUID[8];
     private String code;
-    private final ImInt shape=new ImInt();
-    private final float[] spacing={2},heading={0};
-    private final ImBoolean inward=new ImBoolean(false);
-
-    private void layout(EnsembleTemplate template) {
-        var f=template.formation();
-        shape.set(f==null?0:f.shape().ordinal()+1);
-        spacing[0]=f==null?2:f.spacing();
-        heading[0]=f==null?0:f.yaw();
-        inward.set(f!=null && f.faceCenter());
-    }
-
-    private EnsembleTemplate.Formation formation() {
-        ImGui.setNextItemWidth(-1);
-        if (ImGui.combo("##ensembleFormation",shape,new String[]{tr("ensemble_keep"),tr("ensemble_line"),
-                tr("ensemble_column"),tr("ensemble_ring")})) code=null;
-        if (shape.get()==0) return null;
-        ImGui.textWrapped(tr("ensemble_anchor"));
-        if (ImGui.sliderFloat(tr("ensemble_spacing"),spacing,1,12,"%.2f",imgui.flag.ImGuiSliderFlags.AlwaysClamp)) code=null;
-        if (ImGui.sliderFloat(tr("ensemble_heading"),heading,-180,180,"%.1f°",imgui.flag.ImGuiSliderFlags.AlwaysClamp)) code=null;
-        if (ImGui.checkbox(tr("ensemble_inward"),inward)) code=null;
-        if (!Float.isFinite(spacing[0])) spacing[0]=2;
-        if (!Float.isFinite(heading[0])) heading[0]=0;
-        var layout=new EnsembleTemplate.Formation(EnsembleTemplate.Shape.values()[shape.get()-1],spacing[0],heading[0],inward.get());
-        drawLayout(layout);
-        return layout;
-    }
-
-    private void drawLayout(EnsembleTemplate.Formation layout) {
-        var slots=new EnsembleFormation.Slot[roles.size()];
-        float minX=0,maxX=0,minZ=0,maxZ=0;
-        for (int i=0;i<slots.length;i++) {
-            var spot=EnsembleFormation.slot(layout,slots.length,i,layout.yaw());
-            slots[i]=spot;
-            minX=Math.min(minX,spot.x());
-            maxX=Math.max(maxX,spot.x());
-            minZ=Math.min(minZ,spot.z());
-            maxZ=Math.max(maxZ,spot.z());
-        }
-        float unit=ImGui.getTextLineHeight(),w=ImGui.getContentRegionAvailX();
-        if (w<unit*4) return;
-        float h=unit*(4+1.8f*(maxZ-minZ)/layout.spacing());
-        float x=ImGui.getCursorScreenPosX(),y=ImGui.getCursorScreenPosY();
-        ImGui.dummy(w,h);
-        var draw=ImGui.getWindowDrawList();
-        draw.addRectFilled(x,y,x+w,y+h,0xff302b25,4);
-        float scale=Math.min((w-3*unit)/Math.max(.01f,maxX-minX),(h-3*unit)/Math.max(.01f,maxZ-minZ));
-        float radius=Math.min(unit*.62f,scale*layout.spacing()*.35f);
-        for (int i=0;i<slots.length;i++) {
-            var spot=slots[i];
-            float cx=x+w/2+(spot.x()-(minX+maxX)/2)*scale;
-            float cy=y+h/2+(spot.z()-(minZ+maxZ)/2)*scale;
-            double radians=Math.toRadians(spot.yaw());
-            float dx=-(float)Math.sin(radians)*radius,dz=(float)Math.cos(radians)*radius;
-            int color=i==0?0xff55cdff:0xffc8c765;
-            draw.addTriangleFilled(cx+dx*1.75f,cy+dz*1.75f,cx+dx*.85f-dz*.44f,cy+dz*.85f+dx*.44f,
-                    cx+dx*.85f+dz*.44f,cy+dz*.85f-dx*.44f,color);
-            draw.addCircleFilled(cx,cy,radius,color);
-            String label=String.valueOf((char)('A'+i));
-            draw.addText(cx-ImGui.calcTextSize(label).x/2,cy-unit/2,0xff201b15,label);
-        }
-    }
+    private final EnsembleLayoutEditor layoutEditor=new EnsembleLayoutEditor();
+    private EnsembleTemplate.Formation lastFormation;
     private String title;
     private String loadError;
     private EnsembleDraft source;
@@ -102,7 +42,7 @@ final class EnsemblePanel {
         roles.addAll(template.roles());
         Arrays.fill(bindings,null);
         title=name;
-        layout(template);
+        layoutEditor.load(template.formation());
         loadError=null;
         source=null;
         editOriginal.set(false);
@@ -131,6 +71,7 @@ final class EnsemblePanel {
             ActorMotionDrop.stage(model,part.track(),start+part.role().delay(),library,part.asset(),part.role().speed(),null,
                     SoloStaging.Timing.PLAYHEAD,part.gaze(),false,batch);
         }
+        batch.checks.add(()->EnsembleGround.check(tracks,batch.marks,batch.paths));
         batch.apply(model);
     }
 
@@ -252,7 +193,11 @@ final class EnsemblePanel {
             ImGui.textWrapped(tr(editOriginal.get()?"ensemble_edit_hint":"ensemble_copy"));
         }
         ImGui.textWrapped(tr("ensemble_drag"));
-        var formation=formation();
+        var formation=layoutEditor.draw(roles.size());
+        if (!Objects.equals(formation,lastFormation)) {
+            lastFormation=formation;
+            code=null;
+        }
         bars(model);
         var tracks=model.getAllTracks().stream().filter(t->t.getType()==TrackType.ACTOR
                 && t.getActorTrackPayload()!=null && t.getActorTrackPayload().getActorId()!=null).toList();

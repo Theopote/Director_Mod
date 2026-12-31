@@ -273,6 +273,65 @@ class SoloStagingTest {
         assertEquals(1,second.getClips().size());
     }
 
+    @Test void customLayoutPreservesLocalFacingAndRotatedDragAcrossReload() {
+        var ring=new EnsembleTemplate.Formation(EnsembleTemplate.Shape.RING,3,90,true);
+        var slots=EnsembleLayoutEditor.convert(ring,2);
+        var layout=new EnsembleTemplate.Formation(EnsembleTemplate.Shape.CUSTOM,3,90,false,slots,null);
+        for (int i=0;i<2;i++) assertEquals(EnsembleFormation.slot(ring,2,i,90),EnsembleFormation.slot(layout,2,i,90));
+        assertEquals(3,EnsembleLayoutEditor.freeSlot(slots,3).x());
+        var moved=EnsembleLayoutEditor.move(slots.getLast(),2,1,90);
+        assertEquals(1,moved.x(),.001f);
+        assertEquals(1,moved.z(),.001f);
+        var adjusted=new EnsembleTemplate.Formation(EnsembleTemplate.Shape.CUSTOM,3,90,false,
+                List.of(slots.getFirst(),new EnsembleTemplate.Offset(moved.x(),moved.z(),45)),null);
+        var template=new EnsembleTemplate(EnsemblePanel.example(k->k).roles(),adjusted);
+        assertEquals(template,EnsembleTemplate.decode(template.encode()));
+        EnsemblePanel.insert(model,library,template,List.of(first,second),0);
+        model.selectItem(inserted().getTimelineClip(),false);
+        var draft=EnsembleDraft.selected(model,library);
+        assertEquals(template,draft.template());
+        var mark=draft.marks().get(second);
+        heading(135,mark.getFromRot().x);
+        assertEquals(-1,mark.getFromPos().x,.001f);
+        assertEquals(1,mark.getFromPos().z,.001f);
+        assertThrows(IllegalArgumentException.class,()->new EnsembleTemplate.Offset(Float.NaN,0,0));
+    }
+
+    @Test void groundedMarksUseLocalFloorAndRejectInsufficientHeadroom() {
+        var shape=new EnsembleTemplate.Formation(EnsembleTemplate.Shape.LINE,2,0,false,null,true);
+        var template=new EnsembleTemplate(EnsemblePanel.example(k->k).roles(),shape);
+        assertEquals(template,EnsembleTemplate.decode(template.encode()));
+        var blocks=List.of(new Box(-2,-1,-2,5,0,2),new Box(1,0,-1,3,1,1),new Box(1,2.9,-1,3,3,1));
+        var world=new ActorGroundTerrain.CollisionWorld() {
+            public boolean loaded(Box box) { return true; }
+            public Iterable<Box> collisions(Box box) { return blocks.stream().filter(box::intersects).toList(); }
+        };
+        var tracks=List.of(first,second);
+        var marks=EnsembleFormation.build(template,tracks,0,null,
+                (track,scale)->new ActorGroundTerrain(world,new ActorCollisionDimensions(.6,1.8)));
+        assertEquals(0,marks.get(first).getFromPos().y);
+        assertEquals(1,marks.get(second).getFromPos().y);
+        assertThrows(IllegalArgumentException.class,()->EnsembleFormation.build(template,tracks,0,null,
+                (track,scale)->new ActorGroundTerrain(world,new ActorCollisionDimensions(.6,2))));
+    }
+
+    @Test void crossingPathsAreCheckedDuringTravelAndWhileWaiting() {
+        var template=new EnsembleTemplate(EnsemblePanel.example(k->k).roles(),
+                new EnsembleTemplate.Formation(EnsembleTemplate.Shape.LINE,2,0,false));
+        var marks=EnsembleFormation.build(template,List.of(first,second),0,null);
+        var size=new ActorCollisionDimensions(.6,1.8);
+        var a=new Vector3f();
+        var b=new Vector3f(2,0,0);
+        var walk=new SequenceRoutes.Segment(a,b,0,1,true,0,0,List.of(a,b),2);
+        var reverse=new SequenceRoutes.Segment(b,a,0,1,true,0,0,List.of(b,a),2);
+        var moving=EnsembleGround.path(marks.get(first),List.of(walk),size);
+        var other=EnsembleGround.path(marks.get(second),List.of(reverse),size);
+        var stationary=EnsembleGround.path(marks.get(second),List.of(),size);
+        assertThrows(IllegalArgumentException.class,()->EnsembleGround.checkCast(List.of(moving,other)));
+        assertThrows(IllegalArgumentException.class,()->EnsembleGround.checkCast(List.of(moving,stationary)));
+        EnsembleGround.checkCast(List.of(EnsembleGround.path(marks.get(first),List.of(),size),stationary));
+    }
+
     @Test void ensembleRejectsDuplicatesAndRollsBackLateFailure() {
         var template=EnsemblePanel.example(k->k);
         assertThrows(IllegalArgumentException.class,()->EnsemblePanel.insert(model,library,template,List.of(first,first),0));

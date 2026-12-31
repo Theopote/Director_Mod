@@ -61,6 +61,11 @@ record EnsembleUpdate(EnsembleDraft source,AnimationAssetLibrary library) {
                     || !prior.getName().equals("LookAt"))) throw edited();
             result.add(new Cue(part,plan,paths,look,ignored,marks.get(track)));
         }
+        if (template.formation()!=null && template.formation().grounded()) {
+            var paths=new HashMap<TimelineTrack,List<SequenceRoutes.Segment>>();
+            for (var cue:result) paths.put(cue.part.track(),cue.paths);
+            EnsembleGround.check(tracks,marks,paths);
+        }
         return result;
     }
 
