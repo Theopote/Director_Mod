@@ -348,6 +348,10 @@ class Phase30OrthographicCameraTest {
                 "gui.director.camera.ortho.quick_zoom",
                 "gui.director.camera.ortho.screen_pan",
                 "gui.director.camera.ortho.pullback_distance",
+                "gui.director.camera.ortho.camera_world_pos",
+                "gui.director.camera.ortho.warn.below_world",
+                "gui.director.camera.ortho.warn.inside_block",
+                "gui.director.camera.ortho.warn.near_past_target",
                 "gui.director.camera.ortho.export_png")) {
             assertTrue(en.has(key) && !en.get(key).getAsString().isBlank(), "Missing EN key: " + key);
             assertTrue(zh.has(key) && !zh.get(key).getAsString().isBlank(), "Missing ZH key: " + key);

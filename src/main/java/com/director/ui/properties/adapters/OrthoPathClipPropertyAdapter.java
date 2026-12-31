@@ -357,6 +357,28 @@ public final class OrthoPathClipPropertyAdapter implements IPropertyAdapter<Orth
                     modified = true;
                 }
 
+                // 实时显示正交相机世界坐标，并在落入虚空/实心方块或近裁切面越过目标时给出警告
+                Vec3d camPos = live.cameraPosition();
+                PropertyRow.field(tr("gui.director.camera.ortho.camera_world_pos"));
+                UITheme.label(String.format("%.1f, %.1f, %.1f", camPos.x, camPos.y, camPos.z),
+                        UITheme.DarkTheme.TEXT_DISABLED);
+                MinecraftClient mcCheck = MinecraftClient.getInstance();
+                if (mcCheck != null && mcCheck.world != null) {
+                    if (camPos.y < mcCheck.world.getBottomY()) {
+                        InlineNotice.draw(InlineNotice.Level.WARNING, tr("gui.director.camera.ortho.warn.below_world"));
+                    } else {
+                        BlockPos camBlock = BlockPos.ofFloored(camPos.x, camPos.y, camPos.z);
+                        if (mcCheck.world.isChunkLoaded(camBlock.getX() >> 4, camBlock.getZ() >> 4)
+                                && mcCheck.world.getBlockState(camBlock).isOpaqueFullCube()) {
+                            InlineNotice.draw(InlineNotice.Level.WARNING, tr("gui.director.camera.ortho.warn.inside_block"));
+                        }
+                    }
+                }
+                if (clip.isManualClippingPlanes()
+                        && live.nearPlane() >= (float) camPos.distanceTo(live.targetCenter())) {
+                    InlineNotice.draw(InlineNotice.Level.WARNING, tr("gui.director.camera.ortho.warn.near_past_target"));
+                }
+
                 float[] padPct = { clip.getFramingPadding() * 100.0f };
                 PropertyRow.field(tr("gui.director.camera.ortho.padding"));
                 if (ImGui.sliderFloat("##orthoPad", padPct, 0.0f, 45.0f, "%.0f%%")) {
