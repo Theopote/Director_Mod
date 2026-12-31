@@ -3,6 +3,8 @@ package com.director.ui.actor.pose;
 import com.director.actor.animation.AnimationData;
 import com.director.actor.animation.ActorPerformance;
 import com.director.actor.animation.pack.GlobalAnimationPackStore;
+import com.director.actor.animation.pack.AnimationPackIO;
+import com.director.actor.animation.pack.AnimationPackManifest;
 import com.director.actor.animation.asset.AnimationAsset;
 import com.director.actor.animation.asset.AnimationAssetLibrary;
 import com.director.actor.animation.asset.AnimationMarker;
@@ -40,7 +42,40 @@ public final class ActorAnimationAssetPanel {
     // The ImGui binding only holds a weak reference, including on the delivery frame.
     private static ActorMotionDrop dragging;
     private record PendingPack(java.nio.file.Path file,long size,java.nio.file.attribute.FileTime modified,
-                               com.director.actor.animation.pack.AnimationPackManifest manifest,List<String> warnings,ActorPackPreview demo) {}
+                               AnimationPackIO.InspectedPack inspection,ActorPackPreview demo,PackReview review) {}
+
+    /** Recompute when the installed packs or the project change, not on every preview frame. */
+    private static final class PackReview {
+        private AnimationAssetLibrary library;
+        private long revision;
+        private AnimationPackIO.ConflictPolicy policy;
+        private List<AnimationPackIO.Decision> decisions;
+        private List<GlobalAnimationPackStore.Slot> slots;
+        private String problem;
+
+        List<AnimationPackIO.Decision> plan(AnimationPackIO.InspectedPack pack,AnimationAssetLibrary target,
+                                            AnimationPackIO.ConflictPolicy choice) {
+            if (library!=target || revision!=target.revision() || policy!=choice) {
+                decisions=AnimationPackIO.plan(pack,target,choice);
+                library=target;
+                revision=target.revision();
+                policy=choice;
+            }
+            return decisions;
+        }
+
+        String problem(AnimationPackIO.InspectedPack pack,GlobalAnimationPackStore store,GlobalAnimationPackStore.Slot prior) {
+            if (slots!=store.slots()) {
+                slots=store.slots();
+                problem=null;
+                try { store.validateInstall(pack,prior); }
+                catch (java.io.IOException invalid) { problem=invalid.getMessage(); }
+            }
+            return problem;
+        }
+    }
+    private static final imgui.type.ImInt conflictChoice=new imgui.type.ImInt(),packScope=new imgui.type.ImInt();
+    private static final ImString packQuery=new ImString(192),pendingQuery=new ImString(192);
     private static PendingPack pendingPack;
     private static GlobalAnimationPackStore.Slot pendingToggle;
     private static final ImString packVersion=new ImString("1.0.0",48);
@@ -1471,8 +1506,10 @@ public final class ActorAnimationAssetPanel {
                         var path=java.nio.file.Path.of(file);
                         var inspected=com.director.actor.animation.pack.AnimationPackIO.inspectPack(path);
                         pendingPack=new PendingPack(path,java.nio.file.Files.size(path),
-                                java.nio.file.Files.getLastModifiedTime(path),inspected.manifest(),inspected.warnings(),
-                                new ActorPackPreview(inspected.assets()));
+                                java.nio.file.Files.getLastModifiedTime(path),inspected,
+                                new ActorPackPreview(inspected.assets()),new PackReview());
+                        conflictChoice.set(0);
+                        pendingQuery.set("");
                         navigation.request(ActorAssetNavigation.View.TRANSFER);
                         clearStatus();
                     }
@@ -1651,6 +1688,31 @@ public final class ActorAnimationAssetPanel {
         return slot.manifest().entries().stream().mapToInt(e->ActorAnimationAssetEditing.referenceCount(model,e.assetId())).sum();
     }
 
+    static boolean matchesPack(AnimationPackManifest pack,String query) {
+        if (query.isBlank()) return true;
+        var fields=new java.util.ArrayList<>(List.of(pack.packId(),pack.name(),pack.author(),pack.version(),
+                pack.category(),pack.description()));
+        fields.addAll(pack.tags());
+        for (var item:pack.entries()) {
+            fields.add(item.assetId());
+            fields.add(item.name());
+            fields.add(item.rigId());
+        }
+        for (var item:pack.templates()) fields.add(item.name());
+        String text=String.join(" ",fields).toLowerCase(java.util.Locale.ROOT);
+        for (String term:query.strip().toLowerCase(java.util.Locale.ROOT).split("\\s+"))
+            if (!text.contains(term)) return false;
+        return true;
+    }
+
+    private static void packDetails(AnimationPackManifest pack) {
+        ImGui.textWrapped(pack.packId()+" · "+pack.author());
+        if (!pack.category().isBlank()) ImGui.textWrapped(pack.category());
+        if (!pack.tags().isEmpty()) ImGui.textWrapped(String.join(" · ",pack.tags()));
+        if (!pack.description().isBlank()) ImGui.textWrapped(pack.description());
+        ImGui.textDisabled(label("template_count")+" "+pack.templates().size());
+    }
+
     private static void managePacks(TimelineModel model,AnimationAssetLibrary library,boolean readOnly) {
         var store=GlobalAnimationPackStore.getInstance();
         ImGui.textUnformatted(label("pack_manager")+" · "+store.getCachedPackCount());
@@ -1658,29 +1720,44 @@ public final class ActorAnimationAssetPanel {
         if (ImGui.smallButton(label("refresh_packs"))) store.invalidateCache();
         ImGui.textWrapped(label("pack_keep"));
         if (pendingToggle!=null && !store.slots().contains(pendingToggle)) pendingToggle=null;
+        ImGui.setNextItemWidth(-1);
+        boolean changed=ImGui.inputTextWithHint("##packSearch",label("pack_search_hint"),packQuery);
+        ImGui.setNextItemWidth(-1);
+        changed|=ImGui.combo("##packScope",packScope,new String[]{label("browser_all"),label("pack_active"),
+                label("removed_pack"),label("pack_warnings")});
+        if (changed) pendingToggle=null;
+        int matches=0;
         for (var slot:store.slots()) {
             var pack=slot.manifest();
+            if (packScope.get()==1 && !slot.active() || packScope.get()==2 && slot.active()
+                    || packScope.get()==3 && slot.warnings().isEmpty() || !matchesPack(pack,packQuery.get())) continue;
+            matches++;
             ImGui.pushID(slot.file().toString());
             try {
                 String title=(slot.active()?"":label("removed_pack")+" · ")+pack.name()+" · "+pack.version();
                 if (!ImGui.treeNode(title+"###installed")) continue;
                 try {
-                    ImGui.textUnformatted(pack.packId()+" · "+pack.author());
-                    ImGui.textUnformatted(slot.file().getFileName().toString());
-                    if (!pack.description().isBlank()) ImGui.textWrapped(pack.description());
+                    packDetails(pack);
+                    ImGui.textWrapped(slot.file().getFileName().toString());
                     for (var warning:slot.warnings()) ImGui.textWrapped(warning);
                     int refs=references(model,slot);
                     ImGui.textWrapped(I18n.translate("gui.director.actor.assets.pack_refs",pack.entries().size(),refs));
-                    for (var item:pack.entries()) {
-                        ImGui.textUnformatted(item.name()+" · "+item.rigId()+" · "+item.duration()+" s");
-                        if (ImGui.isItemHovered()) ImGui.setTooltip(item.assetId());
+                    if (!pack.entries().isEmpty() && ImGui.treeNode(label("pack_contents"))) {
+                        for (var item:pack.entries()) {
+                            ImGui.textWrapped(item.name()+" · "+item.rigId()+" · "+item.duration()+" s");
+                            if (ImGui.isItemHovered()) ImGui.setTooltip(item.assetId());
+                        }
+                        ImGui.treePop();
                     }
                     if (slot.active() && slot.warnings().isEmpty() && !pack.templates().isEmpty()) {
                         if (ImGui.button(label("browse_pack"),-1,0)) {
                             TemplateBrowser.focus(pack);
                             navigation.request(ActorAssetNavigation.View.TEMPLATES);
                         }
-                        PerformancePackPanel.list(pack.templates(),false);
+                        if (ImGui.treeNode(label("page_templates"))) {
+                            PerformancePackPanel.list(pack.templates(),false);
+                            ImGui.treePop();
+                        }
                     }
                     boolean blocked=!slot.active() && store.active(pack.packId())!=null;
                     if (blocked) ImGui.textWrapped(label("restore_blocked"));
@@ -1707,27 +1784,60 @@ public final class ActorAnimationAssetPanel {
                 } finally { ImGui.treePop(); }
             } finally { ImGui.popID(); }
         }
+        if (matches==0 && !store.slots().isEmpty()) ImGui.textWrapped(label("pack_no_match"));
     }
 
     private static void reviewPack(TimelineModel model,AnimationAssetLibrary library) {
-        var pack=pendingPack.manifest();
-        ImGui.textUnformatted(pack.name()+" · "+pack.version()+" · "+pack.author());
-        ImGui.textWrapped(pack.description());
-        long duplicates=pack.entries().stream().filter(entry->library.contains(entry.assetId())).count();
-        ImGui.textWrapped(I18n.translate("gui.director.actor.assets.pack_summary",pack.entries().size(),duplicates));
-        if (ImGui.treeNode(label("pack_contents")+"##previewPack")) {
-            for (var item:pack.entries()) ImGui.textUnformatted(item.name()+" · "+item.rigId()+" · "+item.duration()+" s");
+        var inspection=pendingPack.inspection();
+        var pack=inspection.manifest();
+        ImGui.textWrapped(pack.name()+" · "+pack.version());
+        packDetails(pack);
+        boolean global=installImportedPackGlobally.get();
+        var store=GlobalAnimationPackStore.getInstance();
+        var prior=global?store.active(pack.packId()):null;
+        var policy=conflictChoice.get()==0?AnimationPackIO.ConflictPolicy.RENAME:AnimationPackIO.ConflictPolicy.SKIP;
+        var plan=pendingPack.review().plan(inspection,library,policy);
+        long duplicates=plan.stream().filter(AnimationPackIO.Decision::conflict).count();
+        ImGui.textWrapped(I18n.translate("gui.director.actor.assets.pack_summary",plan.size(),duplicates));
+        if (duplicates>0) {
+            ImGui.setNextItemWidth(-1);
+            if (ImGui.combo("##conflictPolicy",conflictChoice,new String[]{label("pack_rename"),label("pack_skip")})) {
+                policy=conflictChoice.get()==0?AnimationPackIO.ConflictPolicy.RENAME:AnimationPackIO.ConflictPolicy.SKIP;
+                plan=pendingPack.review().plan(inspection,library,policy);
+            }
+            if (global) ImGui.textWrapped(label("pack_policy_hint"));
+            ImGui.beginChild("##packConflicts",0,Math.min(6,duplicates+1)*ImGui.getTextLineHeightWithSpacing()+8,true);
+            try {
+                for (var d:plan) if (d.conflict())
+                    ImGui.textWrapped(d.source()+" → "+(d.skipped()?label("pack_skipped"):d.destination()));
+            } finally { ImGui.endChild(); }
+        }
+        long added=plan.stream().filter(d->!d.skipped()).count();
+        ImGui.textWrapped(I18n.translate("gui.director.actor.assets.pack_plan",added,plan.size()-added));
+        if (!plan.isEmpty() && ImGui.treeNode(label("pack_contents")+"##previewPack")) {
+            for (var item:inspection.assets()) ImGui.textWrapped(item.name()+" · "+item.rigId()+" · "+item.duration()+" s");
             ImGui.treePop();
         }
-        pendingPack.demo().draw();
-        ImGui.pushID("packReview");
-        try { PerformancePackPanel.list(pack.templates(),false); }
-        finally { ImGui.popID(); }
-        if (!pack.templates().isEmpty()) ImGui.textWrapped(label("template_hint"));
-        for (var warning:pendingPack.warnings()) ImGui.textWrapped(warning);
-        boolean global=installImportedPackGlobally.get();
-        var prior=global ? GlobalAnimationPackStore.getInstance().active(pack.packId()) : null;
-        boolean blocked=global && !pendingPack.warnings().isEmpty();
+        pendingPack.demo().draw(1,true,true);
+        if (!pack.templates().isEmpty() && ImGui.treeNode(label("page_templates")+"##reviewTemplates")) {
+            ImGui.setNextItemWidth(-1);
+            ImGui.inputTextWithHint("##pendingQuery",label("pack_template_search"),pendingQuery);
+            String term=pendingQuery.get().strip().toLowerCase(java.util.Locale.ROOT);
+            var items=pack.templates().stream().filter(t->t.name().toLowerCase(java.util.Locale.ROOT).contains(term)).toList();
+            if (items.isEmpty()) ImGui.textWrapped(label("pack_no_match"));
+            else PerformancePackPanel.list(items,false);
+            ImGui.textWrapped(label("template_hint"));
+            ImGui.treePop();
+        }
+        for (var warning:inspection.warnings()) ImGui.textWrapped(warning);
+        boolean blocked=library.isReadOnlySnapshot() || !global && added==0 && pack.templates().isEmpty();
+        if (global) {
+            String problem=pendingPack.review().problem(inspection,store,prior);
+            if (problem!=null) {
+                ImGui.textWrapped(problem);
+                blocked=true;
+            }
+        }
         if (prior!=null) {
             ImGui.textWrapped(prior.manifest().version()+" → "+pack.version());
             if (!GlobalAnimationPackStore.newer(pack.version(),prior.manifest().version())) {
@@ -1751,13 +1861,13 @@ public final class ActorAnimationAssetPanel {
                 if (installImportedPackGlobally.get()) {
                     result = com.director.actor.animation.pack.GlobalAnimationPackStore.getInstance()
                             .install(pendingPack.file(),pack,prior,library,
-                                    com.director.actor.animation.pack.AnimationPackIO.ConflictPolicy.RENAME);
+                                    policy);
                 } else {
-                    result = ActorAnimationAssetEditing.importPack(model, library, pendingPack.file());
+                    result = ActorAnimationAssetEditing.importReviewed(model,library,inspection,policy);
                 }
                 if (!global && !result.manifest().templates().isEmpty())
                     PerformancePackPanel.open(result.manifest());
-                if (pack.entries().isEmpty() && !result.manifest().templates().isEmpty()) {
+                if (result.importedIds().isEmpty() && !result.manifest().templates().isEmpty()) {
                     TemplateBrowser.focus(result.manifest());
                     navigation.request(ActorAssetNavigation.View.TEMPLATES);
                 }

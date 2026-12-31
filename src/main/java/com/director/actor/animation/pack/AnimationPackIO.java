@@ -186,48 +186,56 @@ public final class AnimationPackIO {
         return importInspected(inspectPack(packFile),targetLibrary,effectivePolicy);
     }
 
-    static ImportReport importInspected(InspectedPack inspected,AnimationAssetLibrary targetLibrary,
-                                       ConflictPolicy effectivePolicy) {
-        List<String> imported = new ArrayList<>();
-        List<String> skipped = new ArrayList<>();
-        List<String> renamed = new ArrayList<>();
-        List<String> warnings = new ArrayList<>(inspected.warnings());
-
-        for (AnimationAsset asset : inspected.assets()) {
-            String id = asset.id();
-            boolean exists = targetLibrary.find(id).isPresent();
-            if (!exists) {
-                targetLibrary.register(asset);
-                imported.add(id);
-                continue;
-            }
-            switch (effectivePolicy) {
-                case SKIP -> skipped.add(id);
-                case OVERWRITE -> {
-                    targetLibrary.register(asset);
-                    imported.add(id);
-                }
-                case RENAME -> {
-                    String nextId = allocateUniqueId(id, targetLibrary);
-                    JsonObject json = AnimationAssetPersistence.toJsonObject(asset);
-                    json.addProperty("id", nextId);
-                    AnimationAsset copy = AnimationAssetPersistence.fromJsonObject(json);
-                    targetLibrary.register(copy);
-                    imported.add(nextId);
-                    renamed.add(id + " -> " + nextId);
-                }
-            }
-        }
-        return new ImportReport(inspected.manifest(), imported, skipped, renamed, warnings);
+    public record Decision(String source,String destination,boolean conflict) {
+        public boolean skipped() { return destination==null; }
+        public boolean renamed() { return !skipped() && !source.equals(destination); }
     }
 
-    private static String allocateUniqueId(String baseId, AnimationAssetLibrary library) {
-        int suffix = 2;
-        String candidate = baseId + "_" + suffix;
-        while (library.find(candidate).isPresent()) {
-            candidate = baseId + "_" + (++suffix);
+    /** Keep the archive order but never take a later entry's original ID for a renamed copy. */
+    public static List<Decision> plan(InspectedPack inspected,AnimationAssetLibrary library,ConflictPolicy policy) {
+        Objects.requireNonNull(policy);
+        var reserved=new java.util.HashSet<String>();
+        for (var asset:inspected.assets()) reserved.add(asset.id());
+        var assigned=new java.util.HashSet<String>();
+        var suffixes=new java.util.HashMap<String,Integer>();
+        var result=new ArrayList<Decision>();
+        for (var asset:inspected.assets()) {
+            String id=asset.id(),dest=id;
+            boolean conflict=library.contains(id) || assigned.contains(id);
+            if (conflict && policy==ConflictPolicy.SKIP) dest=null;
+            if (conflict && policy==ConflictPolicy.RENAME) {
+                int suffix=suffixes.getOrDefault(id,2);
+                do { dest=id+"_"+suffix++; }
+                while (reserved.contains(dest) || assigned.contains(dest) || library.contains(dest));
+                suffixes.put(id,suffix);
+            }
+            if (dest!=null) assigned.add(dest);
+            result.add(new Decision(id,dest,conflict));
         }
-        return candidate;
+        return List.copyOf(result);
+    }
+
+    public static ImportReport importInspected(InspectedPack inspected,AnimationAssetLibrary targetLibrary,
+                                               ConflictPolicy effectivePolicy) {
+        List<String> imported=new ArrayList<>(), skipped=new ArrayList<>(), renamed=new ArrayList<>();
+        var decisions=plan(inspected,targetLibrary,effectivePolicy);
+        for (int i=0;i<decisions.size();i++) {
+            var d=decisions.get(i);
+            if (d.skipped()) {
+                skipped.add(d.source());
+                continue;
+            }
+            var asset=inspected.assets().get(i);
+            if (d.renamed()) {
+                JsonObject json=AnimationAssetPersistence.toJsonObject(asset);
+                json.addProperty("id",d.destination());
+                asset=AnimationAssetPersistence.fromJsonObject(json);
+                renamed.add(d.source()+" -> "+d.destination());
+            }
+            targetLibrary.register(asset);
+            imported.add(d.destination());
+        }
+        return new ImportReport(inspected.manifest(),imported,skipped,renamed,inspected.warnings());
     }
 
     private static Map<String, String> readZipTextEntries(Path packFile) throws IOException {

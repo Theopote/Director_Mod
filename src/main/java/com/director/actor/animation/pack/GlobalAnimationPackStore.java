@@ -192,7 +192,8 @@ public final class GlobalAnimationPackStore {
         return false;
     }
 
-    private void validateInstall(AnimationPackIO.InspectedPack checked,Slot previous) throws IOException {
+    /** Read-only preflight against the cached slots. Installation repeats this after rescanning. */
+    public synchronized void validateInstall(AnimationPackIO.InspectedPack checked,Slot previous) throws IOException {
         var m=checked.manifest();
         if ((checked.assets().isEmpty() && m.templates().isEmpty()) || !checked.warnings().isEmpty() || checked.assets().size()!=m.entries().size())
             throw new IOException("包中存在缺失或无效的动作，未安装");

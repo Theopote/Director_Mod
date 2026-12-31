@@ -1,5 +1,7 @@
 package com.director.ui.actor.pose;
 
+import com.director.actor.animation.pack.AnimationPackIO;
+
 import com.director.actor.animation.asset.*;
 import com.director.actor.rig.skeleton.HumanoidRig;
 import com.director.timeline.model.TimelineModel;
@@ -246,15 +248,23 @@ public final class ActorAnimationAssetEditing {
             throws java.io.IOException {
         requireEditing(model);
         Objects.requireNonNull(library, "library");
-        var staging = new AnimationAssetLibrary();
-        for (AnimationAsset existing : library.all()) {
-            staging.addIfAbsent(existing);
-        }
-        var report = com.director.actor.animation.pack.AnimationPackIO.importPack(
-                packFile, staging, com.director.actor.animation.pack.AnimationPackIO.ConflictPolicy.RENAME);
-        var imported = new java.util.ArrayList<AnimationAsset>();
-        for (String id : report.importedIds()) {
-            staging.find(id).ifPresent(imported::add);
+        return importReviewed(model,library,AnimationPackIO.inspectPack(packFile),AnimationPackIO.ConflictPolicy.RENAME);
+    }
+
+    static AnimationPackIO.ImportReport importReviewed(TimelineModel model,AnimationAssetLibrary library,
+            AnimationPackIO.InspectedPack inspected,AnimationPackIO.ConflictPolicy policy) {
+        requireEditing(model);
+        if (policy==AnimationPackIO.ConflictPolicy.OVERWRITE || library.isReadOnlySnapshot())
+            throw new IllegalArgumentException("不能覆盖已有动作或修改只读动画库");
+        var staging=new AnimationAssetLibrary();
+        var imported=new java.util.ArrayList<AnimationAsset>();
+        AnimationPackIO.ImportReport report;
+        try {
+            for (var existing:library.all()) staging.addIfAbsent(existing);
+            report=AnimationPackIO.importInspected(inspected,staging,policy);
+            for (String id:report.importedIds()) staging.find(id).ifPresent(imported::add);
+        } finally {
+            staging.clear();
         }
         if (!imported.isEmpty()) {
             TimelineCommandBridge.execute(new StateChangeCommand(model, "Import animation pack",

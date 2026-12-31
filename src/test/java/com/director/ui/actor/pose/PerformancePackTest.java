@@ -26,6 +26,28 @@ class PerformancePackTest {
         return AnimationPackIO.exportPack(file,"test:show","Show","Creator",version,"","",List.of(),assets,presets);
     }
 
+    @Test void reviewReservesOriginalIdsAndBothPoliciesMatchThePreview() throws Exception {
+        var file=root.resolve("preview.dirpack");
+        var a=ActorPerformance.GREETING.bake("local:wave","Wave",HumanoidRig.DEFINITION,1,1);
+        var b=ActorPerformance.GREETING.bake("local:wave_2","Second",HumanoidRig.DEFINITION,1,1);
+        var manifest=write(file,"1",List.of(a,b),templates);
+        assertTrue(ActorAnimationAssetPanel.matchesPack(manifest,"creator SECOND 问候"));
+        assertFalse(ActorAnimationAssetPanel.matchesPack(manifest,"creator missing"));
+        var inspected=AnimationPackIO.inspectPack(file);
+        for (var policy:List.of(RENAME,AnimationPackIO.ConflictPolicy.SKIP)) {
+            var project=new AnimationAssetLibrary();
+            project.register(a);
+            long before=project.revision();
+            var plan=AnimationPackIO.plan(inspected,project,policy);
+            assertEquals(before,project.revision());
+            assertEquals(policy==RENAME?"local:wave_3":null,plan.getFirst().destination());
+            assertEquals(b.id(),plan.getLast().destination());
+            var report=AnimationPackIO.importPack(file,project,policy);
+            assertEquals(plan.stream().filter(d->!d.skipped()).map(AnimationPackIO.Decision::destination).toList(),report.importedIds());
+            assertSame(a,project.find(a.id()).orElseThrow());
+        }
+    }
+
     @Test void mixedPackRetainsAllFourTypesAndLegacyFormat() throws Exception {
         var file=root.resolve("show.dirpack");
         var asset=ActorPerformance.GREETING.bake("local:hello","Hello",HumanoidRig.DEFINITION,1,2);

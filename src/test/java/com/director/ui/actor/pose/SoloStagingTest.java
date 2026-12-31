@@ -69,6 +69,25 @@ class SoloStagingTest {
         assertTrue(track.addClip(new EntityTimelineClip(clip,0)));
     }
 
+    @Test void reviewedImportUndoOnlyRemovesNewMotions(@org.junit.jupiter.api.io.TempDir java.nio.file.Path root) throws Exception {
+        var original=ActorPerformance.GREETING.bake("demo:hello","Original",ArticulatedPlayerRig.DEFINITION,1,1);
+        var extra=ActorPerformance.GREETING.bake("demo:extra","Extra",ArticulatedPlayerRig.DEFINITION,1,1);
+        var file=root.resolve("review.dirpack");
+        AnimationPackIO.exportPack(file,"demo:review","Review","Director","1","","",List.of(),List.of(original,extra),List.of());
+        var inspected=AnimationPackIO.inspectPack(file);
+        library.register(original);
+        var report=ActorAnimationAssetEditing.importReviewed(model,library,inspected,AnimationPackIO.ConflictPolicy.SKIP);
+        assertEquals(List.of(original.id()),report.skippedIds());
+        assertEquals(List.of(extra.id()),report.importedIds());
+        assertTrue(history.undo());
+        assertEquals(List.of(original),library.all());
+        assertTrue(history.redo());
+        assertSame(original,library.find(original.id()).orElseThrow());
+        assertTrue(library.contains(extra.id()));
+        assertThrows(IllegalArgumentException.class,()->ActorAnimationAssetEditing.importReviewed(
+                model,library,inspected,AnimationPackIO.ConflictPolicy.OVERWRITE));
+    }
+
     @Test void ensembleIsPortableAndUndoableAsOneBatch(@org.junit.jupiter.api.io.TempDir java.nio.file.Path root) throws Exception {
         var source=EnsemblePanel.example(k->k);
         var file=root.resolve("ensemble.dirpack");
