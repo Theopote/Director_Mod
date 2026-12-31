@@ -30,7 +30,10 @@ final class CrowdTraffic {
     }
 
     // Relative displacement is linear between any two consecutive keys of either actor.
-    static boolean overlap(Reservation a,Reservation b) {
+    static boolean overlap(Reservation a,Reservation b) { return contact(a,b)!=null; }
+
+    record Contact(float time,Vec3d position) {}
+    static Contact contact(Reservation a,Reservation b) {
         double half=(a.size.width()+b.size.width())*.5+.025;
         int i=1,j=1;
         while (i<a.keys.size() && j<b.keys.size()) {
@@ -55,12 +58,15 @@ final class CrowdTraffic {
                         right=Math.min(right,Math.max(u,w));
                     }
                 }
-                if (left<=right) return true;
+                if (left<=right) {
+                    float t=(float)(lo+(hi-lo)*left);
+                    return new Contact(t,at(a0,a1,t).lerp(at(b0,b1,t),.5));
+                }
             }
             if (a1.time<=b1.time) i++;
             if (b1.time<=a1.time) j++;
         }
-        return false;
+        return null;
     }
 
     private record Cell(int x,int z,double y) {}

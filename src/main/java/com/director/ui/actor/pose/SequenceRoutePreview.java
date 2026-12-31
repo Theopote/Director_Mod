@@ -8,7 +8,9 @@ import java.util.List;
 
 /** A one-panel-pass overlay, with no temporary actors or timeline edits. */
 public final class SequenceRoutePreview {
-    public record Line(List<Vec3d> points,boolean blocked) {}
+    public record Line(List<Vec3d> points,boolean blocked,int role,boolean mark) {
+        Line(List<Vec3d> points,boolean blocked) { this(points,blocked,-1,false); }
+    }
     private record Frame(TimelineModel owner,List<Line> lines,long created) {}
     private static volatile Frame frame;
     private SequenceRoutePreview() {}
@@ -21,7 +23,11 @@ public final class SequenceRoutePreview {
                 ?current.lines:List.of();
     }
 
-    private static List<Vec3d> raised(List<Vector3f> points) {
+    static void publish(TimelineModel model,List<Line> lines) {
+        frame=new Frame(model,List.copyOf(lines),System.nanoTime());
+    }
+
+    static List<Vec3d> raised(List<Vector3f> points) {
         return points.stream().map(v->SequenceTerrain.vec(v).add(0,.09,0)).toList();
     }
 
@@ -33,6 +39,6 @@ public final class SequenceRoutePreview {
             if (prefix.size()>1) lines.add(new Line(prefix,false));
             lines.add(new Line(List.of(prefix.getLast(),SequenceTerrain.vec(failure.goal).add(0,.09,0)),true));
         }
-        frame=new Frame(model,List.copyOf(lines),System.nanoTime());
+        publish(model,lines);
     }
 }

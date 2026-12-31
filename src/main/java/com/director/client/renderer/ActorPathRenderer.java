@@ -89,7 +89,25 @@ public final class ActorPathRenderer {
         for (var preview:com.director.ui.actor.pose.SequenceRoutePreview.lines(model)) {
             var points=preview.points();
             float r=preview.blocked()?1f:.12f, g=preview.blocked()?.18f:.94f, b=preview.blocked()?.12f:.82f;
+            if (!preview.blocked() && preview.role()>=0) {
+                int color=ROLE_COLORS[preview.role()];
+                r=((color>>16)&255)/255f; g=((color>>8)&255)/255f; b=(color&255)/255f;
+            }
             renderPathLine(consumers,matrix,cameraPos,points,r,g,b,1);
+            if (preview.mark()) {
+                var center=points.getFirst();
+                var direction=points.getLast().subtract(center).normalize();
+                drawArrow(consumers,matrix,cameraPos,points.getLast(),direction,r,g,b,1);
+                var lines=consumers.getBuffer(RenderLayer.getLines());
+                var prev=center.add(.36,0,0);
+                for (int i=1;i<=24;i++) {
+                    var next=center.add(.36*Math.cos(i*Math.PI/12),0,.36*Math.sin(i*Math.PI/12));
+                    lineWorld(lines,matrix,cameraPos,prev,next,r,g,b,1);
+                    prev=next;
+                }
+                drawRole(lines,matrix,cameraPos,center,preview.role(),r,g,b);
+                continue;
+            }
             var from=points.getFirst();
             var to=points.getLast();
             double span=from.distanceTo(to);
@@ -262,6 +280,23 @@ public final class ActorPathRenderer {
         line(consumer, matrix, (float) ((box.minX + box.maxX) * 0.5), (float) (box.minY + h * 0.3), (float) ((box.minZ + box.maxZ) * 0.5),
                 (float) ((box.minX + box.maxX) * 0.5), (float) (box.maxY - h * 0.3), (float) ((box.minZ + box.maxZ) * 0.5),
                 INSERT_R, INSERT_G, INSERT_B, 0.95f);
+    }
+
+    private static final int[] ROLE_COLORS={0xffcd55,0x52eed2,0x70abff,0xf39bff,0xacf65c,0xff9352,0x91e5ff,0xe5dbff};
+    // Stroke pairs on a 3 by 5 grid, facing the camera without a text rendering pass.
+    private static final String[] ROLE_STROKES={
+            "c11e68", "0c01155886688bbddc", "200cce", "0c01155bbddc", "200cce68",
+            "200c68", "200ccee887", "0c2e68"};
+    private static void drawRole(VertexConsumer lines,Matrix4f matrix,Vec3d camera,Vec3d center,
+                                 int role,float r,float g,float b) {
+        var side=new Vec3d(camera.z-center.z,0,center.x-camera.x).normalize().multiply(.105);
+        String strokes=ROLE_STROKES[role];
+        for (int i=0;i<strokes.length();i+=2) {
+            int p=Character.digit(strokes.charAt(i),16),q=Character.digit(strokes.charAt(i+1),16);
+            var from=center.add(side.multiply(p%3-1)).add(0,2.35-p/3*.105,0);
+            var to=center.add(side.multiply(q%3-1)).add(0,2.35-q/3*.105,0);
+            lineWorld(lines,matrix,camera,from,to,r,g,b,1);
+        }
     }
 
     private void renderPathLine(VertexConsumerProvider consumers, Matrix4f matrix, Vec3d cameraPos,

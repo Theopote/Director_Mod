@@ -332,6 +332,60 @@ class SoloStagingTest {
         EnsembleGround.checkCast(List.of(EnsembleGround.path(marks.get(first),List.of(),size),stationary));
     }
 
+    @Test void overlayReportsFirstContactAndSuggestsDelayWithoutWriting() {
+        var walk=new ActorPerformance.Recipe(ActorPerformance.GREETING,1,1,false,0,0,0,
+                List.of(Step.move(new Destination(true,4,0,0,true),2,.2f),new Step("nod")));
+        var cross=new ActorPerformance.Recipe(ActorPerformance.GREETING,1,1,false,0,0,0,
+                List.of(Step.move(new Destination(true,0,0,4,true),2,.2f),new Step("nod")));
+        var layout=new EnsembleTemplate.Formation(EnsembleTemplate.Shape.CUSTOM,2,0,false,
+                List.of(new EnsembleTemplate.Offset(0,0,0),new EnsembleTemplate.Offset(2,-2,90)),null);
+        var template=new EnsembleTemplate(List.of(new EnsembleTemplate.Role("A",walk,1,0,-1),
+                new EnsembleTemplate.Role("B",cross,1,0,-1)),layout);
+        var tracks=List.of(first,second);
+        var cues=EnsembleUpdate.inspect(model,template,tracks,2,null);
+        var size=new ActorCollisionDimensions(.6,1.8);
+        var cast=cues.stream().map(c->EnsembleGround.path(c.mark(),c.paths(),size)).toList();
+        var hits=EnsembleAvoidance.conflicts(cast);
+        assertEquals(1,hits.size());
+        assertEquals(2.6875f,hits.getFirst().contact().time(),.001f);
+        var lines=EnsemblePreview.geometry(cues,hits);
+        assertEquals(5,lines.size());
+        assertTrue(lines.getFirst().mark());
+        assertTrue(lines.getLast().blocked());
+        assertEquals(1.6875,lines.getLast().points().getFirst().x,.001);
+        assertEquals(-.3125,lines.getLast().points().getFirst().z,.001);
+        var fix=EnsembleAvoidance.suggest(template,cast,0);
+        assertNotNull(fix);
+        assertEquals(.75f,fix.seconds());
+        var adjusted=EnsembleUpdate.inspect(model,fix.template(),tracks,2,null);
+        EnsembleGround.checkCast(adjusted.stream().map(c->EnsembleGround.path(c.mark(),c.paths(),size)).toList());
+        assertEquals(0,template.roles().getLast().delay());
+        assertEquals(1,first.getClips().size());
+        assertEquals(1,second.getClips().size());
+        assertFalse(history.undo());
+    }
+
+    @Test void stationaryConflictSuggestsARealLocalOffsetUnderRotation() {
+        var layout=new EnsembleTemplate.Formation(EnsembleTemplate.Shape.CUSTOM,2,90,false,
+                List.of(new EnsembleTemplate.Offset(0,0,0),new EnsembleTemplate.Offset(0,0,90)),null);
+        var template=new EnsembleTemplate(EnsemblePanel.example(k->k).roles(),layout);
+        var tracks=List.of(first,second);
+        var marks=EnsembleFormation.build(template,tracks,0,null);
+        var size=new ActorCollisionDimensions(.6,1.8);
+        var cast=tracks.stream().map(t->EnsembleGround.path(marks.get(t),List.of(),size)).toList();
+        var fix=EnsembleAvoidance.suggest(template,cast,90);
+        assertEquals(0,fix.seconds());
+        assertEquals(1,fix.dx());
+        var alternative=EnsembleAvoidance.suggest(template,cast,90,candidate->!candidate.equals(fix.template()));
+        assertNotNull(alternative);
+        assertNotEquals(fix.template(),alternative.template());
+        assertNull(EnsembleAvoidance.suggest(template,cast,90,candidate->false));
+        var moved=EnsembleFormation.build(fix.template(),tracks,0,null);
+        assertEquals(1,moved.get(second).getFromPos().z,.001f);
+        var after=tracks.stream().map(t->EnsembleGround.path(moved.get(t),List.of(),size)).toList();
+        assertNull(EnsembleAvoidance.suggest(fix.template(),after,90));
+    }
+
     @Test void ensembleRejectsDuplicatesAndRollsBackLateFailure() {
         var template=EnsemblePanel.example(k->k);
         assertThrows(IllegalArgumentException.class,()->EnsemblePanel.insert(model,library,template,List.of(first,first),0));

@@ -17,6 +17,7 @@ final class EnsemblePanel {
     private final List<Role> roles=new ArrayList<>();
     private final UUID[] bindings=new UUID[8];
     private String code;
+    private final EnsemblePreview scenePreview=new EnsemblePreview();
     private final EnsembleLayoutEditor layoutEditor=new EnsembleLayoutEditor();
     private EnsembleTemplate.Formation lastFormation;
     private String title;
@@ -42,6 +43,7 @@ final class EnsemblePanel {
         roles.addAll(template.roles());
         Arrays.fill(bindings,null);
         title=name;
+        scenePreview.reset();
         layoutEditor.load(template.formation());
         loadError=null;
         source=null;
@@ -266,12 +268,21 @@ final class EnsemblePanel {
             ImGui.textWrapped(tr("ensemble_missing"));
             return;
         }
+        if (editOriginal.get() && !selected.equals(source.tracks())) {
+            ImGui.textWrapped(tr("ensemble_fixed"));
+            return;
+        }
+        var update=editOriginal.get()?new EnsembleUpdate(source,library):null;
+        var suggestion=scenePreview.draw(model,template,selected,update,readOnly);
+        if (suggestion!=null) {
+            SoloRehearsal.stop();
+            roles.clear();
+            roles.addAll(suggestion.roles());
+            if (!Objects.equals(formation,suggestion.formation())) layoutEditor.load(suggestion.formation());
+            code=null;
+            return;
+        }
         if (editOriginal.get()) {
-            if (!selected.equals(source.tracks())) {
-                ImGui.textWrapped(tr("ensemble_fixed"));
-                return;
-            }
-            var update=new EnsembleUpdate(source,library);
             SoloRehearsal.ensemble(model,new EnsembleRehearsal.Custom(template,selected,update),readOnly);
             ImGui.beginDisabled(readOnly || template.equals(source.template()));
             boolean apply=ImGui.button(tr("ensemble_apply"),-1,0);

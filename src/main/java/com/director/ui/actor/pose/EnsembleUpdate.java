@@ -19,6 +19,23 @@ record EnsembleUpdate(EnsembleDraft source,AnimationAssetLibrary library) {
 
     static List<Cue> prepare(TimelineModel model,EnsembleTemplate template,List<TimelineTrack> tracks,
                              float origin,EnsembleUpdate edit) {
+        var cues=inspect(model,template,tracks,origin,edit);
+        if (template.formation()!=null && template.formation().grounded())
+            EnsembleGround.checkCast(reservations(cues));
+        return cues;
+    }
+
+    static List<CrowdTraffic.Reservation> reservations(List<Cue> cues) {
+        var cast=new ArrayList<CrowdTraffic.Reservation>();
+        for (var cue:cues) {
+            var terrain=EnsembleGround.terrain(cue.part.track(),cue.mark.getFromScale());
+            cast.add(EnsembleGround.path(cue.mark,cue.paths,terrain.dimensions()));
+        }
+        return List.copyOf(cast);
+    }
+
+    static List<Cue> inspect(TimelineModel model,EnsembleTemplate template,List<TimelineTrack> tracks,
+                             float origin,EnsembleUpdate edit) {
         var old=edit==null?null:edit.source;
         if (edit!=null) {
             if (edit.library.isReadOnlySnapshot() || !tracks.equals(old.tracks())
@@ -60,11 +77,6 @@ record EnsembleUpdate(EnsembleDraft source,AnimationAssetLibrary library) {
                     || !prior.getGazeSettings().equals(com.director.actor.runtime.ActorGazeSettings.DEFAULT)
                     || !prior.getName().equals("LookAt"))) throw edited();
             result.add(new Cue(part,plan,paths,look,ignored,marks.get(track)));
-        }
-        if (template.formation()!=null && template.formation().grounded()) {
-            var paths=new HashMap<TimelineTrack,List<SequenceRoutes.Segment>>();
-            for (var cue:result) paths.put(cue.part.track(),cue.paths);
-            EnsembleGround.check(tracks,marks,paths);
         }
         return result;
     }
