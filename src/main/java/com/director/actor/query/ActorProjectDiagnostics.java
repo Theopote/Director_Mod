@@ -79,6 +79,7 @@ public final class ActorProjectDiagnostics {
 
     private static final ConcurrentHashMap<String, Long> LOGGED = new ConcurrentHashMap<>();
     private static final long LOG_DEDUP_MS = 30_000L;
+    static final int MAX_LOG_DEDUP_ENTRIES = 512;
 
     private ActorProjectDiagnostics() {}
 
@@ -102,8 +103,14 @@ public final class ActorProjectDiagnostics {
         if (issue == null) return;
         long now = System.currentTimeMillis();
         String key = issue.fingerprint();
-        Long previous = LOGGED.putIfAbsent(key, now);
+        Long previous = LOGGED.get(key);
         if (previous != null && now - previous < LOG_DEDUP_MS) return;
+        if (LOGGED.size() >= MAX_LOG_DEDUP_ENTRIES) {
+            LOGGED.entrySet().removeIf(entry -> now - entry.getValue() >= LOG_DEDUP_MS);
+            if (LOGGED.size() >= MAX_LOG_DEDUP_ENTRIES) {
+                LOGGED.clear();
+            }
+        }
         LOGGED.put(key, now);
         LOGGER.warn("[ActorProjectDiagnostics] {}", issue.describe());
     }
@@ -111,6 +118,11 @@ public final class ActorProjectDiagnostics {
     /** Test / world-switch hook: clear log dedupe memory. */
     public static void clearLogDedup() {
         LOGGED.clear();
+    }
+
+    /** Package/test inspection hook for bounded-cache verification. */
+    public static int logDedupSize() {
+        return LOGGED.size();
     }
 
     public static List<Issue> scan(TimelineModel model, ActorRegistry registry) {

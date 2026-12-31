@@ -570,6 +570,7 @@ public class DirectorClient implements ClientModInitializer {
             LOGGER.warn("[Director] Point light runtime clear on disconnect failed", e);
         }
         com.director.ui.DirectorScreen.clearPendingRestore();
+        com.director.actor.query.ActorProjectDiagnostics.clearLogDedup();
         try {
             if (DirectorServices.isInitialized()) {
                 DirectorServices.get().uiSelection().clearSelection();
@@ -610,6 +611,7 @@ public class DirectorClient implements ClientModInitializer {
         }
         lastObservedDimension = currentDimension;
         com.director.ui.DirectorScreen.clearPendingRestore();
+        com.director.actor.query.ActorProjectDiagnostics.clearLogDedup();
         try {
             com.director.client.focus.WorldFocusService.getInstance().onWorldChangedOrDeactivated();
             com.director.ui.actor.placement.ActorPlacementController.getInstance().cancelPlacement();
