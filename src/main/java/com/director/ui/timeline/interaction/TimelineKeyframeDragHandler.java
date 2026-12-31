@@ -163,6 +163,12 @@ public final class TimelineKeyframeDragHandler {
                 recallCameraKeyframe(cameraKeyframe);
                 return;
             }
+            if (keyframe instanceof com.director.timeline.model.camera.path.OrthoPathClip.OrthoKeyframe orthoKf) {
+                model.setCurrentTime(orthoKf.getTime());
+                com.director.timeline.playback.camera.TimelineCameraController.getInstance()
+                        .previewAt(orthoKf.getTime());
+                return;
+            }
             deleteAutomationKeyframe(track, keyframe);
             return;
         }
@@ -187,6 +193,10 @@ public final class TimelineKeyframeDragHandler {
             if (LOGGER.isDebugEnabled()) {
                 LOGGER.debug("[Timeline] 预览摄像机关键帧 @ {}s", cameraKeyframe.getTime());
             }
+        } else if (keyframe instanceof com.director.timeline.model.camera.path.OrthoPathClip.OrthoKeyframe orthoKf) {
+            model.setCurrentTime(orthoKf.getTime());
+            com.director.timeline.playback.camera.TimelineCameraController.getInstance()
+                    .previewAt(orthoKf.getTime());
         }
 
         AutomationKeyframeHandle handle = new AutomationKeyframeHandle(track, keyframe);
@@ -293,6 +303,14 @@ public final class TimelineKeyframeDragHandler {
                 newTime = Math.max(customPathClip.getStartTime() + eps,
                         Math.min(customPathClip.getEndTime() - eps, newTime));
             }
+        } else if (handle.keyframe instanceof com.director.timeline.model.camera.path.OrthoPathClip.OrthoKeyframe orthoKf
+                && handle.currentTrack != null) {
+            var orthoPathClip = handle.currentTrack.findOrthoPathClipForKeyframe(orthoKf);
+            if (orthoPathClip != null) {
+                float eps = 0.001f;
+                newTime = Math.max(orthoPathClip.getStartTime() + eps,
+                        Math.min(orthoPathClip.getEndTime() - eps, newTime));
+            }
         }
 
         if (Math.abs(newTime - handle.currentTime) < 0.0005f) {
@@ -303,7 +321,8 @@ public final class TimelineKeyframeDragHandler {
         groupPreview = TimelineKeyframeMoves.automationMoves(
                 model, handle.currentTrack, handle.keyframe, interactionManager.getDragStartValue(), newTime);
 
-        if (handle.keyframe instanceof CameraKeyframe) {
+        if (handle.keyframe instanceof CameraKeyframe
+                || handle.keyframe instanceof com.director.timeline.model.camera.path.OrthoPathClip.OrthoKeyframe) {
             com.director.timeline.playback.camera.TimelineCameraController.getInstance().previewAt(newTime);
         }
         callbacks.onDataChanged();
@@ -353,6 +372,26 @@ public final class TimelineKeyframeDragHandler {
                                     cameraKeyframe,
                                     originalTime,
                                     finalTime));
+                } else if (handle.keyframe instanceof com.director.timeline.model.camera.path.OrthoPathClip.OrthoKeyframe orthoKf
+                        && handle.currentTrack != null
+                        && handle.currentTrack.findOrthoPathClipForKeyframe(orthoKf) != null) {
+                    var orthoClip = handle.currentTrack.findOrthoPathClipForKeyframe(orthoKf);
+                    float prevT = originalTime;
+                    float nextT = finalTime;
+                    commandHistory.executeCommand(new com.director.ui.timeline.commands.StateChangeCommand(
+                            model,
+                            "Move Ortho Keyframe",
+                            () -> {
+                                orthoKf.setTime(prevT);
+                                orthoClip.sortKeyframes();
+                                com.director.timeline.playback.camera.TimelineCameraController.getInstance().previewAt(prevT);
+                            },
+                            () -> {
+                                orthoKf.setTime(nextT);
+                                orthoClip.sortKeyframes();
+                                com.director.timeline.playback.camera.TimelineCameraController.getInstance().previewAt(nextT);
+                            }
+                    ));
                 } else {
                     commandHistory.executeCommand(
                             new MoveAutomationKeyframeCommand(

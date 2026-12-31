@@ -261,6 +261,26 @@ class Phase30OrthographicCameraTest {
         clip.remapKeyframes(3.0f, 13.0f, 0.0f, 20.0f);
         assertEquals(4.0f, clip.getKeyframes().get(0).getTime(), 1e-4f);
         assertEquals(12.0f, clip.getKeyframes().get(1).getTime(), 1e-4f);
+
+        // Upsert within 0.02s updates in-place instead of creating duplicate jitter keyframes
+        clip.upsertKeyframeFromState(4.01f, new Vec3d(10, 64, 0), 180.0f, 89.9f, 50.0f, false, 0.1f, 1000.0f);
+        assertEquals(2, clip.getKeyframes().size(), "Upsert within 0.02s must update existing keyframe in-place");
+
+        // Pure zoom in TRUE_ORTHO must keep camera pullback constant (no view-axis drift/jitter)
+        OrthoPathClip zoomClip = new OrthoPathClip("Zoom", 0.0f, 10.0f);
+        zoomClip.applyPreset(OrthoViewPreset.PLAN_TOP);
+        zoomClip.upsertKeyframeFromState(0.0f, new Vec3d(0, 64, 0), 0.0f, 89.9f, 20.0f, false, 0.1f, 1000.0f);
+        zoomClip.upsertKeyframeFromState(10.0f, new Vec3d(0, 64, 0), 0.0f, 89.9f, 200.0f, false, 0.1f, 1000.0f);
+        Vec3d pos0 = zoomClip.sampleState(0.0f).cameraPosition();
+        Vec3d pos5 = zoomClip.sampleState(5.0f).cameraPosition();
+        Vec3d pos10 = zoomClip.sampleState(10.0f).cameraPosition();
+        assertEquals(0.0, pos0.distanceTo(pos5), 1e-4, "True ortho pure zoom must keep camera position constant");
+        assertEquals(0.0, pos5.distanceTo(pos10), 1e-4, "True ortho pure zoom must keep camera position constant");
+
+        // TimelineTrack resolves owner OrthoPathClip for TimelineSelectable OrthoKeyframe
+        TimelineTrack camTrack = new TimelineTrack("Cam", TrackType.CAMERA);
+        camTrack.addCameraPathClip(zoomClip);
+        assertSame(zoomClip, camTrack.findOrthoPathClipForKeyframe(zoomClip.getKeyframes().get(0)));
     }
 
     @Test

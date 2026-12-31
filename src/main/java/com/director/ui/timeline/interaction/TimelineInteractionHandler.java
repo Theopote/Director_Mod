@@ -567,6 +567,16 @@ public class TimelineInteractionHandler {
         if (selection instanceof EntityTimelineClip entityTimelineClip) {
             return entityTimelineClip.getEntityClip();
         }
+        if (selection instanceof com.director.timeline.model.camera.path.OrthoPathClip.OrthoKeyframe orthoKf && model != null) {
+            for (TimelineTrack track : model.getAllTracks()) {
+                if (track != null) {
+                    var owner = track.findOrthoPathClipForKeyframe(orthoKf);
+                    if (owner != null) {
+                        return owner;
+                    }
+                }
+            }
+        }
         return selection;
     }
 

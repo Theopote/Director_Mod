@@ -114,6 +114,46 @@ public final class OrthoPathClipPropertyAdapter implements IPropertyAdapter<Orth
                     : "gui.director.properties.lock.scrubbing"));
         }
 
+        // ==================== 0. 顶部关键帧快捷栏（免滚动直接打关键帧） ====================
+        ImGui.beginDisabled(locked);
+        try {
+            float topAvail = ImGui.getContentRegionAvailX();
+            float topSpacing = ImGui.getStyle().getItemSpacingX();
+            float topHalfW = Math.max(60f, (topAvail - topSpacing) * 0.5f);
+            if (ImGui.button("+ " + tr("gui.director.camera.ortho.kf.add_current"), topHalfW, 0)) {
+                OrthoPathClip before = clip.copy();
+                clip.upsertKeyframeFromState(playhead, live.targetCenter(), live.yaw(), live.pitch(),
+                        live.orthoHalfHeight(), clip.isManualClippingPlanes(),
+                        live.nearPlane(), live.farPlane());
+                commitSnapshot(model, clip, before, "Add Ortho Keyframe");
+                modified = true;
+            }
+            ImGui.sameLine();
+            if (ImGui.button(tr("gui.director.camera.ortho.kf.capture_view"), topHalfW, 0)) {
+                OrthoPathClip before = clip.copy();
+                Vec3d targetCenter = live.targetCenter();
+                float kfYaw = live.yaw();
+                float kfPitch = live.pitch();
+                MinecraftClient client = MinecraftClient.getInstance();
+                if (client != null && client.player != null) {
+                    kfYaw = client.player.getYaw();
+                    kfPitch = Math.clamp(client.player.getPitch(), -89.9f, 89.9f);
+                    Vec3d eye = client.player.getEyePos();
+                    Vec3d forward = Vec3d.fromPolar(kfPitch, kfYaw).normalize();
+                    double dist = Math.max(8.0, clip.getPullbackDistance());
+                    targetCenter = eye.add(forward.multiply(dist));
+                }
+                clip.upsertKeyframeFromState(playhead, targetCenter, kfYaw, kfPitch,
+                        live.orthoHalfHeight(), clip.isManualClippingPlanes(),
+                        live.nearPlane(), live.farPlane());
+                commitSnapshot(model, clip, before, "Capture Ortho View Keyframe");
+                modified = true;
+            }
+        } finally {
+            ImGui.endDisabled();
+        }
+        ImGui.spacing();
+
         // ==================== 1. 投影模式与提示 ====================
         if (Card.begin("ortho.projection", tr("gui.director.camera.ortho.section.projection"))) {
             ImGui.beginDisabled(locked);
@@ -450,16 +490,21 @@ public final class OrthoPathClipPropertyAdapter implements IPropertyAdapter<Orth
                     float seekTime = Float.NaN;
                     for (int i = 0; i < kfs.size(); i++) {
                         OrthoPathClip.OrthoKeyframe kf = kfs.get(i);
+                        boolean isSelected = model != null && model.isSelected(kf);
                         ImGui.pushID(kf.getId().toString());
                         try {
-                            String label = String.format("#%d  %.2fs  |  H=%.1fm  Y=%.0f° P=%.0f°",
-                                    i + 1, kf.getTime(), kf.getOrthoHalfHeight(), kf.getYaw(), kf.getPitch());
+                            String prefix = isSelected ? "* " : "";
+                            String label = String.format("%s#%d  %.2fs  |  H=%.1fm  Y=%.0f° P=%.0f°",
+                                    prefix, i + 1, kf.getTime(), kf.getOrthoHalfHeight(), kf.getYaw(), kf.getPitch());
                             float rowAvail = ImGui.getContentRegionAvailX();
                             float interpW = 64f;
                             float delW = 24f;
                             float selectW = Math.max(80f, rowAvail - interpW - delW - spacingX * 2f);
                             if (ImGui.button(label, selectW, 0)) {
                                 seekTime = kf.getTime();
+                                if (model != null) {
+                                    model.selectItem(kf, false);
+                                }
                             }
                             ImGui.sameLine();
                             String interpLabel = switch (kf.getInterpolation()) {

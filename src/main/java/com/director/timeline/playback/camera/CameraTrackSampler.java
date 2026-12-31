@@ -443,6 +443,27 @@ public final class CameraTrackSampler {
                     return Optional.of(lastSample);
                 }
             }
+            if (activePathClip instanceof com.director.timeline.model.camera.path.OrthoPathClip orthoClip) {
+                var orthoState = orthoClip.sampleState(timeSeconds);
+                var mode = orthoClip.getProjectionMode();
+                CameraSample orthoSample = new CameraSample(
+                        orthoState.cameraPosition(),
+                        orthoState.yaw(),
+                        orthoState.pitch(),
+                        0.0f,
+                        orthoClip.effectiveFov(),
+                        orthoState.nearPlane(),
+                        orthoState.farPlane(),
+                        false,
+                        10.0f,
+                        2.8f,
+                        mode,
+                        orthoState.orthoHalfHeight()
+                );
+                lastActivePathClip = orthoClip;
+                lastSample = applyActorFraming(orthoClip, orthoSample, timeSeconds);
+                return Optional.of(lastSample);
+            }
             // 使用 Path Clip 计算位置和朝向
             CameraPathSample pathSample = activePathClip.sample(timeSeconds);
 

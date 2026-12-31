@@ -725,6 +725,20 @@ public class TimelineTrack {
         }
         return null;
     }
+
+    public com.director.timeline.model.camera.path.OrthoPathClip findOrthoPathClipForKeyframe(
+            com.director.timeline.model.camera.path.OrthoPathClip.OrthoKeyframe keyframe) {
+        if (keyframe == null) {
+            return null;
+        }
+        for (CameraPathClip clip : cameraPathClips) {
+            if (clip instanceof com.director.timeline.model.camera.path.OrthoPathClip ortho
+                    && ortho.containsKeyframe(keyframe)) {
+                return ortho;
+            }
+        }
+        return null;
+    }
     
     /**
      * 检查是否有路径片段

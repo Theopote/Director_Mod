@@ -371,29 +371,49 @@ public final class TimelineHitTest {
         float scrollX = model.getScrollX();
         float centerY = pathClipY + pathClipHeight * 0.5f;
         float bestDistSq = Float.MAX_VALUE;
-        com.director.timeline.model.camera.CameraKeyframe bestKeyframe = null;
+        com.director.timeline.model.TimelineSelectable bestKeyframe = null;
 
         for (com.director.timeline.model.camera.path.CameraPathClip pathClip : track.getCameraPathClips()) {
-            if (!(pathClip instanceof com.director.timeline.model.camera.path.CustomPathClip customPathClip)
-                    || !customPathClip.isEnabled()) {
+            if (pathClip == null || !pathClip.isEnabled()) {
                 continue;
             }
-            for (com.director.timeline.model.camera.CameraKeyframe keyframe : customPathClip.getKeyframes()) {
-                if (keyframe == null) {
-                    continue;
+            if (pathClip instanceof com.director.timeline.model.camera.path.CustomPathClip customPathClip) {
+                for (com.director.timeline.model.camera.CameraKeyframe keyframe : customPathClip.getKeyframes()) {
+                    if (keyframe == null) {
+                        continue;
+                    }
+                    float keyTime = keyframe.getTime();
+                    if (keyTime < customPathClip.getStartTime() || keyTime > customPathClip.getEndTime()) {
+                        continue;
+                    }
+                    float kx = contentX + (keyTime * pps) - scrollX;
+                    float dx = mouseX - kx;
+                    float dy = mouseY - centerY;
+                    float distSq = dx * dx + dy * dy;
+                    float r = TimelineRenderer.getKeyframeHitRadius();
+                    if (distSq <= r * r && distSq < bestDistSq) {
+                        bestDistSq = distSq;
+                        bestKeyframe = keyframe;
+                    }
                 }
-                float keyTime = keyframe.getTime();
-                if (keyTime < customPathClip.getStartTime() || keyTime > customPathClip.getEndTime()) {
-                    continue;
-                }
-                float kx = contentX + (keyTime * pps) - scrollX;
-                float dx = mouseX - kx;
-                float dy = mouseY - centerY;
-                float distSq = dx * dx + dy * dy;
-                float r = TimelineRenderer.getKeyframeHitRadius();
-                if (distSq <= r * r && distSq < bestDistSq) {
-                    bestDistSq = distSq;
-                    bestKeyframe = keyframe;
+            } else if (pathClip instanceof com.director.timeline.model.camera.path.OrthoPathClip orthoPathClip) {
+                for (var keyframe : orthoPathClip.getKeyframes()) {
+                    if (keyframe == null) {
+                        continue;
+                    }
+                    float keyTime = keyframe.getTime();
+                    if (keyTime < orthoPathClip.getStartTime() || keyTime > orthoPathClip.getEndTime()) {
+                        continue;
+                    }
+                    float kx = contentX + (keyTime * pps) - scrollX;
+                    float dx = mouseX - kx;
+                    float dy = mouseY - centerY;
+                    float distSq = dx * dx + dy * dy;
+                    float r = TimelineRenderer.getKeyframeHitRadius();
+                    if (distSq <= r * r && distSq < bestDistSq) {
+                        bestDistSq = distSq;
+                        bestKeyframe = keyframe;
+                    }
                 }
             }
         }

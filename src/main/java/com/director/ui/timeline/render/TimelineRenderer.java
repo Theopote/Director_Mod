@@ -1730,6 +1730,11 @@ public class TimelineRenderer {
                                 ? Math.max(0f, Math.min(1f, (keyTime - origStart) / origDuration))
                                 : 0f;
                         keyTime = startTime + normalized * newDuration;
+                    } else if (dragStateQuery != null) {
+                        float draggedTime = dragStateQuery.getDraggedAutomationKeyframeTime(kf);
+                        if (draggedTime >= 0) {
+                            keyTime = draggedTime;
+                        }
                     }
                     if (keyTime < startTime || keyTime > endTime || keyTime < visibleStart || keyTime > visibleEnd) {
                         continue;
@@ -1739,16 +1744,23 @@ public class TimelineRenderer {
                         continue;
                     }
                     float kxAligned = (float) Math.floor(kx) + 0.5f;
-                    int kfColor = isTrackLocked
-                            ? TimelineColors.grayscale(TimelineColors.COLOR_KEYFRAME)
-                            : TimelineColors.COLOR_KEYFRAME;
+                    boolean keySelected = model != null && model.isSelected(kf);
+                    int kfColor = keySelected ? TimelineColors.COLOR_KEYFRAME_SELECTED : TimelineColors.COLOR_KEYFRAME;
+                    if (isTrackLocked) {
+                        kfColor = TimelineColors.grayscale(kfColor);
+                    }
                     drawList.addRectFilled(kxAligned - 1.5f, pathClipY + 3f, kxAligned + 1.5f,
                             pathClipY + pathClipHeight - 3f, TimelineColors.rgba(0, 0, 0, 80));
                     drawList.addRectFilled(kxAligned - 0.5f, pathClipY + 3f, kxAligned + 0.5f,
                             pathClipY + pathClipHeight - 3f, kfColor);
                     float keyframeSize = TimelineClipRenderer.KEYFRAME_RADIUS * 1.2f;
+                    if (keySelected) {
+                        keyframeSize *= 1.15f;
+                        drawList.addCircle(kxAligned, centerY, keyframeSize + 3.0f,
+                                TimelineColors.COLOR_KEYFRAME_SELECTED_RING, 0, 2.0f);
+                    }
                     drawKeyframeShape(drawList, kxAligned, centerY, keyframeSize,
-                            kfColor, com.director.timeline.model.camera.CameraKeyframe.KeyType.SMOOTH, false);
+                            kfColor, com.director.timeline.model.camera.CameraKeyframe.KeyType.SMOOTH, keySelected);
                 }
             }
         }

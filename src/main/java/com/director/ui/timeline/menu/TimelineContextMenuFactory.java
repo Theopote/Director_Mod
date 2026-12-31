@@ -455,6 +455,55 @@ public class TimelineContextMenuFactory {
             return builder.build();
         }
 
+        // ⭐ 正交相机关键帧菜单
+        if (keyframe instanceof com.director.timeline.model.camera.path.OrthoPathClip.OrthoKeyframe orthoKf) {
+            var orthoClip = track.findOrthoPathClipForKeyframe(orthoKf);
+            if (track.isLocked() || orthoClip == null) {
+                return TimelineContextMenuBuilder
+                        .custom(commandHistory, "OrthoKeyframeMenu")
+                        .disabledItem(tr(DirectorLang.Timeline.ContextMenu.CAMERA_KEYFRAME_AT, orthoKf.getTime()))
+                        .disabledItem(tr(DirectorLang.Timeline.ContextMenu.TRACK_LOCKED))
+                        .build();
+            }
+            TimelineContextMenuBuilder builder = TimelineContextMenuBuilder
+                    .custom(commandHistory, "OrthoKeyframeMenu")
+                    .disabledItem(tr(DirectorLang.Timeline.ContextMenu.CAMERA_KEYFRAME_AT, orthoKf.getTime()))
+                    .separator();
+            for (var interp : new com.director.timeline.model.TimelineInterpolation[] {
+                    com.director.timeline.model.TimelineInterpolation.SMOOTH,
+                    com.director.timeline.model.TimelineInterpolation.LINEAR,
+                    com.director.timeline.model.TimelineInterpolation.STEP }) {
+                String labelKey = switch (interp) {
+                    case LINEAR -> "gui.director.camera.ortho.kf.interp.linear";
+                    case STEP -> "gui.director.camera.ortho.kf.interp.step";
+                    default -> "gui.director.camera.ortho.kf.interp.smooth";
+                };
+                String prefix = orthoKf.getInterpolation() == interp ? "✓ " : "   ";
+                builder.item(prefix + tr(labelKey), () -> {
+                    var prev = orthoKf.getInterpolation();
+                    commandHistory.executeCommand(new com.director.ui.timeline.commands.StateChangeCommand(
+                            model, "Change Ortho Keyframe Interpolation",
+                            () -> { orthoKf.setInterpolation(prev); com.director.timeline.playback.camera.TimelineCameraController.getInstance().previewAt(model.getCurrentTime()); },
+                            () -> { orthoKf.setInterpolation(interp); com.director.timeline.playback.camera.TimelineCameraController.getInstance().previewAt(model.getCurrentTime()); }
+                    ));
+                });
+            }
+            builder.separator();
+            builder.item(tr(DirectorLang.Timeline.ContextMenu.DELETE_KEYFRAME), () -> {
+                var before = orthoClip.copy();
+                if (orthoClip.removeKeyframe(orthoKf.getId())) {
+                    var after = orthoClip.copy();
+                    model.clearSelection();
+                    commandHistory.executeCommand(new com.director.ui.timeline.commands.StateChangeCommand(
+                            model, "Remove Ortho Keyframe",
+                            () -> { orthoClip.setKeyframes(before.getKeyframes()); com.director.timeline.playback.camera.TimelineCameraController.getInstance().previewAt(model.getCurrentTime()); },
+                            () -> { orthoClip.setKeyframes(after.getKeyframes()); com.director.timeline.playback.camera.TimelineCameraController.getInstance().previewAt(model.getCurrentTime()); }
+                    ));
+                }
+            }, "Del");
+            return builder.build();
+        }
+
         // ⭐ 摄像机关键帧：使用专门的 Mine-imator / Blender 风格菜单
         if (keyframe instanceof com.director.timeline.model.camera.CameraKeyframe cameraKeyframe) {
             // ⭐ v5.0：检查轨道是否锁定或未激活

@@ -1,6 +1,7 @@
 package com.director.timeline.model.camera.path;
 
 import com.director.timeline.model.TimelineInterpolation;
+import com.director.timeline.model.TimelineSelectable;
 import com.director.timeline.model.camera.CameraProjectionMode;
 import net.minecraft.util.math.Box;
 import net.minecraft.util.math.Vec3d;
@@ -36,8 +37,8 @@ public class OrthoPathClip extends CameraPathClip {
     public static final float MIN_FAR_PLANE = 1.0f;
     public static final float MAX_FAR_PLANE = 16384.0f;
 
-    /** 正交相机动画关键帧（绝对时间线秒数）。 */
-    public static final class OrthoKeyframe {
+    /** 正交相机动画关键帧（绝对时间线秒数，支持时间线点击选中与拖动）。 */
+    public static final class OrthoKeyframe implements TimelineSelectable {
         private final UUID id;
         private float time;
         private Vec3d targetCenter;
@@ -76,7 +77,16 @@ public class OrthoPathClip extends CameraPathClip {
                     manualClippingPlanes, nearPlane, farPlane, interpolation);
         }
 
+        @Override
         public UUID getId() { return id; }
+        @Override
+        public String getName() { return String.format("Ortho KF @ %.2fs", time); }
+        @Override
+        public float getStartTime() { return time; }
+        @Override
+        public float getEndTime() { return time; }
+        @Override
+        public String getType() { return "OrthoKeyframe"; }
         public float getTime() { return time; }
         public void setTime(float time) { if (Float.isFinite(time)) this.time = Math.max(0.0f, time); }
         public Vec3d getTargetCenter() { return targetCenter; }
@@ -281,8 +291,21 @@ public class OrthoPathClip extends CameraPathClip {
             double dist = halfH / Math.max(1e-5, tanHalf);
             return Math.max(safePullback, dist);
         }
-        // 真正交大视野时自动联动退距，防止建筑顶层或高地落到相机背面被近裁切面切掉
-        return Math.max(safePullback, halfH * 1.5);
+        // 真正交模式使用整段恒定的最大安全退距，避免缩放视口半高时相机沿视线来回移动引发区块抖动
+        return Math.max(safePullback, maxClipHalfHeight() * 1.5);
+    }
+
+    private float maxClipHalfHeight() {
+        float maxH = getOrthoHalfHeight();
+        if (Float.isFinite(endOrthoHalfHeight)) {
+            maxH = Math.max(maxH, clampHalfHeight(endOrthoHalfHeight));
+        }
+        for (OrthoKeyframe kf : keyframes) {
+            if (kf != null) {
+                maxH = Math.max(maxH, kf.getOrthoHalfHeight());
+            }
+        }
+        return maxH;
     }
 
     private float computeAutoNearPlane(float halfH) {
@@ -348,18 +371,36 @@ public class OrthoPathClip extends CameraPathClip {
         keyframes.sort(Comparator.comparingDouble(OrthoKeyframe::getTime));
     }
 
-    /** 在指定时刻更新已有邻近关键帧（保留其插值类型）或插入新关键帧。 */
+    /** 在指定时刻更新已有邻近关键帧（保留其 ID 与插值类型，避免产生重叠抖动帧）或插入新关键帧。 */
     public void upsertKeyframeFromState(float timeSeconds, Vec3d center, float kfYaw, float kfPitch,
                                         float halfH, boolean manualClip, float near, float far) {
-        TimelineInterpolation interp = TimelineInterpolation.SMOOTH;
         for (OrthoKeyframe existing : keyframes) {
             if (existing != null && Math.abs(existing.getTime() - timeSeconds) <= 0.02f) {
-                interp = existing.getInterpolation();
-                break;
+                existing.setTargetCenter(center);
+                existing.setYaw(kfYaw);
+                existing.setPitch(kfPitch);
+                existing.setOrthoHalfHeight(halfH);
+                existing.setManualClippingPlanes(manualClip);
+                if (manualClip) {
+                    existing.setNearPlane(near);
+                    existing.setFarPlane(far);
+                }
+                sortKeyframes();
+                return;
             }
         }
         addOrUpdateKeyframe(new OrthoKeyframe(timeSeconds, center, kfYaw, kfPitch,
-                halfH, manualClip, near, far, interp));
+                halfH, manualClip, near, far, TimelineInterpolation.SMOOTH));
+    }
+
+    public boolean containsKeyframe(OrthoKeyframe kf) {
+        if (kf == null) return false;
+        for (OrthoKeyframe existing : keyframes) {
+            if (existing == kf || (existing != null && existing.getId().equals(kf.getId()))) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** 计算当前投影模式下的近裁剪面距离。 */
@@ -500,7 +541,7 @@ public class OrthoPathClip extends CameraPathClip {
     }
 
     private static float lerpAngleDegrees(float a, float b, float t) {
-        float diff = ((b - a + 540.0f) % 360.0f) - 180.0f;
+        float diff = ((((b - a) % 360.0f) + 540.0f) % 360.0f) - 180.0f;
         return a + diff * t;
     }
 
