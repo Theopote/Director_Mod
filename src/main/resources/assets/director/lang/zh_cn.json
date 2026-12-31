@@ -4452,6 +4452,8 @@
   "gui.director.actor.assets.sync_phase": "回应进度",
   "gui.director.actor.assets.sync_offset": "时间偏移",
   "gui.director.actor.assets.sync_hint": "进度从 0（开始）到 1（结束）。拖动时间条可解除跟随。",
+  "gui.director.actor.assets.sync_markers": "圆点为触发，三角为回应。拖动三角调整偏移，拖动回应时间条解除跟随。",
+  "gui.director.actor.assets.sync_blocked": "时间超出范围，已保留上一次有效位置。",
   "gui.director.actor.assets.sync_missing": "联动步骤已不存在，请重新选择步骤或解除跟随。",
   "gui.director.actor.assets.sync_invalid": "联动后的出场延迟超出 0 到 60 秒，请调整偏移、速度或切换到独立计时。",
   "gui.director.actor.assets.ensemble_delay": "延迟",

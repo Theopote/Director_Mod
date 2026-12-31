@@ -4452,6 +4452,8 @@
   "gui.director.actor.assets.sync_phase": "Response phase",
   "gui.director.actor.assets.sync_offset": "Time offset",
   "gui.director.actor.assets.sync_hint": "Phase runs from 0 (start) to 1 (end). Drag the timing bar to unlink.",
+  "gui.director.actor.assets.sync_markers": "Circle = trigger, triangle = response. Drag a triangle to adjust timing, or drag the response bar to unlink.",
+  "gui.director.actor.assets.sync_blocked": "Timing out of range. Kept the last valid position.",
   "gui.director.actor.assets.sync_missing": "Missing linked step. Select a new step or unlink.",
   "gui.director.actor.assets.sync_invalid": "Linked delay outside 0–60 seconds. Adjust offset, speed or switch to independent timing.",
   "gui.director.actor.assets.ensemble_delay": "Delay",

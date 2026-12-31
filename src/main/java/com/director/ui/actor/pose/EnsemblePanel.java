@@ -27,7 +27,7 @@ final class EnsemblePanel {
     private String loadError;
     private EnsembleDraft source;
     private final ImBoolean editOriginal=new ImBoolean(false);
-    private record Drag(int row,float x,float span,float delay) {}
+    private record Drag(int row,float x,float span,boolean marker,List<Role> original) {}
     private Drag drag;
 
     private static String tr(String key) { return I18n.translate("gui.director.actor.assets."+key); }
@@ -169,42 +169,80 @@ final class EnsemblePanel {
         if (drag!=null) span=drag.span();
         else for (var role:roles) span=Math.max(span,role.end()*1.15f);
         ImGui.textDisabled(String.format(Locale.ROOT,"0 – %.2f s",span));
-        float row=ImGui.getTextLineHeightWithSpacing()+4;
+        float bar=ImGui.getTextLineHeightWithSpacing();
+        boolean linked=roles.stream().anyMatch(r->r.link()!=null);
+        float row=bar+(linked?22:4);
         float x=ImGui.getCursorScreenPosX(),y=ImGui.getCursorScreenPosY();
-        float width=Math.max(1,ImGui.getContentRegionAvailX()-row);
-        ImGui.invisibleButton("##ensembleBars",width+row,row*roles.size());
+        float width=Math.max(1,ImGui.getContentRegionAvailX()-bar);
+        ImGui.invisibleButton("##ensembleBars",width+bar,row*roles.size());
         if (!ImGui.isItemActive()) drag=null;
-        float left=x+row;
+        float left=x+bar;
         var draw=ImGui.getWindowDrawList();
+        float mx=ImGui.getMousePosX(),my=ImGui.getMousePosY();
+        boolean hovered=ImGui.isItemHovered();
+        boolean blocked=false;
+        if (drag!=null && ImGui.isMouseDragging(0)) {
+            try {
+                var moved=EnsembleTiming.move(drag.original(),drag.row(),drag.marker(),(mx-drag.x())*span/width);
+                roles.clear();
+                roles.addAll(moved);
+                code=null;
+            } catch (IllegalArgumentException invalid) { blocked=true; }
+        }
+        List<EnsembleTiming.Edge> edges;
+        try {
+            edges=EnsembleTiming.edges(new EnsembleTemplate(roles).roles());
+        } catch (IllegalArgumentException invalid) {
+            // The controls below remain available to repair a missing step or invalid delay.
+            edges=List.of();
+        }
         for (int i=0;i<roles.size();i++) {
             var r=roles.get(i);
             float top=y+i*row;
             float a=left+width*r.delay()/span,b=left+width*r.end()/span;
-            boolean hover=ImGui.isItemHovered() && ImGui.getMousePosY()>=top && ImGui.getMousePosY()<top+row
-                    && ImGui.getMousePosX()>=a && ImGui.getMousePosX()<=Math.max(a+5,b);
-            if (hover && ImGui.isMouseClicked(0)) drag=new Drag(i,ImGui.getMousePosX(),span,r.delay());
+            boolean hover=hovered && my>=top && my<top+bar-2 && mx>=a && mx<=Math.max(a+5,b);
+            if (hover && ImGui.isMouseClicked(0)) drag=new Drag(i,mx,span,false,List.copyOf(roles));
             boolean active=drag!=null && drag.row()==i;
-            if (active && ImGui.isMouseDragging(0)) {
-                float delay=draggedDelay(drag.delay(),(ImGui.getMousePosX()-drag.x())*span/width);
-                if (delay!=r.delay()) {
-                    r=new Role(r.name(),r.recipe(),r.speed(),delay,r.gaze());
-                    roles.set(i,r);
-                    code=null;
-                    a=left+width*delay/span;
-                    b=left+width*r.end()/span;
-                }
-            }
             if (hover || active) ImGui.setTooltip(String.format(Locale.ROOT,"%s  %.2f – %.2f s",r.name(),r.delay(),r.end()));
             draw.addText(x,top+1,0xffeeeeee,String.valueOf((char)('A'+i)));
-            draw.addRectFilled(left,top,left+width,top+row-3,0xff393430,3);
+            draw.addRectFilled(left,top,left+width,top+bar-2,0xff393430,3);
             if (a<left+width) {
                 float right=Math.min(left+width,Math.max(b,a+5));
-                draw.addRectFilled(a,top,right,top+row-3,active||hover?0xff997227:0xff775432,3);
-                draw.pushClipRect(a,top,right,top+row-3,true);
+                draw.addRectFilled(a,top,right,top+bar-2,active||hover?0xff997227:0xff775432,3);
+                draw.pushClipRect(a,top,right,top+bar-2,true);
                 try { draw.addText(a+3,top+1,0xffffffff,r.name()); }
                 finally { draw.popClipRect(); }
             }
         }
+        var hint=new StringBuilder();
+        draw.pushClipRect(left,y,left+width,y+row*roles.size(),true);
+        try {
+            for (var edge:edges) {
+                float sx=left+width*edge.trigger()/span,tx=left+width*edge.response()/span;
+                float sy=y+edge.leader()*row+bar+5,ty=y+edge.follower()*row-6;
+                boolean response=hovered && Math.abs(mx-tx)<=7 && Math.abs(my-ty)<=5;
+                boolean trigger=hovered && Math.abs(mx-sx)<=7 && Math.abs(my-sy)<=5;
+                if (response && ImGui.isMouseClicked(0))
+                    drag=new Drag(edge.follower(),mx,span,true,List.copyOf(roles));
+                boolean focus=drag==null?response||trigger:drag.row()==edge.follower()||drag.row()==edge.leader();
+                if (focus) {
+                    if (!hint.isEmpty()) hint.append("\n");
+                    hint.append(String.format(Locale.ROOT,"%c  %.3f s → %c  %.3f s  (%+.3f s)",
+                            'A'+edge.leader(),edge.trigger(),'A'+edge.follower(),edge.response(),
+                            roles.get(edge.follower()).link().offset()));
+                }
+                draw.addLine(sx,sy,tx,ty,focus?0xccffffff:0x809caeaa,focus?2:1);
+            }
+            for (var edge:edges) {
+                float sx=left+width*edge.trigger()/span,tx=left+width*edge.response()/span;
+                float sy=y+edge.leader()*row+bar+5,ty=y+edge.follower()*row-6;
+                draw.addCircleFilled(sx,sy,4,0xff55cdff);
+                draw.addTriangleFilled(tx-5,ty-4,tx+5,ty-4,tx,ty+5,0xffa4e775);
+            }
+        } finally { draw.popClipRect(); }
+        if (blocked) ImGui.setTooltip(tr("sync_blocked"));
+        else if (!hint.isEmpty()) ImGui.setTooltip(hint.toString());
+        if (linked) ImGui.textWrapped(tr("sync_markers"));
         float cursor=SoloRehearsal.ensembleCursor(model);
         if (cursor>=0 && cursor<=span) {
             float px=left+width*cursor/span;

@@ -85,6 +85,27 @@ class TemplateCatalogTest {
             assertThrows(IllegalArgumentException.class,()->new EnsembleTemplate(List.of(a,b.linked(link))));
     }
 
+    @Test void markerDragKeepsLinksAndMovesDownstreamResponses() {
+        var pair=cast("reunion");
+        var b=pair.getLast();
+        var c=b.linked(new EnsembleTemplate.Link(1,0,1,0,0,.3f));
+        var original=new EnsembleTemplate(List.of(pair.getFirst(),b,c)).roles();
+        var moved=EnsembleTiming.move(original,1,true,.254f);
+        var edges=EnsembleTiming.edges(moved);
+        assertEquals(2,edges.size());
+        assertEquals(.25f,edges.getFirst().response()-edges.getFirst().trigger(),.001f);
+        assertEquals(original.getLast().delay()+.25f,moved.getLast().delay(),.001f);
+        assertEquals(.3f,edges.getLast().response()-edges.getLast().trigger(),.001f);
+        var early=EnsembleTiming.edges(EnsembleTiming.move(original,1,true,-.18f));
+        assertEquals(-.18f,early.getFirst().response()-early.getFirst().trigger(),.001f);
+        var detached=EnsembleTiming.move(original,1,false,.25f);
+        assertNull(detached.get(1).link());
+        assertEquals(c.link(),detached.getLast().link());
+        assertThrows(IllegalArgumentException.class,()->EnsembleTiming.move(original,0,false,60));
+        assertThrows(IllegalArgumentException.class,()->EnsembleTiming.move(original,1,true,-60));
+        assertEquals(0,original.getFirst().delay());
+    }
+
     @Test void featuredBreathsRemainEditableAndSubtle() {
         var breath=cast("curtain").getFirst().recipe().sequence().get(1);
         assertEquals("breathe",breath.motion());
