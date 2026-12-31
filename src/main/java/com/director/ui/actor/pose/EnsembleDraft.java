@@ -9,10 +9,11 @@ import java.util.*;
 /** Recover a copy of the recipes, never overwrite separately edited timeline clips. */
 record EnsembleDraft(EnsembleTemplate template,List<TimelineTrack> tracks,UUID batch,float start,
                      List<UUID> actors,Map<TimelineTrack,EntityAnimationClip> motions,
-                     Map<TimelineTrack,EntityLookAtClip> looks,Map<TimelineTrack,List<ActorRouteClip>> paths) {
+                     Map<TimelineTrack,EntityLookAtClip> looks,Map<TimelineTrack,List<ActorRouteClip>> paths,Map<TimelineTrack,EntityTransformClip> marks) {
     Set<EntityClip> excluded(TimelineTrack track) {
         var all=new HashSet<EntityClip>(paths.get(track));
         all.add(motions.get(track));
+        if (marks.containsKey(track)) all.add(marks.get(track));
         if (looks.containsKey(track)) all.add(looks.get(track));
         return Set.copyOf(all);
     }
@@ -34,6 +35,7 @@ record EnsembleDraft(EnsembleTemplate template,List<TimelineTrack> tracks,UUID b
 
     static EnsembleDraft resolve(TimelineModel model,AnimationAssetLibrary library,UUID batch) {
         String prefix="project:ensemble_"+batch+"_";
+        var marks=new HashMap<TimelineTrack,EntityTransformClip>();
         var motions=new HashMap<TimelineTrack,EntityAnimationClip>();
         var looks=new HashMap<TimelineTrack,EntityLookAtClip>();
         var routes=new HashMap<TimelineTrack,Integer>();
@@ -52,6 +54,8 @@ record EnsembleDraft(EnsembleTemplate template,List<TimelineTrack> tracks,UUID b
                             || motions.put(track,motion)!=null || order.put(motion.getAnimationId(),track)!=null)
                         throw invalid();
                     start=Math.min(start,motion.getStartTime());
+                } else if (clip instanceof EntityTransformClip mark) {
+                    if (mark.getEnsemblePosition()==null || marks.put(track,mark)!=null) throw invalid();
                 } else if (clip instanceof EntityLookAtClip look) {
                     if (look.getMode()!=EntityLookAtClip.TargetMode.ENTITY_UUID || looks.put(track,look)!=null)
                         throw invalid();
@@ -61,6 +65,19 @@ record EnsembleDraft(EnsembleTemplate template,List<TimelineTrack> tracks,UUID b
         }
         if (motions.size()<2 || motions.size()>8 || !motions.keySet().containsAll(looks.keySet())
                 || !motions.keySet().containsAll(routes.keySet())) throw invalid();
+        EnsembleTemplate.Formation formation=null;
+        if (!marks.isEmpty()) {
+            if (!marks.keySet().equals(motions.keySet())) throw invalid();
+            var first=marks.values().iterator().next().getEnsemblePosition();
+            formation=first.formation();
+            if (formation==null || first.start()>start) throw invalid();
+            start=first.start();
+            for (var mark:marks.values()) {
+                var pos=mark.getEnsemblePosition();
+                if (!formation.equals(pos.formation()) || pos.start()!=start || pos.end()!=first.end()
+                        || pos.heading()!=first.heading()) throw invalid();
+            }
+        }
         var tracks=new ArrayList<TimelineTrack>();
         var ids=new ArrayList<UUID>();
         for (int i=0;i<motions.size();i++) {
@@ -98,7 +115,7 @@ record EnsembleDraft(EnsembleTemplate template,List<TimelineTrack> tracks,UUID b
         for (var track:tracks) paths.put(track,track.getActorTrackPayload().getClips().stream()
                 .filter(c->batch.equals(c.getGroupBatchId()) && c instanceof ActorRouteClip)
                 .map(ActorRouteClip.class::cast).sorted(Comparator.comparingDouble(EntityClip::getStartTime)).toList());
-        return new EnsembleDraft(new EnsembleTemplate(roles),List.copyOf(tracks),batch,start,List.copyOf(ids),
-                Map.copyOf(motions),Map.copyOf(looks),Map.copyOf(paths));
+        return new EnsembleDraft(new EnsembleTemplate(roles,formation),List.copyOf(tracks),batch,start,List.copyOf(ids),
+                Map.copyOf(motions),Map.copyOf(looks),Map.copyOf(paths),Map.copyOf(marks));
     }
 }

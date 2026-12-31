@@ -116,7 +116,7 @@ final class EnsembleRehearsal extends RehearsalSession {
                 var routes=new ArrayList<com.director.timeline.model.entity.ActorRouteClip>();
                 for (int i=0;i<cue.paths().size();i++) routes.add(cue.paths().get(i).clip(i+1));
                 var layer=new Layer(List.copyOf(routes),cue.look()==null?List.of():List.of(cue.look()),
-                        List.of(),null,cue.excluded());
+                        cue.mark()==null?List.of():List.of(cue.mark()),null,cue.excluded());
                 members.add(new Member(track,payload.getActorId(),payload.samplingRevision(),
                         cue.plan().start(),cue.plan().end(),layer,cue.part().asset(),cue.plan().speed()));
             }
@@ -168,7 +168,7 @@ final class EnsembleRehearsal extends RehearsalSession {
             if (time<member.start() || time>member.end()) {
                 // Retimed members must also suppress their old cues during the new gaps.
                 if (time>member.end() && !member.layer().routes().isEmpty())
-                    layers.put(track,new Layer(member.layer().routes(),List.of(),List.of(),null,member.layer().excluded()));
+                    layers.put(track,new Layer(member.layer().routes(),List.of(),member.layer().stagedClips(),null,member.layer().excluded()));
                 else if (!member.layer().excluded().isEmpty() || !member.layer().stagedClips().isEmpty())
                     layers.put(track,new Layer(List.of(),List.of(),member.layer().stagedClips(),null,member.layer().excluded()));
                 continue;

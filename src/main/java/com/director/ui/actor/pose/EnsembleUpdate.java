@@ -11,7 +11,7 @@ import java.util.*;
 /** An edit keeps the original actor assignments, motion identities and time origin. */
 record EnsembleUpdate(EnsembleDraft source,AnimationAssetLibrary library) {
     record Cue(EnsemblePanel.Part part,SoloStaging.Plan plan,List<SequenceRoutes.Segment> paths,
-               EntityLookAtClip look,Set<EntityClip> excluded) {}
+               EntityLookAtClip look,Set<EntityClip> excluded,EntityTransformClip mark) {}
 
     private static IllegalArgumentException edited() {
         return new IllegalArgumentException("原编排或路径已单独修改，请重新回载或在空闲时段插入副本");
@@ -25,6 +25,7 @@ record EnsembleUpdate(EnsembleDraft source,AnimationAssetLibrary library) {
                     || !old.equals(EnsembleDraft.resolve(model,edit.library,old.batch()))) throw edited();
         }
         var parts=EnsemblePanel.parts(template,tracks,old==null?"preview:ensemble_":"project:ensemble_"+old.batch()+"_");
+        var marks=EnsembleFormation.build(template,tracks,origin,old);
         var result=new ArrayList<Cue>();
         for (var part:parts) {
             var track=part.track();
@@ -37,7 +38,7 @@ record EnsembleUpdate(EnsembleDraft source,AnimationAssetLibrary library) {
             if (edit!=null) edit.verify(model,part,ignored);
             var plan=SoloStaging.plan(payload,origin+role.delay(),asset.duration(),role.speed(),SoloStaging.Timing.PLAYHEAD);
             ActorMotionDrop.validateExcluding(model,track,payload,payload.getActorId(),plan.start(),plan.end(),ignored);
-            var paths=SequenceRoutes.build(payload,plan,asset.recipe(),new SequenceTerrain(),ignored);
+            var paths=SequenceRoutes.build(payload,plan,asset.recipe(),new SequenceTerrain(),ignored,marks.get(track));
             var p=new ActorCrowd.Part(track,payload,payload.getActorId(),role.name(),asset.rig(),
                     role.recipe(),plan.start(),plan.end(),role.speed());
             var gaze=part.gaze();
@@ -58,7 +59,7 @@ record EnsembleUpdate(EnsembleDraft source,AnimationAssetLibrary library) {
                     || prior.getFadeOut()!=EntityLookAtClip.DEFAULT_NEW_FADE_OUT
                     || !prior.getGazeSettings().equals(com.director.actor.runtime.ActorGazeSettings.DEFAULT)
                     || !prior.getName().equals("LookAt"))) throw edited();
-            result.add(new Cue(part,plan,paths,look,ignored));
+            result.add(new Cue(part,plan,paths,look,ignored,marks.get(track)));
         }
         return result;
     }
@@ -79,7 +80,9 @@ record EnsembleUpdate(EnsembleDraft source,AnimationAssetLibrary library) {
         if (replace(asset,part.asset()) && ActorAnimationAssetEditing.referenceCount(model,asset.id())!=1)
             throw new IllegalArgumentException("动作资产由其他片段共用，请改为插入副本");
         var plan=new SoloStaging.Plan(motion.getStartTime(),motion.getEndTime(),motion.getSpeed(),null,0,0);
-        var paths=SequenceRoutes.build(track.getActorTrackPayload(),plan,asset.recipe(),new SequenceTerrain(),ignored);
+        var mark=source.marks().get(track);
+        if (mark!=null) EnsembleFormation.verify(mark);
+        var paths=SequenceRoutes.build(track.getActorTrackPayload(),plan,asset.recipe(),new SequenceTerrain(),ignored,mark);
         for (int i=0;i<paths.size();i++) {
             var r=source.paths().get(track).get(i);
             var ref=paths.get(i).clip(i+1);
@@ -94,6 +97,10 @@ record EnsembleUpdate(EnsembleDraft source,AnimationAssetLibrary library) {
                     || r.getJumpDuration()!=ref.getJumpDuration() || r.getJumpHeight()!=ref.getJumpHeight()
                     || !r.getTerrainWarning().isEmpty()) throw edited();
         }
+    }
+
+    private static EntityTransformClip.EnsemblePosition position(EntityTransformClip mark) {
+        return mark==null?null:mark.getEnsemblePosition();
     }
 
     private static boolean replace(AnimationAsset old,AnimationAsset next) {
@@ -132,8 +139,14 @@ record EnsembleUpdate(EnsembleDraft source,AnimationAssetLibrary library) {
                     prior.setTimeRange(cue.plan.start(),cue.plan.end());
                 }));
             }
+            var previous=source.marks().get(track);
+            boolean sameMark=Objects.equals(position(previous),position(cue.mark));
+            if (!sameMark) {
+                if (previous!=null) remove(model,track,previous,motion,changes);
+                if (cue.mark!=null) ActorMotionDrop.appendClip(model,track,cue.mark,source.batch(),changes);
+            }
             // Unchanged routes retain their wrapper identities and timeline selection.
-            if (old.recipe().equals(next.recipe()) && from==cue.plan.start() && speed==cue.plan.speed()) continue;
+            if (sameMark && old.recipe().equals(next.recipe()) && from==cue.plan.start() && speed==cue.plan.speed()) continue;
             for (var path:source.paths().get(track)) remove(model,track,path,motion,changes);
             for (int i=0;i<cue.paths.size();i++)
                 ActorMotionDrop.appendClip(model,track,cue.paths.get(i).clip(i+1),source.batch(),changes);
@@ -143,7 +156,8 @@ record EnsembleUpdate(EnsembleDraft source,AnimationAssetLibrary library) {
             var checked=prepare(model,template,tracks,source.start(),this);
             for (int i=0;i<cues.size();i++) {
                 var old=originals.get(i);
-                if (library.find(old.id()).orElse(null)!=old || !checked.get(i).paths.equals(cues.get(i).paths)) throw edited();
+                if (!Objects.equals(position(checked.get(i).mark),position(cues.get(i).mark))
+                        || library.find(old.id()).orElse(null)!=old || !checked.get(i).paths.equals(cues.get(i).paths)) throw edited();
             }
         };
         var command=new ActorAnimationAssetCommand(model,"更新多人编排",validate,changes);

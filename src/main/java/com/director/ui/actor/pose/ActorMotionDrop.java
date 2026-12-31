@@ -33,7 +33,7 @@ public record ActorMotionDrop(TimelineModel owner,String id,Object source,float 
         validateRange(payload,start,end,java.util.Set.of());
     }
 
-    private static void validateRange(ActorTrack payload,float start,float end,java.util.Set<EntityClip> ignored) {
+    static void validateRange(ActorTrack payload,float start,float end,java.util.Set<EntityClip> ignored) {
         if (!(start>=0 && end>start && Float.isFinite(end))) throw new IllegalArgumentException("请选择有效的时间范围");
         boolean covered=false;
         for (var item:payload.getClips()) {
@@ -165,6 +165,7 @@ public record ActorMotionDrop(TimelineModel owner,String id,Object source,float 
 
     static final class Batch {
         final java.util.UUID id=java.util.UUID.randomUUID();
+        java.util.Map<TimelineTrack,EntityTransformClip> marks=java.util.Map.of();
         final List<Runnable> checks=new java.util.ArrayList<>();
         final List<ActorAnimationAssetCommand.Change> changes=new java.util.ArrayList<>();
 
@@ -194,7 +195,8 @@ public record ActorMotionDrop(TimelineModel owner,String id,Object source,float 
             throw new IllegalArgumentException("更新片段时请保留原始起点和注视");
         if (target!=null && asset.recipe()!=null && asset.recipe().hasMoves())
             throw new IllegalArgumentException("含移动步骤的表演请插入新时段，避免覆盖独立编辑的路径");
-        var routes=SequenceRoutes.build(payload,plan,asset.recipe());
+        var mark=group==null?null:group.marks.get(track);
+        var routes=SequenceRoutes.build(payload,plan,asset.recipe(),new SequenceTerrain(),java.util.Set.of(),mark);
         var paired=SoloStaging.pairedLook(model,track,target);
         var gaze=paired==null?requested:SoloStaging.gaze(paired);
         var part=new ActorCrowd.Part(track,payload,actorId,asset.name(),asset.rig(),asset.recipe(),start,end,speed);
@@ -208,7 +210,7 @@ public record ActorMotionDrop(TimelineModel owner,String id,Object source,float 
         Runnable check=()->{
             plan.validate(payload);
             validateTrack(model,track,payload,actorId,start,end,target);
-            if (!routes.isEmpty() && !routes.equals(SequenceRoutes.build(payload,plan,asset.recipe())))
+            if (!routes.isEmpty() && !routes.equals(SequenceRoutes.build(payload,plan,asset.recipe(),new SequenceTerrain(),java.util.Set.of(),mark)))
                 throw new IllegalArgumentException("演员起点或地形已变化，请重新插入");
             if (SoloStaging.pairedLook(model,track,target)!=paired)
                 throw new IllegalArgumentException("关联注视已变化");
@@ -241,6 +243,7 @@ public record ActorMotionDrop(TimelineModel owner,String id,Object source,float 
             if (group!=null) {
                 group.checks.add(check);
                 group.changes.add(creation);
+                if (mark!=null) appendClip(model,track,mark,group.id,group.changes);
                 appendStaged(model,track,clip,routes,gaze,windows,group.id,group.changes);
                 return;
             }

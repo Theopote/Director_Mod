@@ -216,6 +216,63 @@ class SoloStagingTest {
         assertEquals(1,second.getClips().size());
     }
 
+    @Test void formationRotatesRelativeWalkAndKeepsEndpointInPreviewAndTimeline() {
+        var tracks=List.of(first,second);
+        var spawn=first.getActorTrackPayload().findSpawnClipAt(0);
+        spawn.setPosition(10,64,20);
+        spawn.setYawDeg(90);
+        var walk=new ActorPerformance.Recipe(ActorPerformance.GREETING,1,1,false,0,0,0,
+                List.of(Step.move(new Destination(true,2,0,0,true),1,.2f),new Step("nod")));
+        var layout=new EnsembleTemplate.Formation(EnsembleTemplate.Shape.LINE,3,0,false);
+        var template=new EnsembleTemplate(List.of(new EnsembleTemplate.Role("Lead",walk,1,5,-1),
+                new EnsembleTemplate.Role("Follow",walk,1,1,-1)),layout);
+        assertEquals(template,EnsembleTemplate.decode(template.encode()));
+        var session=new EnsembleRehearsal(model,new EnsembleRehearsal.Custom(template,tracks),()->0L);
+        var sampler=new EntityClipSampler(second.getActorTrackPayload());
+        float[] times={.5f,1.5f,4};
+        float[] expected={23,24,25};
+        for (int i=0;i<times.length;i++) {
+            session.seek(times[i],true);
+            var sample=session.sample(model).sample(second,sampler,times[i]);
+            assertEquals(expected[i],sample.position.z,.01f);
+            assertEquals(10,sample.position.x,.01f);
+            assertEquals(64,sample.position.y,.01f);
+        }
+        EnsemblePanel.insert(model,library,template,tracks,0);
+        for (int i=0;i<times.length;i++) assertEquals(expected[i],sampler.sampleSnapshot(times[i]).position.z,.01f);
+        model.selectItem(inserted().getTimelineClip(),false);
+        var draft=EnsembleDraft.selected(model,library);
+        assertEquals(template,draft.template());
+        var mark=draft.marks().get(second);
+        var copy=(EntityTransformClip)TimelineModelPersistence.entityClipFromDTO(TimelineModelPersistence.entityClipToDTO(mark));
+        assertEquals(mark.getEnsemblePosition(),copy.getEnsemblePosition());
+        EnsembleFormation.verify(copy);
+        var update=new EnsembleUpdate(draft,library);
+        var next=new EnsembleTemplate(template.roles(),new EnsembleTemplate.Formation(EnsembleTemplate.Shape.COLUMN,4,0,true));
+        update.apply(model,next,tracks);
+        assertEquals(14,sampler.sampleSnapshot(.5f).position.x,.01f);
+        assertEquals(22,sampler.sampleSnapshot(4).position.z,.01f);
+        assertTrue(history.undo());
+        assertEquals(25,sampler.sampleSnapshot(4).position.z,.01f);
+        assertTrue(history.redo());
+        assertTrue(history.undo());
+        mark.setToPos(1,2,3);
+        assertThrows(IllegalArgumentException.class,()->update.apply(model,next,tracks));
+    }
+
+    @Test void ringUsesFirstActorAsAnchorAndBlocksConflictingPaths() {
+        var tracks=List.of(first,second);
+        var template=new EnsembleTemplate(EnsemblePanel.example(k->k).roles(),
+                new EnsembleTemplate.Formation(EnsembleTemplate.Shape.RING,4,90,true));
+        var marks=EnsembleFormation.build(template,tracks,0,null);
+        assertEquals(-4,marks.get(second).getFromPos().x,.001f);
+        heading(90,marks.get(first).getFromRot().x);
+        heading(-90,marks.get(second).getFromRot().x);
+        route(0,1);
+        assertThrows(IllegalArgumentException.class,()->EnsemblePanel.insert(model,library,template,tracks,0));
+        assertEquals(1,second.getClips().size());
+    }
+
     @Test void ensembleRejectsDuplicatesAndRollsBackLateFailure() {
         var template=EnsemblePanel.example(k->k);
         assertThrows(IllegalArgumentException.class,()->EnsemblePanel.insert(model,library,template,List.of(first,first),0));
