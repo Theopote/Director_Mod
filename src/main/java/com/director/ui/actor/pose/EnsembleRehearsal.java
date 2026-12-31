@@ -18,13 +18,25 @@ import java.util.function.LongSupplier;
 
 /** One clock for all performers, including the lead-in before the first crowd cue. */
 final class EnsembleRehearsal extends RehearsalSession {
-    sealed interface Cast permits Duet,Crowd {}
+    sealed interface Cast permits Duet,Crowd,Custom {}
+    record Custom(com.director.actor.animation.pack.EnsembleTemplate template,List<TimelineTrack> tracks,EnsembleUpdate edit) implements Cast {
+        Custom(com.director.actor.animation.pack.EnsembleTemplate template,List<TimelineTrack> tracks) {
+            this(template,tracks,null);
+        }
+        Custom { tracks=List.copyOf(tracks); }
+    }
     record Duet(TimelineTrack first,TimelineTrack second,ActorDuet.Plan plan,ActorDuetBatch batch) implements Cast {
         Duet(TimelineTrack first,TimelineTrack second,ActorDuet.Plan plan) {
             this(first,second,plan,null);
         }
     }
-    record Crowd(List<ActorCrowd.Part> parts,ActorCrowd.Gaze gaze) implements Cast {
+    record Crowd(List<ActorCrowd.Part> parts,ActorCrowd.Gaze gaze,ActorCrowdBatch batch,
+                 com.director.actor.animation.asset.AnimationAssetLibrary library,CrowdFormation formation) implements Cast {
+        Crowd(List<ActorCrowd.Part> parts,ActorCrowd.Gaze gaze,ActorCrowdBatch batch,
+              com.director.actor.animation.asset.AnimationAssetLibrary library) {
+            this(parts,gaze,batch,library,null);
+        }
+        Crowd(List<ActorCrowd.Part> parts,ActorCrowd.Gaze gaze) { this(parts,gaze,null,null); }
         Crowd { parts=List.copyOf(parts); }
     }
 
@@ -33,7 +45,14 @@ final class EnsembleRehearsal extends RehearsalSession {
         Layer at(float time) {
             if (motion==null) return layer;
             var pose=motion.sampleScaled(time-start,speed,AnimationLoopMode.ONCE);
-            return new Layer(layer.routes(),layer.looks(),layer.animations(),new Draft(motion.rig(),pose));
+            var draft=new Draft(motion.rig(),pose);
+            for (var clip:layer.excluded()) {
+                if (clip instanceof com.director.timeline.model.entity.EntityAnimationClip original) {
+                    var blend=original.getBlendSettings();
+                    draft=new Draft(motion.rig(),pose,blend,blend.envelopeAt(time-start,end-start));
+                }
+            }
+            return new Layer(layer.routes(),layer.looks(),layer.stagedClips(),draft,layer.excluded());
         }
     }
 
@@ -44,7 +63,11 @@ final class EnsembleRehearsal extends RehearsalSession {
     EnsembleRehearsal(TimelineModel model,Cast cast,LongSupplier clock) {
         super(model,clock);
         this.cast=cast;
-        origin=cast instanceof Duet pair ? pair.plan().start() : playhead;
+        var formation=cast instanceof Crowd crowd ? crowd.formation() : null;
+        float start=cast instanceof Custom custom && custom.edit()!=null ? custom.edit().source().start()
+                : cast instanceof Duet pair ? pair.plan().start()
+                : cast instanceof Crowd crowd && crowd.batch()!=null ? crowd.batch().setup().origin() : playhead;
+        origin=start-(formation==null?0:formation.settings().entrance());
         if (cast instanceof Duet duet) {
             var plan=duet.plan();
             var a=ActorDuet.Role.of(duet.first(),false);
@@ -86,18 +109,43 @@ final class EnsembleRehearsal extends RehearsalSession {
                 members.add(new Member(role.track(),role.id(),role.payload().samplingRevision(),
                         plan.start(),plan.end(),layer,null,plan.speed()));
             }
+        } else if (cast instanceof Custom custom) {
+            for (var cue:EnsembleUpdate.prepare(model,custom.template(),custom.tracks(),origin,custom.edit())) {
+                var track=cue.part().track();
+                var payload=track.getActorTrackPayload();
+                var routes=new ArrayList<com.director.timeline.model.entity.ActorRouteClip>();
+                for (int i=0;i<cue.paths().size();i++) routes.add(cue.paths().get(i).clip(i+1));
+                var layer=new Layer(List.copyOf(routes),cue.look()==null?List.of():List.of(cue.look()),
+                        List.of(),null,cue.excluded());
+                members.add(new Member(track,payload.getActorId(),payload.samplingRevision(),
+                        cue.plan().start(),cue.plan().end(),layer,cue.part().asset(),cue.plan().speed()));
+            }
         } else if (cast instanceof Crowd crowd) {
             if (crowd.parts().size()<2) throw new IllegalArgumentException("请至少选择两名演员");
-            ActorCrowd.check(model,crowd.parts(),crowd.gaze());
+            if (crowd.batch()==null) ActorCrowd.check(model,crowd.parts(),crowd.gaze());
+            else {
+                crowd.batch().check(model,crowd.parts(),crowd.gaze());
+                crowd.batch().verifyAssets(crowd.library(),crowd.parts());
+            }
+            if (crowd.formation()!=null) crowd.formation().validate(crowd.batch(),crowd.parts());
             for (var part:crowd.parts()) {
                 var motion=part.recipe().bake("preview:crowd_"+members.size(),part.name(),part.rig());
-                var layer=new Layer(List.of(),crowd.gaze()==null?List.of():List.of(crowd.gaze().create(part)),
-                        List.of(),null);
+                var old=crowd.batch()==null?null:crowd.batch().members().get(part.track());
+                var look=crowd.gaze()==null?null:crowd.gaze().create(part);
+                if (look!=null && old!=null && old.look()!=null) {
+                    look.setFadeIn(old.look().getFadeIn());
+                    look.setFadeOut(old.look().getFadeOut());
+                    look.setGazeSettings(old.look().getGazeSettings());
+                }
+                var layer=new Layer(List.of(),look==null?List.of():List.of(look),
+                        crowd.formation()==null?List.of():List.of(crowd.formation().clips().get(part.track())),
+                        null,old==null?Set.of():old.excluded());
                 members.add(new Member(part.track(),part.actor(),part.payload().samplingRevision(),
                         part.start(),part.end(),layer,motion,part.speed()));
             }
         }
-        length=members.stream().map(Member::end).max(Float::compare).orElseThrow()-origin;
+        length=members.stream().map(Member::end).max(Float::compare).orElseThrow()
+                +(formation==null?0:formation.settings().exit())-origin;
         if (!(length>0 && Float.isFinite(length))) throw new IllegalArgumentException("无效的试演时长");
         seek(0,false);
     }
@@ -117,7 +165,14 @@ final class EnsembleRehearsal extends RehearsalSession {
             var actor=ActorRegistryManager.getInstance().getActor(member.actor()).orElse(null);
             if (actor==null || member.motion()!=null && !ActorRigCompatibility.acceptsForPlayback(actor,member.motion().rig()))
                 return null;
-            if (time<member.start() || time>member.end()) continue;
+            if (time<member.start() || time>member.end()) {
+                // Retimed members must also suppress their old cues during the new gaps.
+                if (time>member.end() && !member.layer().routes().isEmpty())
+                    layers.put(track,new Layer(member.layer().routes(),List.of(),List.of(),null,member.layer().excluded()));
+                else if (!member.layer().excluded().isEmpty() || !member.layer().stagedClips().isEmpty())
+                    layers.put(track,new Layer(List.of(),List.of(),member.layer().stagedClips(),null,member.layer().excluded()));
+                continue;
+            }
             if (!(cast instanceof Duet pair && pair.batch()!=null && track==pair.batch().second() && track!=pair.second())
                     && ActorTrackOwnership.resolveOwnerTrack(model.getTracks(),member.actor(),time)!=track) return null;
             layers.put(track,member.at(time));

@@ -348,6 +348,8 @@ public class TimelineModelPersistence {
         // ===== EntityTransformClip =====
         public String transformInterpolation;
         public Vec3DTO fromPos, toPos;
+        public com.director.timeline.model.entity.EntityTransformClip.CrowdPosition crowdPosition;
+        public com.director.timeline.model.entity.EntityTransformClip.EnsemblePosition ensemblePosition;
         public Vec3DTO fromRot, toRot;
         public Vec3DTO fromScale, toScale;
         public String pathId;
@@ -367,6 +369,7 @@ public class TimelineModelPersistence {
         public String animationId;
         public Boolean animationLoop;
         public Float animationSpeed;
+        public com.director.timeline.model.entity.EntityAnimationClip.CrowdSetup crowdSetup;
         public List<AnimationEventDTO> animationEvents;
 
         // ===== EntityStateClip =====
@@ -2116,6 +2119,8 @@ public class TimelineModelPersistence {
             }
             case com.director.timeline.model.entity.EntityTransformClip tc -> {
                 cdto.transformInterpolation = tc.getInterpolation() != null ? tc.getInterpolation().name() : null;
+                cdto.crowdPosition = tc.getCrowdPosition();
+                cdto.ensemblePosition = tc.getEnsemblePosition();
                 cdto.fromPos = Vec3DTO.from(tc.getFromPos());
                 cdto.toPos = Vec3DTO.from(tc.getToPos());
                 cdto.fromRot = Vec3DTO.from(tc.getFromRot());
@@ -2139,6 +2144,7 @@ public class TimelineModelPersistence {
                 cdto.animationId = ac.getAnimationId();
                 cdto.animationLoop = ac.isLoop();
                 cdto.animationSpeed = ac.getSpeed();
+                cdto.crowdSetup = ac.getCrowdSetup();
                 cdto.animationEvents=ac.getEvents().stream().map(AnimationEventDTO::from).toList();
                 cdto.setPoseBlend(ac.getBlendSettings());
             }
@@ -2431,6 +2437,8 @@ public class TimelineModelPersistence {
                 if (cdto.transformInterpolation != null) {
                     ParseUtils.setEnumIfValid(cdto.transformInterpolation, com.director.timeline.model.TimelineInterpolation.class, "TimelineInterpolation", tc::setInterpolation);
                 }
+                tc.setCrowdPosition(cdto.crowdPosition);
+                tc.setEnsemblePosition(cdto.ensemblePosition);
                 if (cdto.fromPos != null) tc.setFromPos(cdto.fromPos.x, cdto.fromPos.y, cdto.fromPos.z);
                 if (cdto.toPos != null) tc.setToPos(cdto.toPos.x, cdto.toPos.y, cdto.toPos.z);
                 if (cdto.fromRot != null) tc.setFromRot(cdto.fromRot.x, cdto.fromRot.y, cdto.fromRot.z);
@@ -2463,6 +2471,7 @@ public class TimelineModelPersistence {
                 if (cdto.animationId != null) ac.setAnimationId(cdto.animationId);
                 if (cdto.animationLoop != null) ac.setLoop(cdto.animationLoop);
                 if (cdto.animationSpeed != null) ac.setSpeed(cdto.animationSpeed);
+                if (cdto.crowdSetup != null) ac.setCrowdSetup(cdto.crowdSetup);
                 if(cdto.animationEvents!=null) for(var event:cdto.animationEvents) {
                     if(event==null) continue;
                     try {

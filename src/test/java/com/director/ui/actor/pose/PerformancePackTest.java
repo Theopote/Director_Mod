@@ -163,4 +163,47 @@ class PerformancePackTest {
                 ActorPerformance.WATCH,1,1,false,0,0,0,List.of(wait)));
         assertThrows(IllegalArgumentException.class,()->ActorPerformance.Step.pause(0,.2f));
     }
+
+    @Test void movingScenesAndCastSettingsRoundTripWithoutWorldIdentity() throws Exception {
+        var travel=new CrowdScene.Travel(3,4,.25f,true,5);
+        var moving=new CrowdScene.Template(new CrowdScene(CrowdScene.Theme.FESTIVITY,CrowdScene.Focus.CENTER,
+                48,1.1f,.5f,2,travel),scene.layout(),wardrobe);
+        var setup=new ActorCrowd.Settings(ActorCrowd.Scene.PARTY,43,1,.1f,1.25f,3,true);
+        var layout=new com.director.timeline.model.entity.EntityAnimationClip.Formation("GRID",2,4,42,
+                123456,72,-123456,32,true,2,3,.25f,true);
+        var cast=new CrowdCastTemplate(setup,CrowdCastTemplate.Focus.ACTOR,.7f,layout);
+        assertFalse(cast.encode().contains("123456"));
+        var items=List.of(new PerformanceTemplate("Scene",moving.encode()),new PerformanceTemplate("Cast",cast.encode()));
+        var file=root.resolve("cast.dirpack");
+        write(file,"2",List.of(),items);
+        var imported=AnimationPackIO.importPack(file,new AnimationAssetLibrary(),RENAME).manifest().templates();
+        assertEquals(items,imported);
+        assertEquals(moving,CrowdScene.Template.decode(imported.getFirst().code()));
+        var decoded=CrowdCastTemplate.decode(imported.getLast().code());
+        assertEquals(0,decoded.layout().x());
+        assertEquals(0,decoded.layout().z());
+        assertEquals(cast.encode(),decoded.encode());
+        assertEquals(CrowdCastTemplate.Focus.ACTOR,decoded.focus());
+        assertEquals(setup,decoded.settings());
+        assertEquals(PerformanceTemplate.Kind.CAST,imported.getLast().kind());
+        assertThrows(IllegalArgumentException.class,()->CrowdCastTemplate.decode(cast.encode()+"|0"));
+        assertThrows(IllegalArgumentException.class,()->CrowdScene.Template.decode(moving.encode().replace("|0.25|","|NaN|")));
+        assertThrows(IllegalArgumentException.class,()->new PerformanceTemplate("Bad",moving.encode()+"|unknown"));
+    }
+
+    @Test void starterPackOpensBothWorkflowsWithoutLocalAssets() throws Exception {
+        var file=Path.of("docs/examples/director-crowd-starter.dirpack");
+        var library=new AnimationAssetLibrary();
+        var items=AnimationPackIO.importPack(file,library,RENAME).manifest().templates();
+        assertEquals(4,items.size());
+        assertEquals(0,library.size());
+        for (var item:items) {
+            if (item.kind()==PerformanceTemplate.Kind.CROWD) {
+                var scene=CrowdScene.Template.decode(item.code());
+                var looks=scene.wardrobe().assign(scene.layout().count(),List.of());
+                assertEquals(looks.size(),scene.scene().schedule(looks.size(),0,scene.layout().duration(),
+                        i->looks.get(i).prop()==null).size());
+            } else assertEquals(item.code(),CrowdCastTemplate.decode(item.code()).encode());
+        }
+    }
 }

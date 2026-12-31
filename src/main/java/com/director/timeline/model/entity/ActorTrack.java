@@ -413,11 +413,15 @@ public class ActorTrack {
      */
     @org.jetbrains.annotations.Nullable
     public ActorRouteClip findLastCompletedRouteClipInSpawn(float time, EntitySpawnClip spawn) {
+        return findLastCompletedRouteClipInSpawn(time,spawn,Set.of());
+    }
+
+    public ActorRouteClip findLastCompletedRouteClipInSpawn(float time,EntitySpawnClip spawn,Set<EntityClip> excluded) {
         if (!Float.isFinite(time) || spawn == null) return null;
         ActorRouteClip latest = null;
         for (var clip : getClips()) {
             if (clip.getStartTime() > time) break;
-            if (clip instanceof ActorRouteClip route && !route.isMuted()
+            if (clip instanceof ActorRouteClip route && !route.isMuted() && !excluded.contains(route)
                     && !route.getWaypoints().isEmpty()
                     && route.getEndTime() < time
                     && route.getEndTime() >= spawn.getStartTime()

@@ -91,6 +91,7 @@ public final class ActorGroundTerrain implements GroundRoute.Terrain {
         this.world=Objects.requireNonNull(world); Objects.requireNonNull(dimensions);
         width=dimensions.width(); height=dimensions.height();
     }
+    public ActorCollisionDimensions dimensions() { return new ActorCollisionDimensions(width,height); }
     private double halfWidth() { return Math.max(.05,width/2-.001); }
     @Override public OptionalDouble floor(double x,double z,double y,double up,double down) {
         if(!Double.isFinite(x)||!Double.isFinite(y)||!Double.isFinite(z)||!Double.isFinite(up)||!Double.isFinite(down)||up<0||down<0) return OptionalDouble.empty();

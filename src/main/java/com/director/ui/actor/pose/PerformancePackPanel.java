@@ -10,6 +10,7 @@ import java.util.*;
 final class PerformancePackPanel {
     private static final List<PerformanceTemplate> draft=new ArrayList<>();
     private static List<PerformanceTemplate> opened=List.of();
+    private static List<com.director.actor.animation.pack.AnimationPackManifest> session=List.of();
     static final ImInt assetScope=new ImInt();
     static final ImString version=new ImString("1.0.0",48);
     private static PerformanceTemplate.Kind reveal;
@@ -18,18 +19,32 @@ final class PerformancePackPanel {
     static void clear() {
         draft.clear();
         opened=List.of();
+        session=List.of();
+        PersonalTemplatePanel.reset();
         assetScope.set(0);
         version.set("1.0.0");
         reveal=null;
     }
     static int draftSize() { return draft.size(); }
     static List<PerformanceTemplate> selection() { return List.copyOf(draft); }
-    static void open(List<PerformanceTemplate> templates) { opened=List.copyOf(templates); }
+    static List<com.director.actor.animation.pack.AnimationPackManifest> session() { return session; }
+    static void open(com.director.actor.animation.pack.AnimationPackManifest pack) {
+        opened=pack.templates();
+        var next=new ArrayList<com.director.actor.animation.pack.AnimationPackManifest>();
+        next.add(pack);
+        session.stream().filter(p->!p.packId().equals(pack.packId())).forEach(next::add);
+        session=List.copyOf(next);
+    }
 
     static void addButton(String name,String code) {
+        PersonalTemplatePanel.saveButton(name,code);
+        exportButton(name,code);
+    }
+
+    static void exportButton(String name,String code) {
         boolean present=draft.stream().anyMatch(t->t.code().equals(code));
         ImGui.beginDisabled(present || draft.size()>=256);
-        if (ImGui.button(tr(present?"template_added":"template_add")+"##"+code,-1,0)) {
+        if (ImGui.button(tr(present?"template_added":"template_add")+"##"+code.hashCode(),-1,0)) {
             String unique=name;
             var names=draft.stream().map(PerformanceTemplate::name).toList();
             for (int n=2;names.contains(unique);n++) {
@@ -43,11 +58,20 @@ final class PerformancePackPanel {
     }
 
     static void load(PerformanceTemplate t) {
+        PersonalTemplatePanel.loaded(null);
         switch(t.kind()) {
+            case SOLO -> {
+                var solo=SoloTemplate.decode(t);
+                ActorAnimationAssetPanel.loadRecipe(solo.recipe(),solo.speed(),t.name());
+            }
+            case ENSEMBLE -> ActorAnimationAssetPanel.ensemble.load(
+                    com.director.actor.animation.pack.EnsembleTemplate.decode(t.code()),t.name());
             case DUET -> ActorAnimationAssetPanel.loadDuet(ActorDuet.Recipe.decode(t.code()));
             case WARDROBE -> CrowdStagePanel.loadWardrobe(CrowdWardrobe.decode(t.code()));
+            case CAST -> ActorAnimationAssetPanel.loadCast(CrowdCastTemplate.decode(t.code()));
             case CROWD -> CrowdStagePanel.load(CrowdScene.Template.decode(t.code()));
         }
+        TemplateBrowser.remember(t);
         reveal=t.kind();
         ActorAnimationAssetPanel.showTemplate(reveal);
     }

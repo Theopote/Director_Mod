@@ -83,7 +83,7 @@ final class PerformanceCards {
             float local=t-cue.start;
             if (cue.recipe!=null) {
                 var asset=baked.computeIfAbsent(cue.recipe,r->r.bake("preview:card","Preview",RIG));
-                return asset.sampleScaled(local,demo.speed,AnimationLoopMode.ONCE);
+                return asset.sampleScaled(local,cue.recipe.duration()/(cue.end-cue.start),AnimationLoopMode.ONCE);
             }
             var pose=LegacyHumanoidPoseAdapter.rotations(cue.builtin.sampleAt(local*demo.speed),RIG,cue.builtin.controlledBones());
             float length=cue.end-cue.start;
@@ -186,7 +186,7 @@ final class PerformanceCards {
         } finally { ImGui.popID(); }
     }
 
-    private static void paint(float x,float y,float w,float h,String name,boolean selected,boolean hover,Tile tile) {
+    static void paint(float x,float y,float w,float h,String name,boolean selected,boolean hover,Tile tile) {
         var draw=ImGui.getWindowDrawList();
         int accent=ImGui.getColorU32(.26f,.82f,.76f,1);
         int text=ImGui.getColorU32(ImGuiCol.Text);

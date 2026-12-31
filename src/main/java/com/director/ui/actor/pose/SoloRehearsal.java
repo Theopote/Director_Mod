@@ -82,6 +82,11 @@ public final class SoloRehearsal extends RehearsalSession {
         return result;
     }
 
+    static float ensembleCursor(TimelineModel model) {
+        return active instanceof EnsembleRehearsal group && group.cast instanceof EnsembleRehearsal.Custom
+                && group.valid(model) ? group.seconds() : -1;
+    }
+
     public static void stop() { active=null; }
     public static void beginPass() { drawn=false; }
     public static void endPass() { if (!drawn) stop(); }
@@ -106,7 +111,11 @@ public final class SoloRehearsal extends RehearsalSession {
         if (!(active instanceof EnsembleRehearsal group) || disabled || !group.valid(model)
                 || !group.cast.equals(cast)) stop();
         try {
-            controls(disabled,()->new EnsembleRehearsal(model,cast,System::nanoTime));
+            controls(disabled,()->{
+                if (cast instanceof EnsembleRehearsal.Crowd crowd && crowd.formation()!=null)
+                    CrowdFormationPanel.confirm(crowd.batch(),crowd.parts(),crowd.formation());
+                return new EnsembleRehearsal(model,cast,System::nanoTime);
+            });
         } catch (IllegalArgumentException conflict) {
             ImGui.textWrapped(conflict.getMessage());
         }

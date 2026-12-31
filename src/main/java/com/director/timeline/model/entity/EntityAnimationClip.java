@@ -27,6 +27,24 @@ public class EntityAnimationClip extends EntityClip {
     public void setBlendSettings(com.director.actor.rig.skeleton.PoseBlendSettings settings) { blendSettings = java.util.Objects.requireNonNull(settings); samplingChanged(); }
 
 
+    /** Original casting controls. Member count detects partially deleted batches. */
+    public record CrowdSetup(String scene,int seed,float delay,float variation,float speed,int repeats,
+                             boolean mix,float origin,int members,boolean gaze,Formation formation) {}
+    public record Formation(String shape,float spacing,float clearance,int seed,double x,double y,double z,
+                            float yaw,boolean faceCenter,float entrance,float exit,float stagger,boolean avoidance) {
+        public Formation(String shape,float spacing,float clearance,int seed,double x,double y,double z,
+                         float yaw,boolean faceCenter,float entrance,float exit,float stagger) {
+            this(shape,spacing,clearance,seed,x,y,z,yaw,faceCenter,entrance,exit,stagger,false);
+        }
+        public Formation(String shape,float spacing,float clearance,int seed,double x,double y,double z,
+                         float yaw,boolean faceCenter) {
+            this(shape,spacing,clearance,seed,x,y,z,yaw,faceCenter,0,0,0);
+        }
+    }
+    private CrowdSetup crowdSetup;
+    public CrowdSetup getCrowdSetup() { return crowdSetup; }
+    public void setCrowdSetup(CrowdSetup setup) { crowdSetup=setup; samplingChanged(); }
+
     public enum AnimationSource {
         BUILT_IN,
         CUSTOM

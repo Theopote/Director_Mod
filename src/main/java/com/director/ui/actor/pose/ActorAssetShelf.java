@@ -28,6 +28,8 @@ final class ActorAssetShelf {
         }
     }
 
+    int recentIndex(String id) { return recent.indexOf(id); }
+
     boolean favorite(String id) { return favorites.contains(id); }
 
     boolean toggle(String id) {

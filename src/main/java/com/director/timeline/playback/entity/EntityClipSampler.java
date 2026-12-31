@@ -142,12 +142,12 @@ public class EntityClipSampler {
     }
 
     public EntitySample sampleRehearsal(float seconds,List<ActorRouteClip> routes,List<EntityLookAtClip> looks,
-                                         List<EntityAnimationClip> animations,java.util.Set<EntityClip> excluded) {
-        return sampleAt(seconds,false,routes,looks,animations,excluded);
+                                         List<? extends EntityClip> stagedClips,java.util.Set<EntityClip> excluded) {
+        return sampleAt(seconds,false,routes,looks,stagedClips,excluded);
     }
 
     private EntitySample sampleAt(float timeSeconds,boolean emitEvents,List<ActorRouteClip> routes,
-                                  List<EntityLookAtClip> looks,List<EntityAnimationClip> animations,java.util.Set<EntityClip> excluded) {
+                                  List<EntityLookAtClip> looks,List<? extends EntityClip> stagedClips,java.util.Set<EntityClip> excluded) {
         if(emitEvents) {
             eventFrom=Float.isFinite(lastEventSample) && timeSeconds>=lastEventSample?lastEventSample:Math.nextDown(timeSeconds);
             if(!Float.isFinite(lastEventSample)) eventFrom=Float.NEGATIVE_INFINITY;
@@ -161,11 +161,11 @@ public class EntityClipSampler {
 
         // 找到覆盖该时间的所有 clips（并按通道/时间段合并所属演员组的继承片段，成员自身片段优先覆盖）
         var ownClips = track.findClipsAt(timeSeconds);
-        if (!animations.isEmpty() || !excluded.isEmpty()) {
-            // Staged cues override group animation only during their own inclusive clip windows.
+        if (!stagedClips.isEmpty() || !excluded.isEmpty()) {
+            // Staged cues override inherited channels only during their own inclusive clip windows.
             ownClips = new ArrayList<>(ownClips);
             if (!excluded.isEmpty()) ownClips.removeIf(excluded::contains);
-            for (var clip : animations)
+            for (var clip : stagedClips)
                 if (clip.getStartTime() <= timeSeconds && timeSeconds <= clip.getEndTime()) ownClips.add(clip);
         }
         List<EntityClip> clipsAtTime = com.director.actor.group.ActorGroupClipInheritance
@@ -252,6 +252,7 @@ public class EntityClipSampler {
         // 规则：last-wins（取 startTime 最大的那个），Transform 仍可覆盖它；
         // 若路径已结束但出场片段仍在播放，演员停留在上一条路径的终点与最终朝向（IDLE），不再闪回出生点。
         ActorRouteClip activeRoute = track.findRouteClipAt(timeSeconds);
+        if (activeRoute!=null && excluded.contains(activeRoute)) activeRoute=null;
         if (activeRoute == null) {
             for (EntityClip clip : clipsAtTime) {
                 if (clip instanceof ActorRouteClip r && !r.isMuted()) {
@@ -261,6 +262,7 @@ public class EntityClipSampler {
         }
         ActorRouteClip staged=null;
         for (var route:routes) if (route.getStartTime()<=timeSeconds) staged=route;
+        ActorRouteClip driving=staged!=null?staged:activeRoute;
         if (staged!=null && timeSeconds>staged.getEndTime()) {
             applyCompletedActorRoute(result,staged);
             result.rootControl=EntitySample.RootControl.ROUTE;
@@ -268,7 +270,7 @@ public class EntityClipSampler {
             applyActorRoute(result, staged!=null?staged:activeRoute, timeSeconds);
             result.rootControl = EntitySample.RootControl.ROUTE;
         } else if (presetOwner != null) {
-            ActorRouteClip memberCompleted = track.findLastCompletedRouteClipInSpawn(timeSeconds, presetOwner);
+            ActorRouteClip memberCompleted = track.findLastCompletedRouteClipInSpawn(timeSeconds, presetOwner,excluded);
             ActorRouteClip groupCompleted = com.director.actor.group.ActorGroupClipInheritance
                     .findLastCompletedGroupRoute(track, timeSeconds, presetOwner);
             ActorRouteClip completedRoute;
@@ -279,6 +281,7 @@ public class EntityClipSampler {
                 completedRoute = memberCompleted != null ? memberCompleted : groupCompleted;
             }
             if (completedRoute != null) {
+                driving=completedRoute;
                 applyCompletedActorRoute(result, completedRoute);
                 result.rootControl = EntitySample.RootControl.ROUTE;
             }
@@ -286,6 +289,17 @@ public class EntityClipSampler {
 
         // ========== 处理 Transform Clip（位置/旋转/缩放）==========
         // 规则：覆盖路径（最后一个生效，按时间排序）— Transform 赢于 Route。
+        // Formation holds the opening mark only until this batch takes its first step.
+        if (driving!=null) {
+            for (int i=transformClips.size()-1;i>=0;i--) {
+                var mark=transformClips.get(i);
+                if (mark.getEnsemblePosition()!=null && java.util.Objects.equals(mark.getGroupBatchId(),driving.getGroupBatchId())
+                        && (mark.getGroupBatchId()!=null || driving==staged)) {
+                    if (!driving.isAlignRotationToRoute()) result.rotation.x=mark.getFromRot().x;
+                    transformClips.remove(i);
+                }
+            }
+        }
         applyTransform(result, transformClips, timeSeconds);
 
         // Presets form the base layer; explicit EntityAnimationClips override them during their active window (DIR-073-F10).

@@ -10,7 +10,18 @@ import java.util.*;
 import static com.director.actor.animation.ActorPerformance.*;
 
 /** Stable slot-based cues: preview and commit do not depend on newly allocated actor IDs. */
-record CrowdScene(Theme theme,Focus focus,int seed,float speed,float delay,int repeats) {
+record CrowdScene(Theme theme,Focus focus,int seed,float speed,float delay,int repeats,Travel travel) {
+    record Travel(float entrance,float exit,float stagger,boolean avoidance,float distance) {
+        static final Travel NONE=new Travel(0,0,0,true,3);
+        Travel {
+            if (!(entrance>=0 && entrance<=30 && exit>=0 && exit<=30 && stagger>=0 && stagger<=.75f
+                    && distance>=1 && distance<=16)) throw new IllegalArgumentException("进退场参数无效");
+        }
+        boolean active() { return entrance>0 || exit>0; }
+    }
+    CrowdScene(Theme theme,Focus focus,int seed,float speed,float delay,int repeats) {
+        this(theme,focus,seed,speed,delay,repeats,Travel.NONE);
+    }
     enum Theme {
         MARKET(CrowdStage.Shape.SCATTER,CrowdWardrobe.Gear.NONE,GREETING,BRIEFING,REACT,WATCH),
         FESTIVITY(CrowdStage.Shape.RING,CrowdWardrobe.Gear.TORCH,FESTIVAL,APPLAUSE,CELEBRATION),
@@ -28,21 +39,28 @@ record CrowdScene(Theme theme,Focus focus,int seed,float speed,float delay,int r
     enum Focus { NONE, CENTER, CAMERA }
     record Template(CrowdScene scene,CrowdStage.Layout layout,CrowdWardrobe wardrobe) {
         String encode() {
-            return String.join("|","director:crowd:1",scene.theme.name(),scene.focus.name(),
+            var t=scene.travel;
+            boolean extended=!t.equals(Travel.NONE);
+            String base=String.join("|",extended?"director:crowd:2":"director:crowd:1",scene.theme.name(),scene.focus.name(),
                     ""+scene.seed,""+scene.speed,""+scene.delay,""+scene.repeats,layout.shape().name(),
                     ""+layout.count(),""+layout.spacing(),""+layout.clearance(),""+layout.seed(),""+layout.duration(),
                     wardrobe.encode());
+            return !extended?base:base+"|"+t.entrance+"|"+t.exit+"|"+t.stagger+"|"+(t.avoidance?1:0)+"|"+t.distance;
         }
         static Template decode(String input) {
             if (input==null || input.length()>384) throw new IllegalArgumentException();
-            String[] f=input.strip().split("[|]",14);
-            if (f.length!=14 || !f[0].equals("director:crowd:1")) throw new IllegalArgumentException();
+            var template=new com.director.actor.animation.pack.PerformanceTemplate("Scene",input.strip());
+            if (template.kind()!=com.director.actor.animation.pack.PerformanceTemplate.Kind.CROWD)
+                throw new IllegalArgumentException();
+            String[] f=template.code().split("[|]",-1);
+            var travel=f.length==19?Travel.NONE:new Travel(Float.parseFloat(f[19]),Float.parseFloat(f[20]),
+                    Float.parseFloat(f[21]),f[22].equals("1"),Float.parseFloat(f[23]));
             var scene=new CrowdScene(Theme.valueOf(f[1]),Focus.valueOf(f[2]),Integer.parseInt(f[3]),
-                    Float.parseFloat(f[4]),Float.parseFloat(f[5]),Integer.parseInt(f[6]));
+                    Float.parseFloat(f[4]),Float.parseFloat(f[5]),Integer.parseInt(f[6]),travel);
             var layout=new CrowdStage.Layout(CrowdStage.Shape.valueOf(f[7]),Integer.parseInt(f[8]),
                     Float.parseFloat(f[9]),Float.parseFloat(f[10]),Integer.parseInt(f[11]),Float.parseFloat(f[12]));
             if (layout.seed()<0 || layout.seed()>9999) throw new IllegalArgumentException();
-            return new Template(scene,layout,CrowdWardrobe.decode(f[13]));
+            return new Template(scene,layout,CrowdWardrobe.decode(String.join("|",Arrays.copyOfRange(f,13,19))));
         }
     }
     record Cue(Recipe recipe,float start,float end) {}
@@ -68,9 +86,9 @@ record CrowdScene(Theme theme,Focus focus,int seed,float speed,float delay,int r
             if (!free && action==APPLAUSE) action=FESTIVAL;
             var recipe=new Recipe(action,.8f+.35f*random.nextFloat(),repeats,
                     free && random.nextBoolean(),0,.2f,.2f);
-            float start=base+delay*random.nextFloat();
+            float start=base+travel.entrance+delay*random.nextFloat();
             float end=start+recipe.duration()/speed;
-            if (!(end>start && end<=base+duration))
+            if (!(end>start && end+travel.exit<=base+duration))
                 throw new IllegalArgumentException("登场时长不足，请延长登场或减少表演次数");
             cues.add(new Cue(recipe,start,end));
         }

@@ -160,6 +160,29 @@ public record ActorMotionDrop(TimelineModel owner,String id,Object source,float 
     static void stage(TimelineModel model,TimelineTrack track,float playhead,AnimationAssetLibrary library,
                       AnimationAsset asset,float rate,EntityAnimationClip target,SoloStaging.Timing timing,
                       ActorCrowd.Gaze requested,boolean atStops) {
+        stage(model,track,playhead,library,asset,rate,target,timing,requested,atStops,null);
+    }
+
+    static final class Batch {
+        final java.util.UUID id=java.util.UUID.randomUUID();
+        final List<Runnable> checks=new java.util.ArrayList<>();
+        final List<ActorAnimationAssetCommand.Change> changes=new java.util.ArrayList<>();
+
+        void apply(TimelineModel model) {
+            Runnable validate=()->{
+                requireEditable(model);
+                checks.forEach(Runnable::run);
+            };
+            validate.run();
+            var command=new ActorAnimationAssetCommand(model,"插入多人编排",validate,changes);
+            if (TimelineCommandBridge.execute(command)!=TimelineCommand.Result.APPLIED)
+                throw new IllegalArgumentException("无法插入多人编排");
+        }
+    }
+
+    static void stage(TimelineModel model,TimelineTrack track,float playhead,AnimationAssetLibrary library,
+                      AnimationAsset asset,float rate,EntityAnimationClip target,SoloStaging.Timing timing,
+                      ActorCrowd.Gaze requested,boolean atStops,Batch group) {
         requireEditable(model);
         if (track==null || track.getActorTrackPayload()==null || !(rate>=.25f && rate<=4))
             throw new IllegalArgumentException("请选择有效演员轨道和速度");
@@ -215,6 +238,12 @@ public record ActorMotionDrop(TimelineModel owner,String id,Object source,float 
             if (!library.addIfAbsent(asset)) throw new IllegalArgumentException("表演 ID 已存在");
         });
         if (target==null) {
+            if (group!=null) {
+                group.checks.add(check);
+                group.changes.add(creation);
+                appendStaged(model,track,clip,routes,gaze,windows,group.id,group.changes);
+                return;
+            }
             if (gaze==null && routes.isEmpty()) {
                 commit(model,track,payload,clip,check,creation);
                 return;
@@ -250,13 +279,19 @@ public record ActorMotionDrop(TimelineModel owner,String id,Object source,float 
         var changes=new java.util.ArrayList<ActorAnimationAssetCommand.Change>();
         if (creation!=null) changes.add(creation);
         var batch=java.util.UUID.randomUUID();
-        appendClip(model,track,clip,batch,changes);
-        for (int i=0;i<routes.size();i++) appendClip(model,track,routes.get(i).clip(i+1),batch,changes);
-        for (var window:windows) appendClip(model,track,gaze.create(window),batch,changes);
+        appendStaged(model,track,clip,routes,gaze,windows,batch,changes);
         var command=new ActorAnimationAssetCommand(model,"插入表演与场景片段",check,changes);
         if (TimelineCommandBridge.execute(command)!=TimelineCommand.Result.APPLIED)
             throw new IllegalArgumentException("无法插入表演与场景片段");
         model.selectItem(clip.getTimelineClip(),false);
+    }
+
+    private static void appendStaged(TimelineModel model,TimelineTrack track,EntityAnimationClip clip,
+                                     List<SequenceRoutes.Segment> routes,ActorCrowd.Gaze gaze,List<ActorCrowd.Part> windows,
+                                     java.util.UUID batch,List<ActorAnimationAssetCommand.Change> changes) {
+        appendClip(model,track,clip,batch,changes);
+        for (int i=0;i<routes.size();i++) appendClip(model,track,routes.get(i).clip(i+1),batch,changes);
+        for (var window:windows) appendClip(model,track,gaze.create(window),batch,changes);
     }
 
     static void appendClip(TimelineModel model,TimelineTrack track,EntityClip clip,java.util.UUID batch,

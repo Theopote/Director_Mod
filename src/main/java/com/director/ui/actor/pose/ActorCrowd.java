@@ -31,7 +31,16 @@ final class ActorCrowd {
     }
 
     record Part(TimelineTrack track,ActorTrack payload,UUID actor,String name,RigDefinition rig,
-                Recipe recipe,float start,float end,float speed) {}
+                Recipe recipe,float start,float end,float speed,Settings settings,float origin) {
+        Part(TimelineTrack track,ActorTrack payload,UUID actor,String name,RigDefinition rig,
+             Recipe recipe,float start,float end,float speed) {
+            this(track,payload,actor,name,rig,recipe,start,end,speed,null,start);
+        }
+        EntityAnimationClip.CrowdSetup setup(int count,boolean gaze,CrowdFormation formation) {
+            return new EntityAnimationClip.CrowdSetup(settings.scene.name(),settings.seed,settings.delay,
+                    settings.variation,settings.speed,settings.repeats,settings.mix,origin,count,gaze,formation==null?null:formation.settings());
+        }
+    }
 
     static List<TimelineTrack> tracks(TimelineModel model,ActorGroup group) {
         var selected=new LinkedHashSet<TimelineTrack>();
@@ -78,7 +87,7 @@ final class ActorCrowd {
             var assignment=assignment(id,settings);
             var recipe=assignment.recipe();
             float from=start+assignment.delay();
-            parts.add(new Part(track,payload,id,actor.getName(),rig,recipe,from,from+recipe.duration()/settings.speed,settings.speed));
+            parts.add(new Part(track,payload,id,actor.getName(),rig,recipe,from,from+recipe.duration()/settings.speed,settings.speed,settings,start));
         }
         parts.sort(Comparator.comparingDouble(Part::start).thenComparing(Part::actor));
         return List.copyOf(parts);
@@ -156,11 +165,16 @@ final class ActorCrowd {
     }
 
     static void check(TimelineModel model,List<Part> parts,Gaze gaze) {
+        check(model,parts,gaze,null);
+    }
+
+    static void check(TimelineModel model,List<Part> parts,Gaze gaze,ActorCrowdBatch batch) {
         if (gaze!=null) gaze.validateTarget(model,parts);
         for (var p:parts) {
             try {
-                ActorMotionDrop.validateTrack(model,p.track,p.payload,p.actor,p.start,p.end,null);
-                if (gaze!=null) gaze.checkMember(p);
+                var member=batch==null?null:batch.members().get(p.track());
+                ActorMotionDrop.validateTrack(model,p.track,p.payload,p.actor,p.start,p.end,member==null?null:member.clip());
+                if (gaze!=null) gaze.checkMember(p,member==null?null:member.look());
                 var actor=ActorRegistryManager.getInstance().getActor(p.actor).orElse(null);
                 if (ActorRigCompatibility.resolveRig(actor).orElse(null)!=p.rig)
                     throw new IllegalArgumentException("演员或骨骼已变化");
@@ -177,6 +191,11 @@ final class ActorCrowd {
 
     static void insert(TimelineModel model,AnimationAssetLibrary library,List<Part> parts,
                        Function<ActorPerformance,String> label,Gaze gaze) {
+        insert(model,library,parts,label,gaze,null);
+    }
+
+    static void insert(TimelineModel model,AnimationAssetLibrary library,List<Part> parts,
+                       Function<ActorPerformance,String> label,Gaze gaze,CrowdFormation formation) {
         var batch=UUID.randomUUID();
         var changes=new ArrayList<ActorAnimationAssetCommand.Change>();
         var ids=new ArrayList<String>();
@@ -184,6 +203,7 @@ final class ActorCrowd {
             ActorMotionDrop.requireEditable(model);
             if (parts.size()<2 || library.isReadOnlySnapshot()) throw new IllegalArgumentException("无法编辑群演");
             check(model,parts,gaze);
+            if (formation!=null) formation.validate(null,parts);
             for (String id:ids) if (library.contains(id) || AnimationLibrary.getInstance().get(id).isPresent())
                 throw new IllegalArgumentException("动作 ID 已被占用 "+id);
         };
@@ -197,12 +217,14 @@ final class ActorCrowd {
             clip.setAnimationId(id);
             clip.setSpeed(p.speed);
             clip.setLoop(false);
+            clip.setCrowdSetup(p.setup(parts.size(),gaze!=null,formation));
             changes.add(new ActorAnimationAssetCommand.Change(()->{
                 if (library.find(id).orElse(null)==motion) ActorAnimationAssetEditing.removeOwned(model,library,motion);
             },()->{
                 if (!library.addIfAbsent(motion)) throw new IllegalArgumentException("群演动作 ID 冲突");
             }));
             ActorMotionDrop.appendClip(model,p.track,clip,batch,changes);
+            if (formation!=null) ActorMotionDrop.appendClip(model,p.track,formation.clips().get(p.track),batch,changes);
             if (gaze!=null) ActorMotionDrop.appendClip(model,p.track,gaze.create(p),batch,changes);
         }
         var command=new ActorAnimationAssetCommand(model,"插入群体表演",preflight,changes);

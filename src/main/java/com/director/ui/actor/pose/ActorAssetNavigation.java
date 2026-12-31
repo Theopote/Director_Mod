@@ -10,8 +10,8 @@ import java.util.function.Function;
 final class ActorAssetNavigation {
     enum Page { LIBRARY, PERFORMANCE, CROWD, PACKS }
     enum View {
-        LIBRARY(Page.LIBRARY), SOLO(Page.PERFORMANCE), DUET(Page.PERFORMANCE),
-        STAGE(Page.CROWD), CAST(Page.CROWD), TRANSFER(Page.PACKS), INSTALLED(Page.PACKS);
+        LIBRARY(Page.LIBRARY), SOLO(Page.PERFORMANCE), DUET(Page.PERFORMANCE), ENSEMBLE(Page.PERFORMANCE),
+        STAGE(Page.CROWD), CAST(Page.CROWD), TRANSFER(Page.PACKS), INSTALLED(Page.PACKS), TEMPLATES(Page.PACKS);
         final Page page;
         View(Page page) { this.page=page; }
     }
@@ -43,7 +43,13 @@ final class ActorAssetNavigation {
     }
     void request(View view) { requested=view; }
     void request(PerformanceTemplate.Kind kind) {
-        request(kind==PerformanceTemplate.Kind.DUET ? View.DUET : View.STAGE);
+        request(switch(kind) {
+            case SOLO -> View.SOLO;
+            case ENSEMBLE -> View.ENSEMBLE;
+            case DUET -> View.DUET;
+            case CAST -> View.CAST;
+            case WARDROBE,CROWD -> View.STAGE;
+        });
     }
     void applyRequest() {
         if (requested==null) return;
@@ -70,9 +76,19 @@ final class ActorAssetNavigation {
         if (page!=current.page.ordinal()) visit(Page.values()[page]);
         switch(current.page) {
             case LIBRARY -> {}
-            case PERFORMANCE -> pair(label,View.SOLO,View.DUET,"performance","duet");
+            case PERFORMANCE -> {
+                View[] tabs={View.SOLO,View.DUET,View.ENSEMBLE};
+                int chosen=row("PERFORMANCE",java.util.List.of(tabs).indexOf(current),
+                        new String[]{label.apply("performance"),label.apply("duet"),label.apply("template_ensemble")});
+                if (chosen>=0) select(tabs[chosen]);
+            }
             case CROWD -> pair(label,View.STAGE,View.CAST,"page_stage","page_cast");
-            case PACKS -> pair(label,View.TRANSFER,View.INSTALLED,"page_transfer","page_installed");
+            case PACKS -> {
+                View[] tabs={View.TEMPLATES,View.TRANSFER,View.INSTALLED};
+                int chosen=row("PACKS",java.util.List.of(tabs).indexOf(current),
+                        new String[]{label.apply("page_templates"),label.apply("page_transfer"),label.apply("page_installed")});
+                select(tabs[chosen]);
+            }
         }
     }
 

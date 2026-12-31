@@ -83,6 +83,13 @@ final class CrowdStage {
     }
 
     static ActorGroup create(TimelineModel model,ActorRegistry registry,Plan plan,String base,CrowdScene scene,UUID anchor) {
+        return create(model,registry,plan,base,scene,anchor,List.of());
+    }
+
+    static ActorGroup create(TimelineModel model,ActorRegistry registry,Plan plan,String base,CrowdScene scene,
+                             UUID anchor,List<EntityTransformClip> moves) {
+        if (moves.size()!=(scene!=null && scene.travel().active()?plan.spots.size():0))
+            throw new IllegalArgumentException("请重新预览进退场路线");
         ActorMotionDrop.requireEditable(model);
         var library=AnimationAssetLibrary.getInstance();
         var batch=UUID.randomUUID();
@@ -130,6 +137,17 @@ final class CrowdStage {
                 payload.addClip(attach);
                 if (!track.addClip(new EntityTimelineClip(attach,payload.getColorRgba())))
                     throw new IllegalArgumentException("无法准备群演道具");
+            }
+            if (!moves.isEmpty()) {
+                var move=moves.get(parts.size());
+                if (scene.travel().exit()>0) {
+                    var home=move.getKeyframes().getLast().getPosition();
+                    spawn.setPosition(home.x,home.y,home.z);
+                }
+                move.setGroupBatchId(batch);
+                payload.addClip(move);
+                if (!track.addClip(new EntityTimelineClip(move,payload.getColorRgba())))
+                    throw new IllegalArgumentException("无法准备进退场路线");
             }
             if (scene!=null) parts.add(scene.prepare(plan,cues.get(parts.size()),actor,track,anchor,batch,assets));
             prepared.put(track,List.copyOf(track.getClips()));

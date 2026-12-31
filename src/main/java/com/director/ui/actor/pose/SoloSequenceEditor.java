@@ -20,7 +20,7 @@ import java.util.List;
 
 final class SoloSequenceEditor {
     private final List<Step> steps=new ArrayList<>();
-    private final ImString title=new ImString(256);
+    private final ImString title=new ImString(520);
     private static final String DROP="DIRECTOR_SOLO_STEP";
     private Integer dragging;
     private static final String PICK="soloMovePoint";

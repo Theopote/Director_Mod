@@ -113,12 +113,17 @@ public final class AnimationPackIO {
                 templates.isEmpty()?1:AnimationPackManifest.CURRENT_SCHEMA_VERSION,
                 packId,name,author,version,category,description,tags,entries,templates);
 
+        String manifestJson=GSON.toJson(writeManifest(manifest));
+        long bytes=manifestJson.getBytes(StandardCharsets.UTF_8).length;
+        for (var payload:filePayloads.values()) bytes+=payload.getBytes(StandardCharsets.UTF_8).length;
+        if (bytes>MAX_PACK_BYTES || filePayloads.size()+1>MAX_ENTRIES)
+            throw new IOException("动作包超过 32 MiB 或 512 个条目，请拆分导出");
         Path parent = outputFile.toAbsolutePath().getParent();
         if (parent != null) Files.createDirectories(parent);
         Path tmp = Files.createTempFile(parent != null ? parent : Path.of("."), "director-pack-", ".tmp");
         try {
             try (ZipOutputStream zos = new ZipOutputStream(Files.newOutputStream(tmp), StandardCharsets.UTF_8)) {
-                writeZipEntry(zos, MANIFEST_ENTRY, GSON.toJson(writeManifest(manifest)));
+                writeZipEntry(zos, MANIFEST_ENTRY, manifestJson);
                 for (var payload : filePayloads.entrySet()) {
                     writeZipEntry(zos, payload.getKey(), payload.getValue());
                 }

@@ -9,6 +9,7 @@ import com.director.actor.animation.ActorPerformance.Step;
 import com.director.actor.animation.ActorPerformance.Destination;
 import com.director.timeline.playback.entity.EntityClipSampler;
 import com.director.actor.animation.pack.AnimationPackIO;
+import com.director.actor.animation.pack.EnsembleTemplate;
 import com.director.actor.animation.asset.*;
 import com.director.actor.rig.skeleton.ArticulatedPlayerRig;
 import org.joml.Vector3f;
@@ -66,6 +67,165 @@ class SoloStagingTest {
     private void add(TimelineTrack track,EntityClip clip) {
         track.getActorTrackPayload().addClip(clip);
         assertTrue(track.addClip(new EntityTimelineClip(clip,0)));
+    }
+
+    @Test void ensembleIsPortableAndUndoableAsOneBatch(@org.junit.jupiter.api.io.TempDir java.nio.file.Path root) throws Exception {
+        var source=EnsemblePanel.example(k->k);
+        var file=root.resolve("ensemble.dirpack");
+        var template=new com.director.actor.animation.pack.PerformanceTemplate("Scene",source.encode());
+        AnimationPackIO.exportPack(file,"demo:ensemble","Scene","Director","1.0.0","","",List.of(),List.of(),List.of(template));
+        var pack=AnimationPackIO.importPack(file,library,AnimationPackIO.ConflictPolicy.RENAME);
+        var copy=com.director.actor.animation.pack.EnsembleTemplate.decode(pack.manifest().templates().getFirst().code());
+        assertEquals(source,copy);
+        EnsemblePanel.insert(model,library,copy,List.of(first,second),1);
+        var batch=inserted().getGroupBatchId();
+        assertNotNull(batch);
+        String id=inserted().getAnimationId();
+        for (var track:List.of(first,second)) {
+            var clips=track.getActorTrackPayload().getClips().stream().filter(c->batch.equals(c.getGroupBatchId())).toList();
+            assertEquals(2,clips.size());
+            for (var c:clips) assertEquals(track==first?1f:2f,c.getStartTime());
+            var look=(EntityLookAtClip)clips.stream().filter(EntityLookAtClip.class::isInstance).findFirst().orElseThrow();
+            assertEquals((track==first?second:first).getActorTrackPayload().getActorId(),look.getTargetEntityUuid());
+        }
+        assertTrue(history.undo());
+        assertFalse(library.contains(id));
+        assertEquals(1,first.getClips().size());
+        assertEquals(1,second.getClips().size());
+        assertTrue(history.redo());
+        assertEquals(batch,inserted().getGroupBatchId());
+    }
+
+    @Test void ensembleRehearsalSharesClockWithoutWritingAndKeepsWalkEndpoint() {
+        var recipe=new ActorPerformance.Recipe(ActorPerformance.GREETING,1,1,false,0,0,0,
+                List.of(Step.move(new Destination(true,2,0,0,true),1,.2f),new Step("nod")));
+        var template=new EnsembleTemplate(List.of(new EnsembleTemplate.Role("Walk",recipe,1,0,1),
+                new EnsembleTemplate.Role("Reply",recipe,1.5f,4,0)));
+        var session=new EnsembleRehearsal(model,new EnsembleRehearsal.Custom(template,List.of(first,second)),()->0L);
+        assertEquals(template.roles().getLast().end(),session.duration(),.001f);
+        session.seek(.5f,true);
+        var early=session.sample(model);
+        assertNotNull(early.pose(first));
+        assertNull(early.pose(second));
+        assertEquals(1,early.layers().get(first).looks().size());
+        session.seek(4.3f,true);
+        var late=session.sample(model);
+        assertNotNull(late.pose(second));
+        assertNull(late.pose(first));
+        var sampler=new EntityClipSampler(first.getActorTrackPayload());
+        assertEquals(2,late.sample(first,sampler,late.time()).position.x,.001f);
+        assertEquals(0,sampler.sampleSnapshot(late.time()).position.x,.001f);
+        assertEquals(1,first.getClips().size());
+        assertEquals(1,second.getClips().size());
+        assertFalse(history.undo());
+    }
+
+    @Test void ensembleDraftUsesRoleOrderAndEarliestCueAndRejectsIncompleteGroups() {
+        var recipe=EnsemblePanel.example(k->k).roles().getFirst().recipe();
+        var template=new EnsembleTemplate(List.of(new EnsembleTemplate.Role("A",recipe,1,3,1),
+                new EnsembleTemplate.Role("B",recipe,2,1,0)));
+        EnsemblePanel.insert(model,library,template,List.of(second,first),0);
+        model.selectItem(inserted().getTimelineClip(),false);
+        var draft=EnsembleDraft.selected(model,library);
+        assertEquals(List.of(second,first),draft.tracks());
+        assertEquals(2,draft.template().roles().getFirst().delay());
+        assertEquals(0,draft.template().roles().getLast().delay());
+        assertEquals(1,draft.template().roles().getFirst().gaze());
+        assertEquals(2,draft.template().roles().getLast().speed());
+        inserted().setMuted(true);
+        assertThrows(IllegalArgumentException.class,()->EnsembleDraft.selected(model,library));
+        assertEquals(0,EnsemblePanel.draggedDelay(1,-5));
+        assertEquals(60,EnsemblePanel.draggedDelay(58,5));
+        assertEquals(1.23f,EnsemblePanel.draggedDelay(1,.234f));
+    }
+
+    @Test void updateRehearsesAtOriginalStartAndRestoresAssetsAndGazeOnUndo() {
+        var original=EnsemblePanel.example(k->k);
+        var tracks=List.of(first,second);
+        EnsemblePanel.insert(model,library,original,tracks,1);
+        var clip=inserted();
+        var asset=library.find(clip.getAnimationId()).orElseThrow();
+        model.selectItem(clip.getTimelineClip(),false);
+        var draft=EnsembleDraft.selected(model,library);
+        var edit=new EnsembleUpdate(draft,library);
+        var b=original.roles().getLast();
+        var next=new EnsembleTemplate(List.of(new EnsembleTemplate.Role("New",b.recipe(),2,.5f,-1),b));
+        var preview=new EnsembleRehearsal(model,new EnsembleRehearsal.Custom(next,tracks,edit),()->0L);
+        preview.seek(.1f,true);
+        var frame=preview.sample(model);
+        assertEquals(1.1f,frame.time(),.001f);
+        assertTrue(frame.layers().get(first).excluded().contains(clip));
+        assertNull(frame.pose(first));
+        assertSame(asset,library.find(clip.getAnimationId()).orElseThrow());
+        edit.apply(model,next,tracks);
+        assertSame(clip,inserted());
+        assertEquals(1.5f,clip.getStartTime());
+        assertEquals(2,clip.getSpeed());
+        assertEquals("New",library.find(clip.getAnimationId()).orElseThrow().name());
+        assertFalse(first.getActorTrackPayload().getClips().contains(draft.looks().get(first)));
+        assertThrows(IllegalArgumentException.class,()->edit.apply(model,next,tracks));
+        assertTrue(history.undo());
+        assertSame(asset,library.find(clip.getAnimationId()).orElseThrow());
+        assertEquals(draft,EnsembleDraft.selected(model,library));
+        assertTrue(history.redo());
+        assertEquals(1.5f,clip.getStartTime());
+    }
+
+    @Test void ensemblePathUpdateIgnoresOldEndpointAndProtectsHandEditedPath() {
+        var recipe=new ActorPerformance.Recipe(ActorPerformance.GREETING,1,1,false,0,0,0,
+                List.of(Step.move(new Destination(true,2,0,0,true),1,.2f),new Step("nod")));
+        var b=EnsemblePanel.example(k->k).roles().getLast();
+        var tracks=List.of(first,second);
+        var original=new EnsembleTemplate(List.of(new EnsembleTemplate.Role("Walk",recipe,1,0,-1),b));
+        EnsemblePanel.insert(model,library,original,tracks,0);
+        model.selectItem(inserted().getTimelineClip(),false);
+        var draft=EnsembleDraft.selected(model,library);
+        var old=draft.paths().get(first).getFirst();
+        var edit=new EnsembleUpdate(draft,library);
+        var next=new EnsembleTemplate(List.of(new EnsembleTemplate.Role("Walk",recipe,1,4,1),b));
+        edit.apply(model,next,tracks);
+        var changed=EnsembleDraft.selected(model,library);
+        assertEquals(2,changed.paths().get(first).getFirst().getWaypoints().getLast().x,.001f);
+        assertNotNull(changed.looks().get(first));
+        assertTrue(history.undo());
+        assertSame(old,EnsembleDraft.selected(model,library).paths().get(first).getFirst());
+        old.setWaypoint(1,3,0,0);
+        assertThrows(IllegalArgumentException.class,()->edit.apply(model,next,tracks));
+        assertEquals(0,inserted().getStartTime());
+        assertEquals(3,old.getWaypoints().getLast().x);
+    }
+
+    @Test void updateRollsBackEarlierRolesWhenLastTrackRejectsNewLook() {
+        var example=EnsemblePanel.example(k->k);
+        var a=example.roles().getFirst();
+        var b=example.roles().getLast();
+        var tracks=List.of(first,second);
+        var original=new EnsembleTemplate(List.of(a,new EnsembleTemplate.Role("Silent",b.recipe(),1,1,-1)));
+        EnsemblePanel.insert(model,library,original,tracks,1);
+        var asset=library.find(inserted().getAnimationId()).orElseThrow();
+        model.selectItem(inserted().getTimelineClip(),false);
+        var draft=EnsembleDraft.selected(model,library);
+        var next=new EnsembleTemplate(List.of(new EnsembleTemplate.Role("Changed",b.recipe(),2,2,1),b));
+        rejectGaze=true;
+        assertThrows(RuntimeException.class,()->new EnsembleUpdate(draft,library).apply(model,next,tracks));
+        assertSame(asset,library.find(inserted().getAnimationId()).orElseThrow());
+        assertEquals(draft,EnsembleDraft.selected(model,library));
+        assertEquals(1,inserted().getStartTime());
+        assertTrue(history.undo());
+        assertEquals(1,first.getClips().size());
+        assertEquals(1,second.getClips().size());
+    }
+
+    @Test void ensembleRejectsDuplicatesAndRollsBackLateFailure() {
+        var template=EnsemblePanel.example(k->k);
+        assertThrows(IllegalArgumentException.class,()->EnsemblePanel.insert(model,library,template,List.of(first,first),0));
+        rejectGaze=true;
+        assertThrows(RuntimeException.class,()->EnsemblePanel.insert(model,library,template,List.of(first,second),0));
+        for (var track:List.of(first,second)) {
+            assertEquals(1,track.getClips().size());
+            assertEquals(1,track.getActorTrackPayload().getClips().size());
+        }
+        assertFalse(history.undo());
     }
 
     private EntityAnimationClip inserted() {

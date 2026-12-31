@@ -39,7 +39,7 @@ class ActorAssetNavigationTest {
             nav.request(kind);
             assertEquals(View.INSTALLED,nav.current());
             nav.applyRequest();
-            assertEquals(kind==PerformanceTemplate.Kind.DUET?View.DUET:View.STAGE,nav.current());
+            assertEquals(kind==PerformanceTemplate.Kind.ENSEMBLE?View.ENSEMBLE:kind==PerformanceTemplate.Kind.SOLO?View.SOLO:kind==PerformanceTemplate.Kind.DUET?View.DUET:kind==PerformanceTemplate.Kind.CAST?View.CAST:View.STAGE,nav.current());
             assertTrue(nav.consumeReset());
             nav.applyRequest();
             assertFalse(nav.consumeReset());

@@ -26,6 +26,34 @@ import org.joml.Vector3f;
  */
 public class EntityTransformClip extends EntityClip {
 
+    /** Frozen authoring values let batch edits detect manual repositioning after a save. */
+    public record CrowdPosition(float x,float y,float z,float yaw,float pitch,float roll,
+                                float sx,float sy,float sz,java.util.List<CrowdKey> keys) {
+        public CrowdPosition { keys=keys==null?java.util.List.of():java.util.List.copyOf(keys); }
+    }
+    public record CrowdKey(float time,float x,float y,float z,float yaw,float pitch,float roll,
+                           int channels,TimelineInterpolation interpolation,EntityClipKeyframe.SegmentMotionMode mode) {
+        static CrowdKey of(EntityClipKeyframe key) {
+            var p=key.getPosition();
+            var r=key.getRotation();
+            return new CrowdKey(key.getTime(),p.x,p.y,p.z,r.x,r.y,r.z,key.getChannels(),
+                    key.getInterpolation(),key.getSegmentMotionMode());
+        }
+    }
+    public record EnsemblePosition(com.director.actor.animation.pack.EnsembleTemplate.Formation formation,
+                                   float heading,float start,float end,CrowdPosition original) {}
+    private EnsemblePosition ensemblePosition;
+    public EnsemblePosition getEnsemblePosition() { return ensemblePosition; }
+    public void setEnsemblePosition(EnsemblePosition position) { ensemblePosition=position; samplingChanged(); }
+
+    private CrowdPosition crowdPosition;
+    public CrowdPosition getCrowdPosition() { return crowdPosition; }
+    public void setCrowdPosition(CrowdPosition position) { crowdPosition=position; }
+    public CrowdPosition currentPosition() {
+        return new CrowdPosition(fromPos.x,fromPos.y,fromPos.z,fromRot.x,fromRot.y,fromRot.z,
+                fromScale.x,fromScale.y,fromScale.z,getKeyframes().stream().map(CrowdKey::of).toList());
+    }
+
     private TimelineInterpolation interpolation = TimelineInterpolation.SMOOTH;
 
     private final Vector3f fromPos = new Vector3f();

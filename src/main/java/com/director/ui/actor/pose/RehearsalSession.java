@@ -47,9 +47,9 @@ abstract class RehearsalSession {
         paused=pause;
     }
 
-    record Draft(RigDefinition rig,RigPose authoredPose) implements ActorAnimationDraftView {
-        public PoseBlendSettings settings() { return PoseBlendSettings.DEFAULT; }
-        public float envelope() { return 1; }
+    record Draft(RigDefinition rig,RigPose authoredPose,PoseBlendSettings settings,float envelope)
+            implements ActorAnimationDraftView {
+        Draft(RigDefinition rig,RigPose authoredPose) { this(rig,authoredPose,PoseBlendSettings.DEFAULT,1); }
     }
 
 }

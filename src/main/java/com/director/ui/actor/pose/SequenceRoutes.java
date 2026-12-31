@@ -7,24 +7,25 @@ import com.director.timeline.playback.entity.EntityClipSampler;
 import org.joml.Vector3f;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 
 /** Freeze the walk at insertion time. Each segment ends at the next segment's origin. */
 final class SequenceRoutes {
     private SequenceRoutes() {}
 
-    private static void check(List<EntityClip> clips,SoloStaging.Plan plan) {
+    private static void check(List<EntityClip> clips,SoloStaging.Plan plan,Set<EntityClip> excluded) {
         for (var clip:clips) {
-            if (clip.isMuted() || clip.getStartTime()>=plan.end() || clip.getEndTime()<=plan.start()) continue;
+            if (excluded.contains(clip) || clip.isMuted() || clip.getStartTime()>=plan.end() || clip.getEndTime()<=plan.start()) continue;
             if (clip instanceof ActorRouteClip || clip instanceof EntityTransformClip || clip instanceof ActorRelationClip)
                 throw new IllegalArgumentException("编排移动与已有路径、变换或演员关系冲突，请选择空闲时段");
         }
     }
 
-    private static com.director.timeline.playback.entity.EntitySample origin(ActorTrack track,SoloStaging.Plan plan) {
-        check(track.getClips(),plan);
+    private static com.director.timeline.playback.entity.EntitySample origin(ActorTrack track,SoloStaging.Plan plan,Set<EntityClip> excluded) {
+        check(track.getClips(),plan,excluded);
         for (var group:ActorGroupClipInheritance.findOwningGroups(null,track.getActorId()))
-            check(group.getGroupClips(),plan);
-        var sample=new EntityClipSampler(track).sampleSnapshot(plan.start());
+            check(group.getGroupClips(),plan,excluded);
+        var sample=new EntityClipSampler(track).sampleRehearsal(plan.start(),List.of(),List.of(),List.of(),excluded);
         if (!sample.active || !sample.position.isFinite() || !Float.isFinite(sample.rotation.x))
             throw new IllegalArgumentException("无法确定移动起点，请检查演员登场位置");
         return sample;
@@ -62,14 +63,33 @@ final class SequenceRoutes {
     }
 
     static List<Segment> build(ActorTrack track,SoloStaging.Plan plan,ActorPerformance.Recipe recipe,SequenceTerrain terrain) {
+        return build(track,plan,recipe,terrain,Set.of());
+    }
+
+    static List<Segment> build(ActorTrack track,SoloStaging.Plan plan,ActorPerformance.Recipe recipe,
+                               SequenceTerrain terrain,Set<EntityClip> excluded) {
+        return build(track,plan,recipe,terrain,excluded,null);
+    }
+
+    static List<Segment> build(ActorTrack track,SoloStaging.Plan plan,ActorPerformance.Recipe recipe,
+                               SequenceTerrain terrain,Set<EntityClip> excluded,EntityTransformClip mark) {
         if (recipe==null || !recipe.hasMoves()) return List.of();
-        var initial=origin(track,plan);
+        var initial=origin(track,plan,excluded);
+        if (mark!=null) {
+            initial.position.set(mark.getFromPos());
+            initial.rotation.set(mark.getFromRot());
+        }
         var position=new Vector3f(initial.position);
         var routes=new ArrayList<Segment>();
         double[] budget={1024};
         recipe.forEachMove((step,time)->{
             var d=step.destination();
             var end=new Vector3f(d.x(),d.y(),d.z());
+            if (mark!=null && d.relative()) {
+                double yaw=Math.toRadians(mark.getEnsemblePosition().heading());
+                end.set((float)(d.x()*Math.cos(yaw)-d.z()*Math.sin(yaw)),d.y(),
+                        (float)(d.x()*Math.sin(yaw)+d.z()*Math.cos(yaw)));
+            }
             if (d.relative()) end.add(position);
             if (d.ground()) end.y=position.y;
             if (!end.isFinite() || Math.abs(end.x)>30000000 || Math.abs(end.z)>30000000 || Math.abs(end.y)>30000000)

@@ -20,6 +20,10 @@ final class CrowdStagePanel {
     private static final int[] count={8},seed={42};
     private static final float[] spacing={2},clearance={3},duration={20};
     private static CrowdStage.Plan plan;
+    private static final float[] entrance={0},exit={0},stagger={0},distance={3};
+    private static final ImBoolean avoidance=new ImBoolean(true);
+    private static CrowdScene plannedScene;
+    private static List<com.director.timeline.model.entity.EntityTransformClip> moves=List.of();
     private static final ImInt cast=new ImInt(), gear=new ImInt();
     private static final ImBoolean skins=new ImBoolean(false);
     private static final int[] wardrobeSeed={42};
@@ -32,7 +36,14 @@ final class CrowdStagePanel {
 
     static void load(CrowdScene.Template template) {
         var scene=template.scene();
+        useActor.set(false);
         theme.set(scene.theme().ordinal()+1);
+        var travel=scene.travel();
+        entrance[0]=travel.entrance();
+        exit[0]=travel.exit();
+        stagger[0]=travel.stagger();
+        avoidance.set(travel.avoidance());
+        distance[0]=travel.distance();
         gaze.set(scene.focus().ordinal());
         actionSeed[0]=scene.seed();
         speed[0]=scene.speed();
@@ -93,8 +104,18 @@ final class CrowdStagePanel {
         ImGui.sliderInt(text("action_seed"),actionSeed,0,9999);
         repeats[0]=Math.clamp(repeats[0],1,8);
         actionSeed[0]=Math.clamp(actionSeed[0],0,9999);
+        ImGui.sliderFloat(text("entrance"),entrance,0,30,"%.2f s",flags);
+        ImGui.sliderFloat(text("exit"),exit,0,30,"%.2f s",flags);
+        var travel=CrowdScene.Travel.NONE;
+        if (entrance[0]>0 || exit[0]>0) {
+            ImGui.sliderFloat(text("distance"),distance,1,16,"%.1f",flags);
+            ImGui.sliderFloat(text("stagger"),stagger,0,.75f,"%.2f",flags);
+            ImGui.checkbox(text("avoidance"),avoidance);
+            ImGui.textWrapped(text("travel_hint"));
+            travel=new CrowdScene.Travel(entrance[0],exit[0],stagger[0],avoidance.get(),distance[0]);
+        }
         return new CrowdScene(CrowdScene.Theme.values()[theme.get()-1],CrowdScene.Focus.values()[gaze.get()],
-                actionSeed[0],speed[0],delay[0],repeats[0]);
+                actionSeed[0],speed[0],delay[0],repeats[0],travel);
     }
 
     private static void wardrobeControls() {
@@ -137,7 +158,7 @@ final class CrowdStagePanel {
     private static String error="";
 
     static boolean includesActions() { return theme.get()!=0; }
-    static void reset() { plan=null; error=""; }
+    static void reset() { plan=null; plannedScene=null; moves=List.of(); error=""; }
     private static String text(String key) { return I18n.translate("gui.director.actor.assets.stage_"+key); }
     private static Vec3d feet(Entity e) { return new Vec3d(e.getX(),e.getY(),e.getZ()); }
 
@@ -168,6 +189,18 @@ final class CrowdStagePanel {
         },busy);
     }
 
+    private static List<com.director.timeline.model.entity.EntityTransformClip> paths(CrowdScene scene,CrowdStage.Plan stage) {
+        var mc=MinecraftClient.getInstance();
+        var busy=new ArrayList<Vec3d>();
+        busy.add(feet(mc.player));
+        for (var other:ActorPreviewManager.getInstance().getPreviewEntities()) if (!other.isRemoved()) busy.add(feet(other));
+        return CrowdSceneTravel.plan(scene,stage,look->{
+            var dim=ActorPreviewManager.previewEntityType(look.type()).getDimensions();
+            return new ActorGroundTerrain(mc.world,new ActorCollisionDimensions(
+                    dim.width()*look.scale(),dim.height()*look.scale()));
+        },busy);
+    }
+
     static UUID draw(TimelineModel model,UUID selected,boolean readOnly) {
         if (ImGui.button(text("paste_scene"),-1,0)) {
             try { load(CrowdScene.Template.decode(ImGui.getClipboardText())); }
@@ -190,6 +223,15 @@ final class CrowdStagePanel {
         if (useActor.get() && selected==null) { reset(); ImGui.textWrapped(text("missing")); return null; }
         var layout=new CrowdStage.Layout(CrowdStage.Shape.values()[shape.get()],count[0],spacing[0],
                 clearance[0],seed[0],duration[0]);
+        if (scene!=null && scene.travel().active()) {
+            try {
+                scene.schedule(layout.count(),0,layout.duration(),index->wardrobe.gear()==CrowdWardrobe.Gear.NONE);
+            } catch (IllegalArgumentException invalid) {
+                reset();
+                ImGui.textWrapped(invalid.getMessage());
+                return null;
+            }
+        }
         if (scene!=null) PerformancePackPanel.addButton(text(switch(scene.theme()) {
             case MARKET -> "market";
             case FESTIVITY -> "festivity";
@@ -199,27 +241,31 @@ final class CrowdStagePanel {
         if (scene!=null && ImGui.button(text("copy_scene"),-1,0))
             ImGui.setClipboardText(new CrowdScene.Template(scene,layout,wardrobe).encode());
         var previews=ActorPreviewManager.getInstance();
-        if (plan!=null && (!layout.equals(plan.layout()) || !Objects.equals(focus,anchor)
+        if (plan!=null && (!Objects.equals(plannedScene,scene) || !layout.equals(plan.layout()) || !Objects.equals(focus,anchor)
                 || plan.start()!=model.getCurrentTime() || previews.worldRevision()!=world)) reset();
         ImGui.beginDisabled(readOnly);
         try {
             if (ImGui.button(text("preview"),-1,0)) {
                 reset();
                 try {
-                    plan=preview(model,layout,anchor);
+                    var candidate=preview(model,layout,anchor);
+                    moves=paths(scene,candidate);
+                    plannedScene=scene;
+                    plan=candidate;
                     focus=anchor;
                     world=previews.worldRevision();
                 } catch (IllegalArgumentException e) { error=e.getMessage(); }
             }
             if (plan!=null) {
-                diagram(plan);
+                diagram(plan,true,moves,scene==null?0:scene.travel().entrance());
                 ImGui.textWrapped(text("legend"));
                 List<CrowdScene.Cue> cues;
                 try { cues=scene==null ? List.of() : scene.schedule(plan); }
                 catch (IllegalArgumentException invalid) { ImGui.textWrapped(invalid.getMessage()); return null; }
                 if (scene!=null) {
                     double end=cues.stream().mapToDouble(CrowdScene.Cue::end).max().orElse(plan.start());
-                    ImGui.textUnformatted(String.format(Locale.ROOT,"%s · %.2f – %.2f s",text("scene_range"),plan.start(),end));
+                    ImGui.textUnformatted(String.format(Locale.ROOT,"%s · %.2f – %.2f s",text("scene_range"),
+                            plan.start(),end+scene.travel().exit()));
                 }
                 if (ImGui.treeNode(text(scene==null?"roster":"schedule")+"##roster")) {
                     ImGui.beginChild("##appearances",0,144,true);
@@ -244,9 +290,9 @@ final class CrowdStagePanel {
                 if (ImGui.button(text(scene==null?"create":"create_scene"),-1,0)) {
                     try {
                         var current=preview(model,layout,anchor);
-                        if (!plan.equals(current) || world!=previews.worldRevision())
+                        if (!plan.equals(current) || world!=previews.worldRevision() || !CrowdSceneTravel.same(moves,paths(scene,current)))
                             throw new IllegalArgumentException(text("changed"));
-                        var group=CrowdStage.create(model,ActorRegistryManager.getInstance(),plan,text("group"),scene,anchor);
+                        var group=CrowdStage.create(model,ActorRegistryManager.getInstance(),plan,text("group"),scene,anchor,moves);
                         reset();
                         return group.getGroupId();
                     } catch (RuntimeException e) { plan=null; error=e.getMessage(); }
@@ -257,7 +303,12 @@ final class CrowdStagePanel {
         } finally { ImGui.endDisabled(); }
     }
 
-    private static void diagram(CrowdStage.Plan p) {
+    static void diagram(CrowdStage.Plan p,boolean inward,CrowdFormation formation) {
+        diagram(p,inward,formation.clips().values(),formation.settings().entrance());
+    }
+
+    private static void diagram(CrowdStage.Plan p,boolean inward,
+            Collection<com.director.timeline.model.entity.EntityTransformClip> routes,float entry) {
         float w=Math.max(1,ImGui.getContentRegionAvailX()),h=Math.min(w,180);
         float x=ImGui.getCursorScreenPosX(),y=ImGui.getCursorScreenPosY();
         ImGui.dummy(w,h);
@@ -265,10 +316,37 @@ final class CrowdStagePanel {
         draw.addRectFilled(x,y,x+w,y+h,0xff282321);
         double extent=1;
         for (var s:p.spots()) extent=Math.max(extent,Math.max(Math.abs(s.x()-p.center().x),Math.abs(s.z()-p.center().z)));
+        var paths=new ArrayList<List<com.director.timeline.model.entity.EntityClipKeyframe>>();
+        for (var clip:routes) {
+            var keys=clip.getKeyframes();
+            if (keys.isEmpty()) continue;
+            paths.add(keys);
+            for (var key:keys) {
+                var point=key.getPosition();
+                extent=Math.max(extent,Math.max(Math.abs(point.x-p.center().x),Math.abs(point.z-p.center().z)));
+            }
+        }
         float scale=(float)(h*.43/extent);
         x+=w/2; y+=h/2;
+        for (var keys:paths) {
+            for (int i=1;i<keys.size();i++) {
+                var a=keys.get(i-1).getPosition();
+                var b=keys.get(i).getPosition();
+                if (a.equals(b)) continue;
+                draw.addLine(x+(float)(a.x-p.center().x)*scale,y+(float)(a.z-p.center().z)*scale,
+                        x+(float)(b.x-p.center().x)*scale,y+(float)(b.z-p.center().z)*scale,
+                        keys.get(i).getTime()<=routes.iterator().next().getStartTime()+entry?0xaae6a466:0xaabc80da,1);
+            }
+            var home=(entry>0?keys.getFirst():keys.getLast()).getPosition();
+            draw.addCircleFilled(x+(float)(home.x-p.center().x)*scale,y+(float)(home.z-p.center().z)*scale,2,0xffe6a466);
+        }
         draw.addCircleFilled(x,y,4,0xff42bafa);
-        for (var s:p.spots()) draw.addCircleFilled(x+(float)(s.x()-p.center().x)*scale,
-                y+(float)(s.z()-p.center().z)*scale,3,0xffbddf52);
+        for (var s:p.spots()) {
+            float px=x+(float)(s.x()-p.center().x)*scale;
+            float py=y+(float)(s.z()-p.center().z)*scale;
+            double heading=Math.toRadians(inward?s.yaw():p.yaw());
+            draw.addLine(px,py,px-7*(float)Math.sin(heading),py+7*(float)Math.cos(heading),0xffbddf52,1.5f);
+            draw.addCircleFilled(px,py,3,0xffbddf52);
+        }
     }
 }

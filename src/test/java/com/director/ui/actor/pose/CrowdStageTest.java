@@ -237,4 +237,42 @@ class CrowdStageTest {
             ActorRegistryManager.setRegistry(null);
         }
     }
+
+    @Test void portableSceneReplansRoutesAndCommitsAsOneCommand() {
+        var registry=new ActorRegistry();
+        ActorRegistryManager.setRegistry(registry);
+        var library=com.director.actor.animation.asset.AnimationAssetLibrary.getInstance();
+        var previous=library.all();
+        var model=new TimelineModel(new TimelineViewportState());
+        var history=new TimelineCommandHistory();
+        TimelineCommandBridge.bind(history);
+        try {
+            var layout=new CrowdStage.Layout(CrowdStage.Shape.RING,4,2,4,42,30);
+            var scene=new CrowdScene(CrowdScene.Theme.AUDIENCE,CrowdScene.Focus.CENTER,78,1,0,1,
+                    new CrowdScene.Travel(3,4,.25f,true,4));
+            var plan=CrowdStage.preview(layout,center,0,3,terrain,List.of());
+            var shifted=CrowdStage.preview(layout,center.add(30,0,0),0,3,terrain,List.of());
+            var moves=CrowdSceneTravel.plan(scene,plan,look->terrain,List.of());
+            assertTrue(CrowdSceneTravel.same(moves,CrowdSceneTravel.plan(scene,plan,look->terrain,List.of())));
+            assertFalse(CrowdSceneTravel.same(moves,CrowdSceneTravel.plan(scene,shifted,look->terrain,List.of())));
+            assertTrue(scene.schedule(plan).stream().allMatch(c->c.start()==6));
+            var group=CrowdStage.create(model,registry,plan,"Extras",scene,null,moves);
+            var tracks=ActorCrowd.tracks(model,group);
+            for (int i=0;i<tracks.size();i++) {
+                var sampler=new com.director.timeline.playback.entity.EntityClipSampler(tracks.get(i).getActorTrackPayload());
+                assertEquals(moves.get(i).getFromPos(),sampler.sampleSnapshot(6).position);
+                assertEquals(sampler.sampleSnapshot(3).position,sampler.sampleSnapshot(32).position);
+                assertTrue(sampler.sampleSnapshot(4.5f).speed>0);
+            }
+            assertTrue(history.undo());
+            assertTrue(registry.isEmpty());
+            assertTrue(model.getAllTracks().isEmpty());
+            assertEquals(previous,library.all());
+            assertTrue(history.redo());
+            assertTrue(history.undo());
+        } finally {
+            TimelineCommandBridge.bind(null);
+            ActorRegistryManager.setRegistry(null);
+        }
+    }
 }
