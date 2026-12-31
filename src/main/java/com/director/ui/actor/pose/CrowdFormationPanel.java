@@ -61,8 +61,8 @@ final class CrowdFormationPanel {
         center=null;
     }
 
-    static CrowdFormation draw(ActorCrowdBatch batch,List<ActorCrowd.Part> parts) {
-        ImGui.checkbox(text("arrange"),enabled);
+    static CrowdFormation draw(ActorCrowdBatch batch,List<ActorCrowd.Part> parts,boolean layout) {
+        if (layout) ImGui.checkbox(text("arrange"),enabled);
         if (!enabled.get()) {
             preview=null;
             if (batch!=null && batch.setup().formation()!=null) ImGui.textWrapped(text("remove_layout"));
@@ -71,41 +71,43 @@ final class CrowdFormationPanel {
         if (parts.size()>64) throw new IllegalArgumentException(text("limit"));
         var player=MinecraftClient.getInstance().player;
         if (player==null) throw new IllegalArgumentException(text("world"));
-        boolean capture=ImGui.button(text("capture"),-1,0);
+        boolean capture=layout && ImGui.button(text("capture"),-1,0);
         if (center==null || capture) {
             center=new Vec3d(player.getX(),player.getY(),player.getZ());
             if (capture || !portable) yaw[0]=net.minecraft.util.math.MathHelper.wrapDegrees(player.getYaw());
             portable=false;
         }
-        ImGui.textDisabled(String.format(Locale.ROOT,"X %.1f   Y %.1f   Z %.1f",center.x,center.y,center.z));
-        ImGui.setNextItemWidth(-1);
-        ImGui.combo("##recastShape",shape,new String[]{text("grid"),text("ring"),text("scatter")});
-        int flags=ImGuiSliderFlags.AlwaysClamp;
-        ImGui.sliderFloat(text("spacing"),spacing,1,6,"%.1f",flags);
-        ImGui.sliderFloat(text("clearance"),clearance,1,16,"%.1f",flags);
-        ImGui.sliderFloat(text("yaw"),yaw,-180,180,"%.1f°",flags);
-        ImGui.checkbox(text("inward"),inward);
-        if (shape.get()==2) ImGui.sliderInt(text("seed"),seed,0,9999);
-        ImGui.sliderFloat(text("entrance"),entrance,0,30,"%.2f s",flags);
-        ImGui.sliderFloat(text("exit"),exit,0,30,"%.2f s",flags);
-        if (entrance[0]>0 || exit[0]>0) {
-            ImGui.sliderFloat(text("stagger"),stagger,0,.75f,"%.2f",flags);
-            ImGui.checkbox(text("avoidance"),avoidance);
-            ImGui.textWrapped(text(avoidance.get()?"avoid_hint":"transit_hint"));
+        if (layout) {
+            ImGui.textDisabled(String.format(Locale.ROOT,"X %.1f   Y %.1f   Z %.1f",center.x,center.y,center.z));
+            ImGui.setNextItemWidth(-1);
+            ImGui.combo("##recastShape",shape,new String[]{text("grid"),text("ring"),text("scatter")});
+            int flags=ImGuiSliderFlags.AlwaysClamp;
+            ImGui.sliderFloat(text("spacing"),spacing,1,6,"%.1f",flags);
+            ImGui.sliderFloat(text("clearance"),clearance,1,16,"%.1f",flags);
+            ImGui.sliderFloat(text("yaw"),yaw,-180,180,"%.1f°",flags);
+            ImGui.checkbox(text("inward"),inward);
+            if (shape.get()==2) ImGui.sliderInt(text("seed"),seed,0,9999);
+            ImGui.sliderFloat(text("entrance"),entrance,0,30,"%.2f s",flags);
+            ImGui.sliderFloat(text("exit"),exit,0,30,"%.2f s",flags);
+            if (entrance[0]>0 || exit[0]>0) {
+                ImGui.sliderFloat(text("stagger"),stagger,0,.75f,"%.2f",flags);
+                ImGui.checkbox(text("avoidance"),avoidance);
+                ImGui.textWrapped(text(avoidance.get()?"avoid_hint":"transit_hint"));
+            }
         }
         var settings=new Formation(CrowdStage.Shape.values()[shape.get()].name(),spacing[0],clearance[0],
                 seed[0],center.x,center.y,center.z,yaw[0],inward.get(),entrance[0],exit[0],stagger[0],avoidance.get());
         long revision=ActorPreviewManager.getInstance().worldRevision();
         if (preview!=null && (!preview.settings().equals(settings) || !cast.equals(parts) || world!=revision))
             preview=null;
-        if (ImGui.button(text("preview"),-1,0)) {
+        if ((layout || preview==null) && ImGui.button(text("preview"),-1,0)) {
             preview=null;
             preview=build(batch,parts,settings);
             cast=parts;
             world=revision;
         }
         if (preview==null) throw new IllegalArgumentException(text("preview_required"));
-        CrowdStagePanel.diagram(preview.plan(),settings.faceCenter(),preview);
+        if (layout) CrowdStagePanel.diagram(preview.plan(),settings.faceCenter(),preview);
         if (settings.entrance()>0 || settings.exit()>0) {
             var clip=preview.clips().values().iterator().next();
             ImGui.textDisabled(String.format(Locale.ROOT,"%.2f – %.2f s",clip.getStartTime(),clip.getEndTime()));

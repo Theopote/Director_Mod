@@ -51,6 +51,17 @@ class ActorCrowdTest {
         return new ActorCrowd.Settings(ActorCrowd.Scene.PARTY,seed,2,.35f,1.25f,2,true);
     }
 
+    @Test void browsingAssignmentsWrapsAndRestoresPlanWithoutInserting() {
+        var first=ActorCrowd.plan(tracks,2,settings(9999));
+        int next=ActorCrowd.shiftSeed(9999,1);
+        assertEquals(0,next);
+        assertEquals(9999,ActorCrowd.shiftSeed(next,-1));
+        assertEquals(first,ActorCrowd.plan(tracks,2,settings(ActorCrowd.shiftSeed(next,-1))));
+        assertEquals(first.stream().map(ActorCrowd.Part::end).max(Float::compare).orElseThrow(),
+                ActorCrowd.lastEnd(first),.0001f);
+        empty();
+    }
+
     private void empty() {
         assertTrue(library.all().isEmpty());
         for (var track:tracks) {

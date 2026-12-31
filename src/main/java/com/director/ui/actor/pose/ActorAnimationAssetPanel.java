@@ -255,9 +255,24 @@ public final class ActorAnimationAssetPanel {
     private static final imgui.type.ImBoolean duetSwap=new imgui.type.ImBoolean(false),duetGaze=new imgui.type.ImBoolean(true);
     private static final float[] duetSpeed={1},duetPause={.2f};
     private static UUID partnerTrack,editingDuet,editingLead;
+    private static int duetSection,crowdSection;
+
+    private static int performanceSection(String id,int current,boolean formation) {
+        var tabs=new java.util.ArrayList<>(List.of(label("cast_bindings"),label("act_rhythm")));
+        if (formation) tabs.add(label("cast_layout"));
+        tabs.add(label("solo_trial"));
+        int next=ActorAssetNavigation.row(id,current,tabs.toArray(String[]::new));
+        if (next!=current) {
+            SoloRehearsal.stop();
+            ImGui.setScrollY(0);
+        }
+        return next;
+    }
 
     static void loadDuet(ActorDuet.Recipe recipe) {
         editingDuet=null;
+        duetSection=0;
+        SoloRehearsal.stop();
         duetScene.set(recipe.scene().ordinal());
         duetSpeed[0]=recipe.speed();
         duetPause[0]=recipe.pause();
@@ -266,7 +281,9 @@ public final class ActorAnimationAssetPanel {
     }
 
     private static void duetControls(TimelineModel model,UUID actorId,boolean readOnly) {
-        duetCards.draw("duetCards",duetScene,new String[]{label("duet_hello"),label("duet_talk"),label("duet_bye")},
+        duetSection=performanceSection("duetSections",duetSection,false);
+        boolean casting=duetSection==0, rhythm=duetSection==1;
+        if (casting) duetCards.draw("duetCards",duetScene,new String[]{label("duet_hello"),label("duet_talk"),label("duet_bye")},
                 index->PerformanceCards.duet(ActorDuet.Scene.values()[index],duetSpeed[0],duetPause[0],duetSwap.get()));
         TimelineTrack first;
         try { first=ActorAnimationAssetEditing.resolveActorTrack(model,actorId); }
@@ -276,8 +293,14 @@ public final class ActorAnimationAssetPanel {
                 !actorId.equals(t.getActorTrackPayload().getActorId())).toList();
         if (partners.isEmpty()) { ImGui.textWrapped(label("duet_missing")); return; }
         var batch=ActorDuetBatch.selected(model,first);
-        if (batch==null || !batch.id().equals(editingDuet) || !first.getId().equals(editingLead)) editingDuet=null;
-        if (batch!=null) {
+        if (editingDuet!=null && (batch==null || !batch.id().equals(editingDuet) || !first.getId().equals(editingLead))) {
+            editingDuet=null;
+            duetSection=0;
+            SoloRehearsal.stop();
+            ImGui.textWrapped(label("act_selection_changed"));
+            return;
+        }
+        if (casting && batch!=null) {
             ImGui.textWrapped(label("duet_selected")+" · "+batch.second().getName());
             ImGui.beginDisabled(readOnly);
             if (ImGui.button(label("duet_select"),-1,0)) batch.select(model);
@@ -308,29 +331,33 @@ public final class ActorAnimationAssetPanel {
             if (t.getId().equals(partnerTrack)) choice.set(i+1);
         }
         ImGui.textWrapped("A · "+first.getName());
-        ImGui.setNextItemWidth(-1);
-        ImGui.combo("##partner",choice,options);
+        if (casting) {
+            ImGui.setNextItemWidth(-1);
+            ImGui.combo("##partner",choice,options);
+        } else ImGui.textWrapped(choice.get()==0?options[0]:"B · "+options[choice.get()]);
         var second=choice.get()==0 ? null : partners.get(choice.get()-1);
         partnerTrack=second==null ? null : second.getId();
-        ImGui.sliderFloat(label("rate")+"##duet",duetSpeed,.25f,4,"%.2fx",imgui.flag.ImGuiSliderFlags.AlwaysClamp);
-        ImGui.sliderFloat(label("duet_pause"),duetPause,0,2,"%.2f s",imgui.flag.ImGuiSliderFlags.AlwaysClamp);
-        ImGui.checkbox(label("duet_swap"),duetSwap);
-        ImGui.beginDisabled(editing);
-        ImGui.checkbox(label("duet_gaze"),duetGaze);
-        ImGui.endDisabled();
-        PerformancePackPanel.addButton(label(switch(ActorDuet.Scene.values()[duetScene.get()]) {
-            case HELLO -> "duet_hello";
-            case TALK -> "duet_talk";
-            case GOODBYE -> "duet_bye";
-        }),new ActorDuet.Recipe(ActorDuet.Scene.values()[duetScene.get()],duetSpeed[0],duetPause[0],
-                duetSwap.get(),duetGaze.get()).encode());
-        if (ImGui.button(label("duet_copy"),-1,0)) {
-            var recipe=new ActorDuet.Recipe(ActorDuet.Scene.values()[duetScene.get()],duetSpeed[0],duetPause[0],
-                    duetSwap.get(),duetGaze.get());
-            ImGui.setClipboardText(recipe.encode());
-            setStatus(com.director.ui.feedback.InlineNotice.Level.INFO,label("duet_copied"));
+        if (rhythm) {
+            ImGui.sliderFloat(label("rate")+"##duet",duetSpeed,.25f,4,"%.2fx",imgui.flag.ImGuiSliderFlags.AlwaysClamp);
+            ImGui.sliderFloat(label("duet_pause"),duetPause,0,2,"%.2f s",imgui.flag.ImGuiSliderFlags.AlwaysClamp);
+            ImGui.checkbox(label("duet_swap"),duetSwap);
+            ImGui.beginDisabled(editing);
+            ImGui.checkbox(label("duet_gaze"),duetGaze);
+            ImGui.endDisabled();
+            PerformancePackPanel.addButton(label(switch(ActorDuet.Scene.values()[duetScene.get()]) {
+                case HELLO -> "duet_hello";
+                case TALK -> "duet_talk";
+                case GOODBYE -> "duet_bye";
+            }),new ActorDuet.Recipe(ActorDuet.Scene.values()[duetScene.get()],duetSpeed[0],duetPause[0],
+                    duetSwap.get(),duetGaze.get()).encode());
+            if (ImGui.button(label("duet_copy"),-1,0)) {
+                var recipe=new ActorDuet.Recipe(ActorDuet.Scene.values()[duetScene.get()],duetSpeed[0],duetPause[0],
+                        duetSwap.get(),duetGaze.get());
+                ImGui.setClipboardText(recipe.encode());
+                setStatus(com.director.ui.feedback.InlineNotice.Level.INFO,label("duet_copied"));
+            }
         }
-        if (!editing && ImGui.button(label("duet_paste"),-1,0)) {
+        if (casting && !editing && ImGui.button(label("duet_paste"),-1,0)) {
             try {
                 var recipe=ActorDuet.Recipe.decode(ImGui.getClipboardText());
                 loadDuet(recipe);
@@ -339,13 +366,22 @@ public final class ActorAnimationAssetPanel {
                 setStatus(com.director.ui.feedback.InlineNotice.Level.ERROR,label("duet_invalid"));
             }
         }
+        if (casting) return;
+        ImGui.textWrapped(label(switch (ActorDuet.Scene.values()[duetScene.get()]) {
+            case HELLO -> "duet_hello";
+            case TALK -> "duet_talk";
+            case GOODBYE -> "duet_bye";
+        }));
         ActorDuet.Plan plan;
         try {
             plan=ActorDuet.plan(ActorDuet.Scene.values()[duetScene.get()],editing ? batch.start() : model.getCurrentTime(),
                     duetSpeed[0],duetPause[0],duetSwap.get(),duetGaze.get());
         } catch (IllegalArgumentException e) { ImGui.textWrapped(e.getMessage()); return; }
-        for (var cue:plan.cues()) ImGui.textUnformatted(String.format(java.util.Locale.ROOT,
+        ImGui.textDisabled(String.format(java.util.Locale.ROOT,"%.2f – %.2f s · %.2fx",plan.start(),plan.end(),plan.speed()));
+        if (rhythm) for (var cue:plan.cues()) ImGui.textWrapped(String.format(java.util.Locale.ROOT,
                 "%.2f – %.2f s   %s · %s",cue.start(),cue.end(),cue.second()?"B":"A",label("cue_"+cue.motion().getId())));
+        if (rhythm) return;
+        if (second==null) ImGui.textWrapped(label("act_choose_partner"));
         if (second!=null)
             SoloRehearsal.ensemble(model,new EnsembleRehearsal.Duet(first,second,plan,editing?batch:null),readOnly);
         ImGui.beginDisabled(readOnly || second==null);
@@ -381,6 +417,7 @@ public final class ActorAnimationAssetPanel {
     static void loadCast(CrowdCastTemplate template) {
         SoloRehearsal.stop();
         editingCrowd=null;
+        crowdSection=0;
         crowdTarget=crowdGroup=null;
         setCastControls(template.settings());
         crowdCamera=template.focus()==CrowdCastTemplate.Focus.CAMERA;
@@ -390,7 +427,7 @@ public final class ActorAnimationAssetPanel {
     }
     private static final float[] crowdStrength={.75f};
 
-    private static ActorCrowd.Gaze crowdGaze(boolean editing) {
+    private static ActorCrowd.Gaze crowdGaze(boolean editing,boolean visible) {
         var actors=com.director.actor.ActorRegistryManager.getInstance().getAllActors();
         String[] options=new String[actors.size()+2];
         options[0]=label("crowd_existing");
@@ -401,13 +438,16 @@ public final class ActorAnimationAssetPanel {
             options[i+2]=label("crowd_focus")+" · "+actor.getName()+" ("+(i+1)+")";
             if (actor.getActorId().equals(crowdTarget)) choice.set(i+2);
         }
-        ImGui.setNextItemWidth(-1);
-        if (ImGui.combo("##crowdFocus",choice,options)) needsCastTarget=false;
+        if (crowdTarget!=null && choice.get()==0) needsCastTarget=true;
+        if (visible) {
+            ImGui.setNextItemWidth(-1);
+            if (ImGui.combo("##crowdFocus",choice,options)) needsCastTarget=false;
+        }
         crowdCamera=choice.get()==1;
         crowdTarget=choice.get()<2 ? null : actors.get(choice.get()-2).getActorId();
         if (choice.get()==0) return null;
-        ImGui.sliderFloat(label("crowd_strength"),crowdStrength,.05f,1,"%.2f",imgui.flag.ImGuiSliderFlags.AlwaysClamp);
-        if (!editing && crowdTarget!=null) ImGui.textWrapped(label("crowd_exclude"));
+        if (visible) ImGui.sliderFloat(label("crowd_strength"),crowdStrength,.05f,1,"%.2f",imgui.flag.ImGuiSliderFlags.AlwaysClamp);
+        if (visible && !editing && crowdTarget!=null) ImGui.textWrapped(label("crowd_exclude"));
         return new ActorCrowd.Gaze(crowdTarget,crowdStrength[0]);
     }
     private static final imgui.type.ImInt crowdScene=new imgui.type.ImInt();
@@ -420,7 +460,9 @@ public final class ActorAnimationAssetPanel {
     }
 
     private static void crowdControls(TimelineModel model,AnimationAssetLibrary library,boolean readOnly) {
-        if (ImGui.button(label("cast_paste"),-1,0)) {
+        crowdSection=performanceSection("crowdSections",crowdSection,true);
+        boolean casting=crowdSection==0, rhythm=crowdSection==1, layout=crowdSection==2;
+        if (casting && ImGui.button(label("cast_paste"),-1,0)) {
             try {
                 loadCast(CrowdCastTemplate.decode(ImGui.getClipboardText()));
                 setStatus(com.director.ui.feedback.InlineNotice.Level.INFO,label("cast_loaded"));
@@ -432,8 +474,12 @@ public final class ActorAnimationAssetPanel {
         if (editingCrowd!=null && (selected==null || !selected.id().equals(editingCrowd))) {
             editingCrowd=null;
             CrowdFormationPanel.reset();
+            crowdSection=0;
+            SoloRehearsal.stop();
+            ImGui.textWrapped(label("act_selection_changed"));
+            return;
         }
-        if (selected!=null && editingCrowd==null) {
+        if (casting && selected!=null && editingCrowd==null) {
             ImGui.beginDisabled(readOnly || library.isReadOnlySnapshot());
             boolean load=ImGui.button(label("crowd_load"),-1,0);
             ImGui.endDisabled();
@@ -470,41 +516,53 @@ public final class ActorAnimationAssetPanel {
                 if (candidate.getGroupId().equals(crowdGroup)) choice.set(i+1);
             }
             if (crowdGroup!=null && choice.get()==0) {
-                crowdGroup=null;
-                ImGui.textWrapped(label("crowd_need"));
+                choice.set(names.length);
+                names=java.util.Arrays.copyOf(names,names.length+1);
+                names[names.length-1]=label("act_missing_group");
+            }
+            if (casting) {
+                ImGui.setNextItemWidth(-1);
+                ImGui.combo("##crowdGroup",choice,names);
+            } else ImGui.textWrapped(names[choice.get()]);
+            if (choice.get()>groups.size()) {
+                ImGui.textWrapped(label("act_missing_group"));
                 return;
             }
-            ImGui.setNextItemWidth(-1);
-            ImGui.combo("##crowdGroup",choice,names);
             group=choice.get()==0 ? null : groups.get(choice.get()-1);
             crowdGroup=group==null ? null : group.getGroupId();
         }
-        List<UUID> previewIds=new java.util.ArrayList<>();
-        try {
-            for (var track:batch==null?ActorCrowd.tracks(model,group):batch.tracks()) {
-                var payload=track.getActorTrackPayload();
-                if (payload==null || payload.getActorId()==null || payload.getActorId().equals(crowdTarget)) continue;
-                previewIds.add(payload.getActorId());
-                if (previewIds.size()==3) break;
+        if (casting) {
+            List<UUID> previewIds=new java.util.ArrayList<>();
+            try {
+                for (var track:batch==null?ActorCrowd.tracks(model,group):batch.tracks()) {
+                    var payload=track.getActorTrackPayload();
+                    if (payload==null || payload.getActorId()==null || payload.getActorId().equals(crowdTarget)) continue;
+                    previewIds.add(payload.getActorId());
+                    if (previewIds.size()==3) break;
+                }
+            } catch (IllegalArgumentException incompleteGroup) {
+                // The normal cast validation below explains the missing or ambiguous track.
             }
-        } catch (IllegalArgumentException incompleteGroup) {
-            // The normal cast validation below explains the missing or ambiguous track.
+            crowdCards.draw("crowdCards",crowdScene,new String[]{label("crowd_cheer"),label("crowd_watch"),label("crowd_party")},
+                    index->PerformanceCards.crowd(new ActorCrowd.Settings(ActorCrowd.Scene.values()[index],crowdSeed[0],
+                            crowdDelay[0],crowdSpread[0],crowdSpeed[0],crowdCycles[0],crowdMix.get()),previewIds));
         }
-        crowdCards.draw("crowdCards",crowdScene,new String[]{label("crowd_cheer"),label("crowd_watch"),label("crowd_party")},
-                index->PerformanceCards.crowd(new ActorCrowd.Settings(ActorCrowd.Scene.values()[index],crowdSeed[0],
-                        crowdDelay[0],crowdSpread[0],crowdSpeed[0],crowdCycles[0],crowdMix.get()),previewIds));
-        ImGui.checkbox(label("crowd_mix"),crowdMix);
-        ImGui.sliderInt(label("crowd_seed"),crowdSeed,0,9999);
-        crowdSeed[0]=Math.clamp(crowdSeed[0],0,9999);
-        ImGui.sliderFloat(label("crowd_delay"),crowdDelay,0,5,"%.2f s",imgui.flag.ImGuiSliderFlags.AlwaysClamp);
-        ImGui.sliderFloat(label("crowd_spread"),crowdSpread,0,.5f,"±%.2fx",imgui.flag.ImGuiSliderFlags.AlwaysClamp);
-        ImGui.sliderFloat(label("rate")+"##crowd",crowdSpeed,.25f,4,"%.2fx",imgui.flag.ImGuiSliderFlags.AlwaysClamp);
-        ImGui.sliderInt(label("cycles")+"##crowd",crowdCycles,1,8);
-        crowdCycles[0]=Math.clamp(crowdCycles[0],1,8);
-        var gaze=crowdGaze(batch!=null);
+        if (rhythm) {
+            ImGui.checkbox(label("crowd_mix"),crowdMix);
+            ImGui.sliderInt(label("crowd_seed"),crowdSeed,0,9999);
+            crowdSeed[0]=Math.clamp(crowdSeed[0],0,9999);
+            int change=ActorAssetNavigation.row("assignmentSeed",-1,new String[]{label("act_previous"),label("act_next")});
+            if (change>=0) crowdSeed[0]=ActorCrowd.shiftSeed(crowdSeed[0],change==0?-1:1);
+            ImGui.sliderFloat(label("crowd_delay"),crowdDelay,0,5,"%.2f s",imgui.flag.ImGuiSliderFlags.AlwaysClamp);
+            ImGui.sliderFloat(label("crowd_spread"),crowdSpread,0,.5f,"±%.2fx",imgui.flag.ImGuiSliderFlags.AlwaysClamp);
+            ImGui.sliderFloat(label("rate")+"##crowd",crowdSpeed,.25f,4,"%.2fx",imgui.flag.ImGuiSliderFlags.AlwaysClamp);
+            ImGui.sliderInt(label("cycles")+"##crowd",crowdCycles,1,8);
+            crowdCycles[0]=Math.clamp(crowdCycles[0],1,8);
+        }
+        var gaze=crowdGaze(batch!=null,casting);
         if (needsCastTarget) {
             ImGui.textWrapped(label("cast_target"));
-            if (ImGui.button(label("crowd_existing")+"##skipTarget")) needsCastTarget=false;
+            if (casting && ImGui.button(label("crowd_existing")+"##skipTarget")) needsCastTarget=false;
             return;
         }
         List<ActorCrowd.Part> parts;
@@ -518,30 +576,38 @@ public final class ActorAnimationAssetPanel {
             if (batch==null) ActorCrowd.check(model,parts,gaze);
             else batch.check(model,parts,gaze);
         } catch (IllegalArgumentException e) { ImGui.textWrapped(e.getMessage()); return; }
-        ImGui.textUnformatted(label("crowd_plan")+" · "+parts.size());
-        ImGui.beginChild("##crowdList",0,Math.min(172,parts.size()*ImGui.getTextLineHeightWithSpacing()*3+12),true);
-        try {
-            for (var part:parts) {
-                ImGui.textWrapped(part.name()+" · "+performanceName(part.recipe().preset())+
-                        (part.recipe().mirror()?" · "+label("mirror"):""));
-                ImGui.textDisabled(String.format(java.util.Locale.ROOT,"%.2f – %.2f s  ·  %.2fx",part.start(),part.end(),
-                        part.recipe().amplitude()));
-            }
-        } finally { ImGui.endChild(); }
+        String sceneName=label(switch(parts.getFirst().settings().scene()) {
+            case PARTY -> "crowd_party";
+            case AUDIENCE -> "crowd_watch";
+            case CHEER -> "crowd_cheer";
+        });
+        ImGui.textWrapped(sceneName+" · "+label("crowd_plan")+" · "+parts.size());
+        ImGui.textDisabled(String.format(java.util.Locale.ROOT,"%.2f – %.2f s · %.2fx",
+                parts.getFirst().start(),ActorCrowd.lastEnd(parts),parts.getFirst().speed()));
+        if (casting) return;
+        if (rhythm) {
+            ImGui.beginChild("##crowdList",0,Math.min(172,parts.size()*ImGui.getTextLineHeightWithSpacing()*3+12),true);
+            try {
+                for (var part:parts) {
+                    ImGui.textWrapped(part.name()+" · "+performanceName(part.recipe().preset())+
+                            (part.recipe().mirror()?" · "+label("mirror"):""));
+                    ImGui.textWrapped(String.format(java.util.Locale.ROOT,"%.2f – %.2f s · %s %.2fx · %s %.2fx",
+                            part.start(),part.end(),label("magnitude"),part.recipe().amplitude(),label("rate"),part.speed()));
+                }
+            } finally { ImGui.endChild(); }
+            return;
+        }
         CrowdFormation formation;
-        try { formation=CrowdFormationPanel.draw(batch,parts); }
+        try { formation=CrowdFormationPanel.draw(batch,parts,layout); }
         catch (IllegalArgumentException invalid) { ImGui.textWrapped(invalid.getMessage()); return; }
+        if (layout) return;
+        SoloRehearsal.ensemble(model,new EnsembleRehearsal.Crowd(parts,gaze,batch,library,formation),readOnly || library.isReadOnlySnapshot());
         var template=new CrowdCastTemplate(parts.getFirst().settings(),
                 gaze==null?CrowdCastTemplate.Focus.NONE:gaze.target()==null?CrowdCastTemplate.Focus.CAMERA:CrowdCastTemplate.Focus.ACTOR,
                 gaze==null?.75f:gaze.strength(),formation==null?null:formation.settings());
         String code=template.encode();
-        PerformancePackPanel.addButton(label("template_cast")+" · "+label(switch(template.settings().scene()) {
-            case PARTY -> "crowd_party";
-            case AUDIENCE -> "crowd_watch";
-            case CHEER -> "crowd_cheer";
-        }),code);
+        PerformancePackPanel.addButton(label("template_cast")+" · "+sceneName,code);
         if (ImGui.button(label("cast_copy"),-1,0)) ImGui.setClipboardText(code);
-        SoloRehearsal.ensemble(model,new EnsembleRehearsal.Crowd(parts,gaze,batch,library,formation),readOnly || library.isReadOnlySnapshot());
         ImGui.beginDisabled(readOnly || library.isReadOnlySnapshot());
         boolean insert=ImGui.button(label(batch==null?"crowd_add":"crowd_apply"),-1,0);
         ImGui.endDisabled();
@@ -889,6 +955,7 @@ public final class ActorAnimationAssetPanel {
             PerformancePackPanel.clear();
             TemplateBrowser.clear();
             needsCastTarget=crowdCamera=false;
+            duetSection=crowdSection=0;
             editingCrowd=crowdTarget=crowdGroup=partnerTrack=editingDuet=editingLead=null;
             thumbnails.clear();
             dragging=null;
@@ -1000,6 +1067,7 @@ public final class ActorAnimationAssetPanel {
                         var groupId=CrowdStagePanel.draw(model,actorId,readOnly);
                         if (groupId!=null) {
                             crowdGroup=groupId;
+                            crowdSection=0;
                             boolean scene=CrowdStagePanel.includesActions();
                             if (!scene) navigation.request(ActorAssetNavigation.View.CAST);
                             setStatus(com.director.ui.feedback.InlineNotice.Level.INFO,

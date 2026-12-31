@@ -93,6 +93,14 @@ final class ActorCrowd {
         return List.copyOf(parts);
     }
 
+    static int shiftSeed(int seed,int delta) { return Math.floorMod(seed+delta,10000); }
+
+    static float lastEnd(List<Part> parts) {
+        float end=parts.getFirst().end();
+        for (var part:parts) end=Math.max(end,part.end());
+        return end;
+    }
+
     record Assignment(Recipe recipe,float delay) {}
     static Assignment assignment(UUID id,Settings settings) {
         var rng=new SplittableRandom(id.getMostSignificantBits() ^ Long.rotateLeft(id.getLeastSignificantBits(),23)
