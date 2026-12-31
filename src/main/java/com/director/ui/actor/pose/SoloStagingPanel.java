@@ -78,8 +78,9 @@ final class SoloStagingPanel {
             var payload=track.getActorTrackPayload();
             ActorMotionDrop.validateTrack(model,track,payload,actorId,plan.start(),plan.end(),null);
             var routes=SequenceRoutes.build(payload,plan,recipe,terrain);
+            boolean allowPreview = !model.isPlaying() && !model.isScrubbing();
             if (!routes.isEmpty()) {
-                if (showRoutes.get()) SequenceRoutePreview.show(model,routes,null);
+                if (allowPreview && showRoutes.get()) SequenceRoutePreview.show(model,routes,null);
                 var first=routes.getFirst().from();
                 var last=routes.getLast().to();
                 ImGui.textWrapped(String.format(Locale.ROOT,text("solo_routes"),routes.size(),
@@ -94,7 +95,8 @@ final class SoloStagingPanel {
             }
             return resolvedSpeed;
         } catch (IllegalArgumentException invalid) {
-            if (showRoutes.get() && invalid instanceof SequenceTerrain.Blocked failure)
+            if (!model.isPlaying() && !model.isScrubbing()
+                    && showRoutes.get() && invalid instanceof SequenceTerrain.Blocked failure)
                 SequenceRoutePreview.show(model,failure.completed,failure);
             error=invalid.getMessage();
             ImGui.textWrapped(error);

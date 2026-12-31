@@ -263,11 +263,15 @@ public class ActorProjectPropertyAdapter implements IPropertyAdapter<Object> {
                     }).toList();
             // Drag update is driven once per frame from DirectorScreen.render() so panel collapse/close never stalls drag.
 
-            // Multi-selection quick action bar
+            // Multi-selection quick action bar (scoped to currently visible filtered actors)
             multiSelectedActorIds.retainAll(actors.stream().map(Actor::getActorId).collect(java.util.stream.Collectors.toSet()));
-            if (multiSelectedActorIds.size() >= 2) {
+            java.util.Set<UUID> visibleActorIds = filtered.stream().map(Actor::getActorId).collect(java.util.stream.Collectors.toSet());
+            java.util.List<UUID> visibleSelectedActorIds = multiSelectedActorIds.stream()
+                    .filter(visibleActorIds::contains)
+                    .toList();
+            if (visibleSelectedActorIds.size() >= 2) {
                 ImGui.textColored(0.35f, 0.85f, 1.0f, 1.0f,
-                        ActorPropertyAdapterI18n.tr("gui.director.actor.browser.multi_selected", multiSelectedActorIds.size()));
+                        ActorPropertyAdapterI18n.tr("gui.director.actor.browser.multi_selected", visibleSelectedActorIds.size()));
                 String blockReason = sceneEditBlockReason();
                 ImGui.beginDisabled(blockReason != null);
                 if (ImGui.smallButton(com.director.ui.theme.Icons.GROUP + " "
@@ -277,7 +281,7 @@ public class ActorProjectPropertyAdapter implements IPropertyAdapter<Object> {
                         var created = com.director.ui.actor.ActorProjectEditing.createGroup(
                                 model, actorRegistry, "Group_" + (actorRegistry.getAllGroups().size() + 1));
                         com.director.ui.actor.ActorProjectEditing.addMembers(
-                                model, actorRegistry, created, new java.util.ArrayList<>(multiSelectedActorIds));
+                                model, actorRegistry, created, new java.util.ArrayList<>(visibleSelectedActorIds));
                         com.director.ui.properties.PropertyContextService.get().inspectActorObject(created);
                     }
                 }
@@ -378,26 +382,38 @@ public class ActorProjectPropertyAdapter implements IPropertyAdapter<Object> {
                                 if (!multiSelectedActorIds.add(actorId)) {
                                     multiSelectedActorIds.remove(actorId);
                                 }
-                                lastClickedActorIndex = index;
-                            } else if (ImGui.getIO().getKeyShift() && lastClickedActorIndex >= 0 && lastClickedActorIndex < filtered.size()) {
-                                int a = Math.min(lastClickedActorIndex, index);
-                                int b = Math.max(lastClickedActorIndex, index);
-                                for (int k = a; k <= b; k++) {
-                                    multiSelectedActorIds.add(filtered.get(k).getActorId());
+                                lastClickedActorId = actorId;
+                            } else if (ImGui.getIO().getKeyShift() && lastClickedActorId != null) {
+                                int anchorIdx = -1;
+                                for (int k = 0; k < filtered.size(); k++) {
+                                    if (lastClickedActorId.equals(filtered.get(k).getActorId())) {
+                                        anchorIdx = k;
+                                        break;
+                                    }
+                                }
+                                if (anchorIdx >= 0) {
+                                    int a = Math.min(anchorIdx, index);
+                                    int b = Math.max(anchorIdx, index);
+                                    for (int k = a; k <= b; k++) {
+                                        multiSelectedActorIds.add(filtered.get(k).getActorId());
+                                    }
+                                } else {
+                                    multiSelectedActorIds.add(actorId);
+                                    lastClickedActorId = actorId;
                                 }
                             } else {
                                 multiSelectedActorIds.clear();
                                 multiSelectedActorIds.add(actorId);
-                                lastClickedActorIndex = index;
+                                lastClickedActorId = actorId;
                                 selectActor(actor);
                             }
                         }
-                        // Drag selected actor(s) directly from list into Minecraft 3D world
+                        // Drag selected actor(s) directly from list into Minecraft 3D world (visible filtered selection only)
                         if (placeBlocked == null && !actorListMarqueeActive
                                 && ImGui.isItemActive() && ImGui.isMouseDragging(imgui.flag.ImGuiMouseButton.Left, 8f)
                                 && !com.director.ui.actor.placement.ActorWorldDragPlacer.getInstance().isDragging()) {
-                            java.util.List<UUID> toPlace = multiSelectedActorIds.contains(actorId) && !multiSelectedActorIds.isEmpty()
-                                    ? new java.util.ArrayList<>(multiSelectedActorIds)
+                            java.util.List<UUID> toPlace = visibleSelectedActorIds.contains(actorId) && !visibleSelectedActorIds.isEmpty()
+                                    ? new java.util.ArrayList<>(visibleSelectedActorIds)
                                     : java.util.List.of(actorId);
                             com.director.ui.actor.placement.ActorWorldDragPlacer.getInstance().beginDrag(toPlace);
                         }
@@ -468,7 +484,7 @@ public class ActorProjectPropertyAdapter implements IPropertyAdapter<Object> {
     }
 
     private final java.util.LinkedHashSet<UUID> multiSelectedActorIds = new java.util.LinkedHashSet<>();
-    private int lastClickedActorIndex = -1;
+    private UUID lastClickedActorId = null;
     private boolean actorListMarqueeActive;
     private float actorListMarqueeStartX, actorListMarqueeStartY, actorListMarqueeCurX, actorListMarqueeCurY;
 

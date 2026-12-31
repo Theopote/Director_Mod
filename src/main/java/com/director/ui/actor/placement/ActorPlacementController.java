@@ -62,6 +62,7 @@ public final class ActorPlacementController {
     /** 临时 Actor（正在放置的） */
     private Actor pendingActor = null;
     private TimelineModel placementModel;
+    private long placementProjectRevision = -1L;
     private ActorRegistry placementRegistry;
 
     /** 临时 PreviewEntity（附着到鼠标的） */
@@ -147,6 +148,9 @@ public final class ActorPlacementController {
             if (model == null) {
                 return logFailure(StartFailure.TIMELINE_NOT_READY, actorName, null);
             }
+            if (com.director.export.video.VideoExportManager.getInstance().isExporting()) {
+                return logFailure(StartFailure.PLAYBACK_ACTIVE, actorName, null);
+            }
             if (model.isPlaying()) {
                 return logFailure(StartFailure.PLAYBACK_ACTIVE, actorName, null);
             }
@@ -154,6 +158,7 @@ public final class ActorPlacementController {
                 return logFailure(StartFailure.SCRUBBING_ACTIVE, actorName, null);
             }
             placementModel = model;
+            placementProjectRevision = model.getProjectRevision();
             placementRegistry = ActorRegistryManager.getInstance();
 
             // 1. 创建临时 Actor（不保存到 Registry，只是预览）
@@ -206,7 +211,7 @@ public final class ActorPlacementController {
             previewEntity = null;
         }
 
-        pendingActor = null;placementModel=null;placementRegistry=null;
+        pendingActor = null;placementModel=null;placementProjectRevision=-1L;placementRegistry=null;
         isPlacing = false;
         lastRightMouseDown = false;
         LOGGER.debug("[ActorPlacement] 取消放置");
@@ -235,7 +240,9 @@ public final class ActorPlacementController {
             return;
         }
 
-        if(DirectorServices.get().containerTimeline().getTimelineModel()!=placementModel
+        if(com.director.export.video.VideoExportManager.getInstance().isExporting()
+                || DirectorServices.get().containerTimeline().getTimelineModel()!=placementModel
+                || placementModel.getProjectRevision()!=placementProjectRevision
                 || ActorRegistryManager.getInstance()!=placementRegistry || placementModel.isPlaying() || placementModel.isScrubbing()) {
             cancelPlacement();return;
         }
@@ -412,7 +419,7 @@ public final class ActorPlacementController {
             previewEntity.setBodyYaw(yaw);
             previewEntity.setHeadYaw(yaw);
             previewEntity = null;
-            pendingActor = null;placementModel=null;placementRegistry=null;
+            pendingActor = null;placementModel=null;placementProjectRevision=-1L;placementRegistry=null;
             isPlacing = false;
 
             LOGGER.info("[ActorPlacement] 成功放置 Actor: {} 在位置 ({}, {}, {})",

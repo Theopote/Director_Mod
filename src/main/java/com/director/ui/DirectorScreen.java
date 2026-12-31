@@ -538,7 +538,9 @@ public class DirectorScreen extends Screen {
         com.director.client.gizmo.VoxelGizmo.stop();
         com.director.ui.lighting.PointLightController.get().stop();
         com.director.ui.actor.placement.ActorWorldDragPlacer.getInstance().cancel();
+        com.director.ui.actor.placement.ActorPlacementController.getInstance().cancelPlacement();
         com.director.ui.actor.pose.SequenceRoutePreview.clear();
+        com.director.ui.actor.pose.ActorAnimationAssetPanel.clearPendingModals();
         com.director.ui.camera.path.CameraLookAtTargetPicker.getInstance().cancel();
         if (!recordingWorldChanged) persistWorkspaceBeforeShutdown();
 

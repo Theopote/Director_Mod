@@ -86,8 +86,18 @@ public class ContainerPanelController {
         containerManager.selectContainers(containers, additive);
     }
 
-    /** 按树的前序、仅包含当前可见节点（折叠的父节点其子不加入），用于 Shift 范围选择 */
-    private java.util.List<Container> getContainersInVisibleOrder() {
+    private java.util.List<Container> filteredVisibleOrder;
+
+    /** 由 ContainerTreeRenderer 在启用搜索/筛选时同步当前可见节点顺序，用于 Shift 范围选择。 */
+    public void setFilteredVisibleOrder(java.util.List<Container> visibleOrder) {
+        this.filteredVisibleOrder = visibleOrder;
+    }
+
+    /** 按树的前序、仅包含当前可见节点（启用搜索/筛选时严格按过滤后的可见顺序），用于 Shift 范围选择 */
+    java.util.List<Container> getContainersInVisibleOrder() {
+        if (filteredVisibleOrder != null) {
+            return new java.util.ArrayList<>(filteredVisibleOrder);
+        }
         java.util.List<Container> out = new java.util.ArrayList<>();
         for (Container root : getRootContainers()) {
             collectVisibleInOrder(root, out);

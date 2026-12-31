@@ -653,7 +653,9 @@ public final class CameraPathEditController {
     private boolean canDeleteKeyframes(TimelineModel model, TimelineTrack track) {
         return active && model != null && model == getTimelineModel() && track != null
                 && track == TimelineCameraController.getInstance().getActiveCameraTrack()
-                && !track.isLocked() && !GizmoManager.get().isDraggingHandle();
+                && !track.isLocked() && !model.isPlaying() && !model.isScrubbing()
+                && !com.director.export.video.VideoExportManager.getInstance().isExporting()
+                && !GizmoManager.get().isDraggingHandle();
     }
 
     public void renderDeleteConfirmation() {

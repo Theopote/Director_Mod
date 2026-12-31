@@ -119,10 +119,12 @@ class ContainerTreeRenderer {
         ImGui.pushStyleVar(ImGuiStyleVar.ItemSpacing, spacingX, ROW_SPACING);
         try {
             if (roots == null || roots.isEmpty()) {
+                controller.setFilteredVisibleOrder(null);
                 ImGui.textDisabled(DirectorI18n.translate(DirectorLang.ContainerPanel.Tree.EMPTY));
                 return;
             }
             if (searching && searchMatches.isEmpty()) {
+                controller.setFilteredVisibleOrder(List.of());
                 ImGui.textDisabled(DirectorI18n.translate(DirectorLang.ContainerPanel.SEARCH_EMPTY));
                 return;
             }
@@ -130,6 +132,9 @@ class ContainerTreeRenderer {
             for (Container container : roots) {
                 collectVisibleRows(container, 0);
             }
+            controller.setFilteredVisibleOrder(searching
+                    ? visibleRows.stream().map(VisibleRow::container).toList()
+                    : null);
             imgui.ImGuiListClipper.forEach(visibleRows.size(), new imgui.callback.ImListClipperCallback() {
                 @Override
                 public void accept(int index) {

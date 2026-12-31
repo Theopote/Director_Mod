@@ -192,7 +192,10 @@ public final class ActorGroupGizmoController {
         TimelineModel model = resolveModel();
 
         boolean blockedByOtherGizmo = ActorGizmoController.getInstance().getTargetActorId() != null
-                || ActorBoneGizmoController.getInstance().isDragging();
+                || ActorBoneGizmoController.getInstance().isDragging()
+                || com.director.ui.actor.pose.ActorBoneSelectionController.getInstance().isActive()
+                || com.director.ui.camera.path.CameraPathEditController.getInstance().isActive()
+                || com.director.ui.actor.path.ActorPathController.getInstance().isActive();
         if (group == null || model == null || model.isPlaying() || model.isScrubbing() || blockedByOtherGizmo) {
             deactivateIfOwned();
             return;

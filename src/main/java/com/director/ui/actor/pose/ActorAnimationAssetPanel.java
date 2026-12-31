@@ -552,6 +552,7 @@ public final class ActorAnimationAssetPanel {
     private static String message = "";
     private static com.director.ui.feedback.InlineNotice.Level messageLevel = com.director.ui.feedback.InlineNotice.Level.INFO;
     private static TimelineModel ownerModel;
+    private static long ownerProjectRevision = Long.MIN_VALUE;
     private static UUID ownerActor;
     private static final java.util.Map<UUID, FilterState> actorFilterStates = new java.util.HashMap<>();
     private static final ActorAnimationCatalog.Cache catalogCache=new ActorAnimationCatalog.Cache();
@@ -572,6 +573,20 @@ public final class ActorAnimationAssetPanel {
     private record FilterState(String search, int purpose, int source, boolean compatibleOnly) {}
 
     private ActorAnimationAssetPanel() {}
+
+    /**
+     * Clears pending modal confirmation callbacks and pack previews on project/actor switch or editor close
+     * so stale lambdas never execute against a previous project.
+     */
+    public static void clearPendingModals() {
+        pendingConfirmTitle = null;
+        pendingConfirmRefs = 0;
+        pendingConfirmAction = null;
+        openConfirmModal = false;
+        openSavePackModal = false;
+        savePackError = "";
+        pendingPack = null;
+    }
 
     private static String confirmModalTitle() {
         return I18n.translate("gui.director.actor.assets.confirm_edit_title") + "##actorAssetsConfirm";
@@ -808,8 +823,10 @@ public final class ActorAnimationAssetPanel {
         if (!standaloneTab && !ImGui.treeNode("动画资产库##actorAssets")) return;
         var library = AnimationAssetLibrary.getInstance();
         com.director.actor.animation.pack.GlobalAnimationPackStore.getInstance().syncInto(library);
-        if (ownerModel != model) {
+        if (ownerModel != model || ownerProjectRevision != model.getProjectRevision()) {
             ownerModel = model;
+            ownerProjectRevision = model.getProjectRevision();
+            clearPendingModals();
             navigation.reset();
             ensemble=new EnsemblePanel();
             sequence.clear();
@@ -859,6 +876,7 @@ public final class ActorAnimationAssetPanel {
             if (ownerActor != null) {
                 actorFilterStates.put(ownerActor, new FilterState(search.get(), purposeFilter.get(), sourceFilter.get(), compatibleOnly.get()));
             }
+            clearPendingModals();
             rateOwner=null;
             pendingToggle=null;
             ownerActor = actorId;

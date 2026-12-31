@@ -575,8 +575,17 @@ public class DirectorClient implements ClientModInitializer {
             }
             com.director.ui.properties.PropertyContextService.get().clear();
             com.director.ui.actor.selection.ActorSelectionHub.clearSelection();
+            com.director.ui.actor.placement.ActorPlacementController.getInstance().cancelPlacement();
+            com.director.ui.actor.placement.ActorWorldDragPlacer.getInstance().cancel();
+            com.director.ui.camera.path.CameraLookAtTargetPicker.getInstance().cancel();
+            com.director.ui.camera.path.CameraPathEditController.getInstance().deactivate();
+            com.director.ui.actor.path.ActorPathController.getInstance().deactivate();
+            com.director.ui.actor.pose.ActorBoneGizmoController.getInstance().deactivate();
+            com.director.ui.lighting.PointLightController.get().stop();
+            com.director.ui.actor.pose.ActorAnimationAssetPanel.clearPendingModals();
+            com.director.ui.tools.ToolRegistry.get().clearNonSelectionActiveTool();
         } catch (Exception e) {
-            LOGGER.warn("[Director] UI selection clear on disconnect failed", e);
+            LOGGER.warn("[Director] UI selection / world tools clear on disconnect failed", e);
         }
     }
 
@@ -601,6 +610,8 @@ public class DirectorClient implements ClientModInitializer {
         lastObservedDimension = currentDimension;
         try {
             com.director.client.focus.WorldFocusService.getInstance().onWorldChangedOrDeactivated();
+            com.director.ui.actor.placement.ActorPlacementController.getInstance().cancelPlacement();
+            com.director.ui.camera.path.CameraLookAtTargetPicker.getInstance().cancel();
         } catch (Exception e) {
             LOGGER.warn("[Director] Failed to invalidate world focus on dimension switch", e);
         }

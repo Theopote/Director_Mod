@@ -118,15 +118,21 @@ public final class CameraLookAtTargetPicker {
         if (!picking) {
             return;
         }
+        var model = DirectorServices.get().containerTimeline().getTimelineModel();
         if (!validOwner()
                 || (ownerTrack != null && ownerTrack.isLocked())
-                || VideoExportManager.getInstance().isExporting()) {
+                || VideoExportManager.getInstance().isExporting()
+                || (model != null && (model.isPlaying() || model.isScrubbing()))) {
             cancel();
             return;
         }
 
         MinecraftClient client = MinecraftClient.getInstance();
         if (client == null || client.world == null || client.getWindow() == null) {
+            cancel();
+            return;
+        }
+        if (!client.isWindowFocused()) {
             hoverPreviewPoint = null;
             return;
         }

@@ -408,13 +408,20 @@ class ContainerTreeInteractionHandler {
 
     private void renderContainerContextMenu(Container container) {
         boolean isOnTimeline = timelineContainerIds.contains(container.getId());
+        var timelineModel = com.director.core.DirectorServices.get().containerTimeline().getTimelineModel();
+        boolean canFocusWorld = container.getTotalBlockCount() > 0
+                && !com.director.export.video.VideoExportManager.getInstance().isExporting()
+                && (timelineModel == null || !timelineModel.isPlaying());
+        if (ImGui.menuItem(tr("gui.director.timeline.context.focus_in_world"), "", false, canFocusWorld)) {
+            com.director.client.focus.WorldFocusService.getInstance().focusContainer(timelineModel, container);
+        }
         if (isOnTimeline) {
             if (ImGui.menuItem("定位时间线片段 (Locate Clip)")) {
                 com.director.core.DirectorServices.get().containerTimeline()
                         .locateClipForContainer(container.getId());
             }
-            ImGui.separator();
         }
+        ImGui.separator();
         renderContextMenu_CommonEditActions(container);
         renderContextMenu_CommonOrganizationActions();
         renderContextMenu_MoveToFromGroup();

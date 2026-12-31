@@ -71,6 +71,13 @@ public abstract class MouseMixin {
             return;
         }
 
+        if (!client.isWindowFocused()) {
+            if (director$isDragging) {
+                director$isDragging = false;
+            }
+            return;
+        }
+
         boolean hover = isHoveringDirectorUI(screen);
         double dx = x - lastX;
         double dy = y - lastY;

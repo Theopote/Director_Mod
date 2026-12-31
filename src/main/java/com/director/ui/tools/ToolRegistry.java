@@ -286,6 +286,8 @@ public final class ToolRegistry {
         if (toolId == null || toolId.isBlank()) return false;
         defaultToolApplied = true;
         com.director.ui.lighting.PointLightController.get().stop();
+        com.director.ui.actor.placement.ActorPlacementController.getInstance().cancelPlacement();
+        com.director.ui.camera.path.CameraLookAtTargetPicker.getInstance().cancel();
         SelectionManager selectionManager = selectionManager();
 
         // 优先：如果是 extra 工具，走 editor-level 激活

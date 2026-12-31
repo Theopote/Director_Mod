@@ -120,6 +120,16 @@ public final class WorldFocusTargetResolver {
         if (container == null) {
             return Resolution.fail("绑定的容器已不存在或已被删除");
         }
+        return resolveContainer(container, sampleTime);
+    }
+
+    /**
+     * 直接解析容器对象在世界中的包围盒目标（供容器管理面板与容器片段共用）。
+     */
+    public static Resolution resolveContainer(Container container, float sampleTime) {
+        if (container == null) {
+            return Resolution.fail("未选择有效的容器");
+        }
         if (container.getTotalBlockCount() <= 0) {
             return Resolution.fail("容器「" + container.getName() + "」不包含任何方块");
         }

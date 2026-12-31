@@ -146,6 +146,14 @@ public class GizmoRenderEvents {
             if (client.gameRenderer == null || client.gameRenderer.getCamera() == null) {
                 return;
             }
+            if (!client.isWindowFocused()) {
+                if (gm.isActive() && gm.getController() != null
+                        && gm.getController().getState() == GizmoState.DRAGGING) {
+                    gm.getController().update(Vec3d.ZERO, new Vec3d(0, 0, 1), false, true, false);
+                }
+                lastMouseDown = false;
+                return;
+            }
 
             boolean mouseDown = org.lwjgl.glfw.GLFW.glfwGetMouseButton(
                     client.getWindow().getHandle(), org.lwjgl.glfw.GLFW.GLFW_MOUSE_BUTTON_LEFT) == 1;
