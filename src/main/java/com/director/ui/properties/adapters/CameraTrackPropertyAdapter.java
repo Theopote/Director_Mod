@@ -54,15 +54,32 @@ public class CameraTrackPropertyAdapter implements IPropertyAdapter<TimelineTrac
         return false;
     }
 
+    private void revertPendingDragIfNeeded() {
+        if (undoTargetTrack != null) {
+            if (undoBeforeProfile != null) {
+                undoTargetTrack.getCameraViewportProfile().copyFrom(undoBeforeProfile);
+            }
+            if (undoBeforeInterpolation != null) {
+                undoTargetTrack.setCameraDefaultInterpolation(undoBeforeInterpolation);
+            }
+        }
+        undoBeforeProfile = null;
+        undoBeforeInterpolation = null;
+    }
+
     @Override
     public boolean renderProperties(TimelineTrack track) {
         if (track == null) {
+            revertPendingDragIfNeeded();
+            undoTargetTrack = null;
             UITheme.label(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Track.NULL_TRACK),
                     UITheme.DarkTheme.TEXT_DISABLED);
             return false;
         }
 
         if (track.getType() != TrackType.CAMERA) {
+            revertPendingDragIfNeeded();
+            undoTargetTrack = null;
             UITheme.label(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Track.NOT_CAMERA_TRACK),
                     UITheme.DarkTheme.TEXT_DISABLED);
             return false;
@@ -70,18 +87,16 @@ public class CameraTrackPropertyAdapter implements IPropertyAdapter<TimelineTrac
 
         TimelineModel activeModel = CameraInspectorSupport.findModel();
         if (activeModel != null && !activeModel.getAllTracks().contains(track)) {
+            revertPendingDragIfNeeded();
             undoTargetTrack = null;
-            undoBeforeProfile = null;
-            undoBeforeInterpolation = null;
             UITheme.label(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Track.NULL_TRACK),
                     UITheme.DarkTheme.TEXT_DISABLED);
             return false;
         }
 
         if (undoTargetTrack != track) {
+            revertPendingDragIfNeeded();
             undoTargetTrack = track;
-            undoBeforeProfile = null;
-            undoBeforeInterpolation = null;
         }
 
         final boolean[] modifiedRef = {false};
@@ -90,6 +105,9 @@ public class CameraTrackPropertyAdapter implements IPropertyAdapter<TimelineTrac
         CameraViewportProfile beforeProfile = profile.copy();
         SegmentPathType beforeInterpolation = track.getCameraDefaultInterpolation();
         boolean disabled = CameraInspectorSupport.isEditingDisabled(track);
+        if (disabled) {
+            revertPendingDragIfNeeded();
+        }
 
         UITheme.title(Icons.CAMERA + " "
                 + CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Track.TITLE));

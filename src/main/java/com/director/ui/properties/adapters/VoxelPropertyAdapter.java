@@ -320,7 +320,7 @@ public final class VoxelPropertyAdapter implements IPropertyAdapter<VoxelClip> {
                 flowRamp[0]=found ? (float)flowKeys.get(at).ramp() : 0;
             }
             ImGui.textWrapped(tr("flowKeyHint"));
-            ImGui.beginDisabled(!inside || model.isPlaying());
+            ImGui.beginDisabled(!inside || model.isPlaying() || model.isScrubbing());
             VoxelNumericFields.number("flowRate",flowRate,.05f,-16,16,1);
             flowRate[0]=Math.clamp(flowRate[0],-16,16);
             if (ImGui.button(tr("flowHold"))) flowRate[0]=0;
@@ -1518,6 +1518,8 @@ public final class VoxelPropertyAdapter implements IPropertyAdapter<VoxelClip> {
         var animationBefore = clip.effects();
         boolean reveal=filters(clip,before);
         boolean disabled = clip.getParentTrack().isLocked()
+                || model.isPlaying()
+                || model.isScrubbing()
                 || com.director.export.video.VideoExportManager.getInstance().isExporting();
         ImGui.beginDisabled(disabled);
         try { applyControls(model,clip,before); }

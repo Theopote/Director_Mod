@@ -420,11 +420,19 @@ public class TimeKeyframePropertyAdapter implements IPropertyAdapter<TimeKeyfram
 
     // ========== Undo/Redo 快照管理 ==========
 
-    private void resetTransientState(TimeKeyframe next) {
-        editingKeyframe = next;
+    private void revertPendingDragIfNeeded() {
+        if (editingKeyframe != null && dragOriginSnapshot != null) {
+            dragOriginSnapshot.applyTo(editingKeyframe);
+            TimelineWorldController.getInstance().rebuildFromActiveTrack();
+        }
         dragOriginSnapshot = null;
         dragOriginDescription = null;
         dragTimeOnly = false;
+    }
+
+    private void resetTransientState(TimeKeyframe next) {
+        revertPendingDragIfNeeded();
+        editingKeyframe = next;
     }
 
     private void beginDragUndo(TimeKeyframe kf, String description, boolean timeOnly) {

@@ -131,7 +131,7 @@ public class TimelineTrackController {
         int index = tracks.indexOf(track);
 
         if (index > 0) {
-            Collections.swap(tracks, index, index - 1);
+            model.moveTrack(index, index - 1);
             onDataChangedCallback.run();
 
             LOGGER.info("[TrackController] 上移轨道: {} (索引 {} -> {})",
@@ -151,7 +151,7 @@ public class TimelineTrackController {
         int index = tracks.indexOf(track);
 
         if (index >= 0 && index < tracks.size() - 1) {
-            Collections.swap(tracks, index, index + 1);
+            model.moveTrack(index, index + 1);
             onDataChangedCallback.run();
 
             LOGGER.info("[TrackController] 下移轨道: {} (索引 {} -> {})",

@@ -373,7 +373,6 @@ public class TimelinePanel extends AbstractPanel
         resetLocalRulerInteractions();
         renderer.cancelActorKeyInteraction();
         interactionHandler.cancelAllInteractionsSilently();
-        autoSave.markDirty();
     }
 
     @Override
@@ -1856,8 +1855,11 @@ public class TimelinePanel extends AbstractPanel
 
         TimelineTrack track = model.findTrackForClip(selectedClip);
         if (track != null) {
+            int undoBefore = commandHistory.getUndoSize();
             clipboard.cut(selectedClip, track, model, commandHistory);
-            markDataChanged();
+            if (commandHistory.getUndoSize() != undoBefore) {
+                markDataChanged();
+            }
         }
     }
 
@@ -1888,8 +1890,11 @@ public class TimelinePanel extends AbstractPanel
     public void paste() {
         if (isExporting()) return;
         if(renderer.handleActorKeyCommand("paste")) return;
+        int undoBefore = commandHistory.getUndoSize();
         clipboard.paste(model, commandHistory);
-        markDataChanged();
+        if (commandHistory.getUndoSize() != undoBefore) {
+            markDataChanged();
+        }
     }
 
     /** 当前时间线可见且存在可删除的选中片段、关键帧或标记。 */
@@ -1909,11 +1914,11 @@ public class TimelinePanel extends AbstractPanel
         }
 
         // ✅ 一次性删除应该只产生一条历史记录，撤销也只需一步
-        commandHistory.executeCommand(new com.director.ui.timeline.commands.BatchDeleteSelectionCommand(model, items));
-
-        model.clearSelection();
-        DirectorServices.get().uiSelection().clearSelection();
-        markDataChanged();
+        var result = commandHistory.executeCommand(
+                new com.director.ui.timeline.commands.BatchDeleteSelectionCommand(model, items));
+        if (result == com.director.ui.timeline.commands.TimelineCommand.Result.APPLIED) {
+            markDataChanged();
+        }
     }
 
     /**

@@ -542,11 +542,19 @@ public class SeasonKeyframePropertyAdapter implements IPropertyAdapter<SeasonKey
     // Undo/Redo 快照管理
     // ===========================================================
 
-    private void resetTransientState(SeasonKeyframe next) {
-        editingKeyframe = next;
+    private void revertPendingDragIfNeeded() {
+        if (editingKeyframe != null && dragOriginSnapshot != null) {
+            dragOriginSnapshot.applyTo(editingKeyframe);
+            TimelineSeasonController.getInstance().rebuildFromActiveTrack();
+        }
         dragOriginSnapshot = null;
         dragOriginDescription = null;
         dragTimeOnly = false;
+    }
+
+    private void resetTransientState(SeasonKeyframe next) {
+        revertPendingDragIfNeeded();
+        editingKeyframe = next;
     }
 
     private void beginDragUndo(SeasonKeyframe kf, String description, boolean timeOnly) {

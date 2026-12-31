@@ -68,16 +68,28 @@ public final class BatchMoveSelectionCommand extends BaseTimelineCommand {
             return;
         }
         try {
-            for (ClipShift shift : clipShifts) {
-                if (shift.track() != null && shift.track().isLocked()) continue;
-                if (Math.abs(shift.newStart() - shift.oldStart()) < 1e-4f
-                        && Math.abs(shift.newEnd() - shift.oldEnd()) < 1e-4f) {
-                    continue;
-                }
-                MoveClipCommand cmd = new MoveClipCommand(model, shift.clip(), shift.track(), shift.track(),
-                        shift.oldStart(), shift.oldEnd(), shift.newStart(), shift.newEnd());
-                if (cmd.executeResult() == TimelineCommand.Result.APPLIED) {
-                    executed.add(cmd);
+            if (!clipShifts.isEmpty()) {
+                // Sort same-track shifts in movement direction so adjacent clips moving together don't collide mid-batch
+                List<ClipShift> orderedClips = new ArrayList<>(clipShifts);
+                orderedClips.sort((a, b) -> deltaSeconds >= 0f
+                        ? Float.compare(b.oldStart(), a.oldStart())
+                        : Float.compare(a.oldStart(), b.oldStart()));
+                for (ClipShift shift : orderedClips) {
+                    if (shift.track() != null && shift.track().isLocked()) continue;
+                    if (Math.abs(shift.newStart() - shift.oldStart()) < 1e-4f
+                            && Math.abs(shift.newEnd() - shift.oldEnd()) < 1e-4f) {
+                        continue;
+                    }
+                    MoveClipCommand cmd = new MoveClipCommand(model, shift.clip(), shift.track(), shift.track(),
+                            shift.oldStart(), shift.oldEnd(), shift.newStart(), shift.newEnd());
+                    TimelineCommand.Result res = cmd.executeResult();
+                    if (res == TimelineCommand.Result.APPLIED) {
+                        executed.add(cmd);
+                    } else if (res == TimelineCommand.Result.REJECTED) {
+                        compensateExecute();
+                        setResult(TimelineCommand.Result.REJECTED);
+                        return;
+                    }
                 }
             }
             if (!pathClipShifts.isEmpty()) {

@@ -79,10 +79,23 @@ public final class ShortcutContext {
                 .debug("[ShortcutContext] 文本输入中，拒绝快捷键");
             return false;
         }
+        if (isAnyPopupOpenSafe()) {
+            org.slf4j.LoggerFactory.getLogger(ShortcutContext.class)
+                .debug("[ShortcutContext] 弹窗打开中，拒绝全局/时间线快捷键");
+            return false;
+        }
 
         // 非文本输入时允许全局快捷键（工具切换、F1 帮助、Esc 清选区等）。
         // 时间线/容器等“需要焦点”的动作由 ShortcutDispatcher.requiresTimelineFocus() 与各按键路由单独判断，
         // 不能在此处要求 Timeline/Container 焦点，否则在 3D 视口工作时工具栏快捷键（1/V/B/Tab 等）全部失效。
         return true;
+    }
+
+    private static boolean isAnyPopupOpenSafe() {
+        try {
+            return imgui.ImGui.isPopupOpen("", imgui.flag.ImGuiPopupFlags.AnyPopupId | imgui.flag.ImGuiPopupFlags.AnyPopupLevel);
+        } catch (Throwable ignored) {
+            return false;
+        }
     }
 }

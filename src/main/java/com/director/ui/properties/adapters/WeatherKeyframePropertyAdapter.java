@@ -131,6 +131,7 @@ public class WeatherKeyframePropertyAdapter implements IPropertyAdapter<WeatherK
         UITheme.title(TITLE);
 
         if (locked) {
+            revertPendingDragIfNeeded(weatherController);
             InlineNotice.drawReason(trackLocked ? "天气轨道已锁定，当前不可编辑"
                     : exporting ? "视频导出进行中，当前不可编辑"
                     : playing ? "播放进行中，当前不可编辑"
@@ -611,11 +612,21 @@ public class WeatherKeyframePropertyAdapter implements IPropertyAdapter<WeatherK
         }
     }
 
-    private void resetTransientState(WeatherKeyframe next) {
-        editingKeyframe = next;
+    private void revertPendingDragIfNeeded(TimelineWeatherController weatherController) {
+        if (editingKeyframe != null && dragOriginSnapshot != null) {
+            dragOriginSnapshot.applyTo(editingKeyframe);
+            if (weatherController != null) {
+                weatherController.rebuildFromActiveTrack();
+            }
+        }
         dragOriginSnapshot = null;
         dragOriginDescription = null;
         dragTimeOnly = false;
+    }
+
+    private void resetTransientState(WeatherKeyframe next) {
+        revertPendingDragIfNeeded(TimelineWeatherController.getInstance());
+        editingKeyframe = next;
     }
 
     private void beginDragUndo(WeatherKeyframe kf, String description, boolean timeOnly) {

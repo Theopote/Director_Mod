@@ -110,6 +110,7 @@ public class TimelineCommandHistory {
                 undoStack.add(command);
                 trimToCapacity();
             }
+            pruneDetachedSelectionsAfterMutation();
             LOGGER.debug("[Timeline] 执行命令: {}", command.getDescription());
 
             // ⭐ 性能优化：BaseTimelineCommand.execute() 已经会调用 notifyModelChanged() → markDirty()
@@ -145,6 +146,28 @@ public class TimelineCommandHistory {
         } catch (RuntimeException failure) {
             LOGGER.error("[Timeline] 无法安全结束未提交编辑会话，取消 Undo/Redo", failure);
             return false;
+        }
+    }
+
+    private void pruneDetachedSelectionsAfterMutation() {
+        if (model == null) {
+            return;
+        }
+        model.pruneDetachedSelection();
+        if (!com.director.core.DirectorServices.isInitialized()) {
+            return;
+        }
+        var uiSel = com.director.core.DirectorServices.get().uiSelection();
+        var type = uiSel.getSelectionType();
+        Object payload = uiSel.getSelectionPayload();
+        if (payload != null
+                && (type == com.director.ui.selection.SelectionType.TRACK
+                || type == com.director.ui.selection.SelectionType.CLIP
+                || type == com.director.ui.selection.SelectionType.KEYFRAME)
+                && !(payload instanceof com.director.timeline.model.selection.TimelineKeyframeMultiSelection)
+                && !model.containsSelectable(payload)) {
+            uiSel.clearSelection();
+            com.director.ui.properties.PropertyContextService.get().clear();
         }
     }
 
@@ -189,6 +212,7 @@ public class TimelineCommandHistory {
             undoStack.removeLast();
             redoStack.add(command);
             trimToCapacity();
+            pruneDetachedSelectionsAfterMutation();
             LOGGER.info("[Timeline] 撤销命令: {}", command.getDescription());
 
             if (!(command instanceof BaseTimelineCommand)) {
@@ -242,6 +266,7 @@ public class TimelineCommandHistory {
                 undoStack.add(command);
             }
             trimToCapacity();
+            pruneDetachedSelectionsAfterMutation();
             LOGGER.info("[Timeline] 重做命令: {}", command.getDescription());
 
             if (!(command instanceof BaseTimelineCommand)) {

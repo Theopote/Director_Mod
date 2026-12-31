@@ -174,9 +174,10 @@ public class TimelineContextMenuFactory {
                    .separator();
         }
 
+        boolean trackLocked = track.isLocked();
         if(clip instanceof com.director.lighting.LightTimelineClip lightClip) {
-            builder.command(tr(DirectorLang.Timeline.ContextMenu.DUPLICATE_CLIP),new DuplicateClipCommand(model,track,clip),"Ctrl+D")
-                .item(tr(DirectorLang.Timeline.ContextMenu.DELETE_CLIP), () -> deleteClipAndClearSelection(deleteCmd, clip), "Del");
+            builder.command(tr(DirectorLang.Timeline.ContextMenu.DUPLICATE_CLIP),new DuplicateClipCommand(model,track,clip),"Ctrl+D", !trackLocked)
+                .item(tr(DirectorLang.Timeline.ContextMenu.DELETE_CLIP), () -> deleteClipAndClearSelection(deleteCmd, clip), "Del", !trackLocked);
             appendSplit(builder, clip);
             builder.item(com.director.ui.panels.LightsPanel.tr("add_key"),() -> {
                 float time=model.getCurrentTime();var base=model.getPointLight(lightClip.lightId());
@@ -189,8 +190,8 @@ public class TimelineContextMenuFactory {
                 }
                 model.setPlaying(false);model.selectItem(key,false);
                 com.director.core.DirectorServices.get().uiSelection().setSelection(com.director.ui.selection.SelectionType.KEYFRAME,key);
-            });
-            if(panel!=null) builder.item(tr(DirectorLang.Timeline.ContextMenu.RENAME_CLIP),() -> panel.requestClipRename(clip));
+            }, null, !trackLocked);
+            if(panel!=null) builder.item(tr(DirectorLang.Timeline.ContextMenu.RENAME_CLIP),() -> panel.requestClipRename(clip), null, !trackLocked);
             return builder.build();
         }
 
@@ -208,13 +209,13 @@ public class TimelineContextMenuFactory {
                 save.end();
                 builder.separator();
             }
-            builder.command(tr(DirectorLang.Timeline.ContextMenu.DUPLICATE_CLIP), new DuplicateClipCommand(model, track, clip), "Ctrl+D")
-                   .item(tr(DirectorLang.Timeline.ContextMenu.DELETE_CLIP), () -> deleteClipAndClearSelection(deleteCmd, clip), "Del");
+            builder.command(tr(DirectorLang.Timeline.ContextMenu.DUPLICATE_CLIP), new DuplicateClipCommand(model, track, clip), "Ctrl+D", !trackLocked)
+                   .item(tr(DirectorLang.Timeline.ContextMenu.DELETE_CLIP), () -> deleteClipAndClearSelection(deleteCmd, clip), "Del", !trackLocked);
             appendSplit(builder, clip);
             builder.separator();
 
             if (panel != null) {
-                builder.item(tr(DirectorLang.Timeline.ContextMenu.RENAME_CLIP), () -> panel.requestClipRename(clip));
+                builder.item(tr(DirectorLang.Timeline.ContextMenu.RENAME_CLIP), () -> panel.requestClipRename(clip), null, !trackLocked);
             }
 
             return builder.build();
@@ -277,13 +278,13 @@ public class TimelineContextMenuFactory {
     }
 
     private void deleteClipAndClearSelection(DeleteClipCommand command, TimelineClip clip) {
-        if (command.executeResult() != com.director.ui.timeline.commands.TimelineCommand.Result.APPLIED) {
+        if (commandHistory == null
+                || commandHistory.executeCommand(command) != com.director.ui.timeline.commands.TimelineCommand.Result.APPLIED) {
             return;
         }
         if (model.getSelectedItems().contains(clip)) {
-            model.clearSelection();
+            model.pruneDetachedSelection();
         }
-        DirectorServices.get().uiSelection().clearSelection();
         if (panel != null) {
             panel.onDataChanged();
         }

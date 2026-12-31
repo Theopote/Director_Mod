@@ -992,9 +992,89 @@ public class TimelineModel implements ITimelineProject, ActorTimelineSource {
         if (track != null && track.getOwnerModel() == this) {
             track.setOwnerModel(null);
         }
+        pruneDetachedSelection();
         markDurationDirtyAndReconcile(); // 轨道移除可能缩短有效时长
         notifyModelChanged("track_removed"); // ⭐ 通知监听器轨道已移除
         trackPlaybackListener.onTrackRemoved(track);
+    }
+
+    /**
+     * Checks whether a timeline object (track, clip, path clip, keyframe, or marker) still belongs to this model.
+     */
+    public boolean containsSelectable(Object item) {
+        if (item == null) {
+            return false;
+        }
+        if (item instanceof TimelineTrack track) {
+            return tracks.contains(track);
+        }
+        if (item instanceof TimelineClip clip) {
+            TimelineTrack owner = findTrackForClip(clip);
+            return owner != null && tracks.contains(owner);
+        }
+        if (item instanceof com.director.timeline.model.camera.path.CameraPathClip pathClip) {
+            for (TimelineTrack t : tracks) {
+                if (t != null && t.getCameraPathClips().contains(pathClip)) {
+                    return true;
+                }
+            }
+            return false;
+        }
+        if (item instanceof com.director.timeline.model.TimelineMarker marker) {
+            return markers.contains(marker);
+        }
+        if (item instanceof com.director.timeline.model.clip.ClipKeyframe clipKf) {
+            for (TimelineTrack t : tracks) {
+                if (t == null) continue;
+                for (TimelineClip c : t.getClips()) {
+                    if (c != null && c.getClipKeyframes().contains(clipKf)) {
+                        return true;
+                    }
+                }
+            }
+            return false;
+        }
+        if (item instanceof com.director.timeline.model.entity.EntityClip entityClip) {
+            for (TimelineTrack t : tracks) {
+                if (t == null) continue;
+                for (TimelineClip c : t.getClips()) {
+                    if (c instanceof com.director.timeline.model.entity.EntityTimelineClip etc
+                            && etc.getEntityClip() == entityClip) {
+                        return true;
+                    }
+                }
+            }
+            return false;
+        }
+        if (item instanceof TimelineSelectable selectable) {
+            for (TimelineTrack t : tracks) {
+                if (t == null) continue;
+                if (t.getAutomationKeyframes().contains(selectable)) {
+                    return true;
+                }
+                if (selectable instanceof com.director.timeline.model.camera.CameraKeyframe camKf
+                        && t.findCustomPathClipForKeyframe(camKf) != null) {
+                    return true;
+                }
+            }
+            return false;
+        }
+        return true;
+    }
+
+    /**
+     * Removes any detached tracks, clips, path clips, keyframes, or markers from {@code selectedItems}
+     * and clears {@code lastClickedItem} if detached. Preserves all still-attached selections.
+     *
+     * @return {@code true} if at least one detached item was pruned
+     */
+    public boolean pruneDetachedSelection() {
+        boolean changed = selectedItems.removeIf(item -> !containsSelectable(item));
+        if (lastClickedItem != null && !containsSelectable(lastClickedItem)) {
+            lastClickedItem = null;
+            changed = true;
+        }
+        return changed;
     }
     
     public TimelineTrack getTrackAt(int index) {

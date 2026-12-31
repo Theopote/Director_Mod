@@ -47,6 +47,8 @@ public class AudioTimelineClipPropertyAdapter implements IPropertyAdapter<AudioT
     private float dragLengthDraft = Float.NaN;
     private float syncOffsetDragOrigin = Float.NaN;
     private String syncOffsetDragKey = null;
+    private TimelineClip syncOffsetDragContainerClip = null;
+    private Map<String, Object> syncOffsetDragParams = null;
 
     @Override
     public boolean renderProperties(AudioTimelineClip clip) {
@@ -72,6 +74,9 @@ public class AudioTimelineClipPropertyAdapter implements IPropertyAdapter<AudioT
         boolean scrubbing = model != null && model.isScrubbing();
         boolean exporting = VideoExportManager.getInstance().isExporting();
         boolean locked = trackLocked || playing || scrubbing || exporting;
+        if (locked) {
+            revertPendingSyncOffsetDrag();
+        }
 
         boolean modified = false;
 
@@ -222,6 +227,8 @@ public class AudioTimelineClipPropertyAdapter implements IPropertyAdapter<AudioT
                                 if (!Float.isFinite(syncOffsetDragOrigin) || !offsetKey.equals(syncOffsetDragKey)) {
                                     syncOffsetDragOrigin = offset;
                                     syncOffsetDragKey = offsetKey;
+                                    syncOffsetDragContainerClip = containerClip;
+                                    syncOffsetDragParams = params;
                                 }
                                 params.put(offsetKey, offArr[0]);
                             }
@@ -229,8 +236,7 @@ public class AudioTimelineClipPropertyAdapter implements IPropertyAdapter<AudioT
                                 if (Float.isFinite(syncOffsetDragOrigin) && offsetKey.equals(syncOffsetDragKey)) {
                                     float from = syncOffsetDragOrigin;
                                     float to = offArr[0];
-                                    syncOffsetDragOrigin = Float.NaN;
-                                    syncOffsetDragKey = null;
+                                    clearSyncOffsetDragState();
                                     if (Math.abs(to - from) > 1e-5f) {
                                         commitSyncParamChange(model, audioService, containerClip, params,
                                                 offsetKey, from, to, "修改放置音效偏移");
@@ -240,8 +246,7 @@ public class AudioTimelineClipPropertyAdapter implements IPropertyAdapter<AudioT
                                     modified = true;
                                 }
                             } else if (!ImGui.isItemActive() && offsetKey.equals(syncOffsetDragKey)) {
-                                syncOffsetDragOrigin = Float.NaN;
-                                syncOffsetDragKey = null;
+                                revertPendingSyncOffsetDrag();
                             }
                             if (ImGui.isItemHovered()) {
                                 ImGui.setTooltip("对所有自动“放置音效”整体做时间偏移（正值=更晚，负值=更早）。");
@@ -285,6 +290,8 @@ public class AudioTimelineClipPropertyAdapter implements IPropertyAdapter<AudioT
                                 if (!Float.isFinite(syncOffsetDragOrigin) || !offsetKey.equals(syncOffsetDragKey)) {
                                     syncOffsetDragOrigin = offset;
                                     syncOffsetDragKey = offsetKey;
+                                    syncOffsetDragContainerClip = containerClip;
+                                    syncOffsetDragParams = params;
                                 }
                                 params.put(offsetKey, offArr[0]);
                             }
@@ -292,8 +299,7 @@ public class AudioTimelineClipPropertyAdapter implements IPropertyAdapter<AudioT
                                 if (Float.isFinite(syncOffsetDragOrigin) && offsetKey.equals(syncOffsetDragKey)) {
                                     float from = syncOffsetDragOrigin;
                                     float to = offArr[0];
-                                    syncOffsetDragOrigin = Float.NaN;
-                                    syncOffsetDragKey = null;
+                                    clearSyncOffsetDragState();
                                     if (Math.abs(to - from) > 1e-5f) {
                                         commitSyncParamChange(model, audioService, containerClip, params,
                                                 offsetKey, from, to, "修改破坏音效偏移");
@@ -303,8 +309,7 @@ public class AudioTimelineClipPropertyAdapter implements IPropertyAdapter<AudioT
                                     modified = true;
                                 }
                             } else if (!ImGui.isItemActive() && offsetKey.equals(syncOffsetDragKey)) {
-                                syncOffsetDragOrigin = Float.NaN;
-                                syncOffsetDragKey = null;
+                                revertPendingSyncOffsetDrag();
                             }
                             if (ImGui.isItemHovered()) {
                                 ImGui.setTooltip("对所有自动“破坏音效”整体做时间偏移（正值=更晚，负值=更早）。");
@@ -398,11 +403,27 @@ public class AudioTimelineClipPropertyAdapter implements IPropertyAdapter<AudioT
     }
 
     private void resetTransientState(AudioTimelineClip next) {
+        revertPendingSyncOffsetDrag();
         editingClip = next;
         dragStartDraft = Float.NaN;
         dragLengthDraft = Float.NaN;
+    }
+
+    private void clearSyncOffsetDragState() {
         syncOffsetDragOrigin = Float.NaN;
         syncOffsetDragKey = null;
+        syncOffsetDragContainerClip = null;
+        syncOffsetDragParams = null;
+    }
+
+    private void revertPendingSyncOffsetDrag() {
+        if (Float.isFinite(syncOffsetDragOrigin) && syncOffsetDragKey != null && syncOffsetDragParams != null) {
+            syncOffsetDragParams.put(syncOffsetDragKey, syncOffsetDragOrigin);
+            if (syncOffsetDragContainerClip != null) {
+                TimelineAudioService.getInstance().refreshAutoSoundEventsIfNeeded(syncOffsetDragContainerClip);
+            }
+        }
+        clearSyncOffsetDragState();
     }
 
     private static void commitSyncParamChange(

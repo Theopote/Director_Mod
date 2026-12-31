@@ -56,20 +56,39 @@ public final class CameraKeyframePropertyAdapter implements IPropertyAdapter<Cam
     private CameraKeyframe undoTarget;
     private CameraKeyframe undoBeforeSnapshot;
 
+    private void revertPendingDragIfNeeded() {
+        if (undoTarget != null && undoBeforeSnapshot != null) {
+            undoTarget.copyFrom(undoBeforeSnapshot);
+        }
+        undoBeforeSnapshot = null;
+    }
+
     @Override
     public boolean renderProperties(CameraKeyframe kf) {
         if (kf == null) {
+            revertPendingDragIfNeeded();
+            undoTarget = null;
             UITheme.label(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Keyframe.NO_SELECTION),
                     UITheme.DarkTheme.TEXT_DISABLED);
             return false;
         }
 
         if (undoTarget != kf) {
+            revertPendingDragIfNeeded();
             undoTarget = kf;
-            undoBeforeSnapshot = null;
         }
         TimelineTrack ownerTrack = CameraInspectorSupport.findOwnerTrack(kf);
+        if (ownerTrack == null) {
+            revertPendingDragIfNeeded();
+            undoTarget = null;
+            UITheme.label(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Keyframe.NO_SELECTION),
+                    UITheme.DarkTheme.TEXT_DISABLED);
+            return false;
+        }
         boolean disabled = CameraInspectorSupport.isEditingDisabled(ownerTrack);
+        if (disabled) {
+            revertPendingDragIfNeeded();
+        }
         CameraKeyframe frameBefore = kf.copy();
 
         AtomicBoolean changed = new AtomicBoolean(false);

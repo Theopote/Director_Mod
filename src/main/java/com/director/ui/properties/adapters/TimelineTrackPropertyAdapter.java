@@ -80,6 +80,20 @@ public class TimelineTrackPropertyAdapter implements IPropertyAdapter<Object> {
             return false;
         }
         
+        var model = com.director.core.DirectorServices.get().containerTimeline().getTimelineModel();
+        if (model != null && track instanceof com.director.timeline.model.TimelineTrack tt
+                && !model.getAllTracks().contains(tt)) {
+            UITheme.spacingLarge();
+            UITheme.label(TimelinePropertyAdapterI18n.tr(DirectorLang.Properties.AdapterTimelineTrack.NULL_TRACK),
+                    UITheme.DarkTheme.TEXT_DISABLED);
+            return false;
+        }
+
+        boolean trackLocked = PropertyReflection.getBoolean(track, "locked", "isLocked", false);
+        boolean playbackLocked = model != null && (model.isPlaying() || model.isScrubbing());
+        boolean exporting = com.director.export.video.VideoExportManager.getInstance().isExporting();
+        boolean readOnly = trackLocked || playbackLocked || exporting;
+
         // 使用数组包装以支持 lambda 修改
         final boolean[] modifiedRef = {false};
         
@@ -87,6 +101,7 @@ public class TimelineTrackPropertyAdapter implements IPropertyAdapter<Object> {
         UITheme.title(Icons.FILM + " "
                 + TimelinePropertyAdapterI18n.tr(DirectorLang.Properties.AdapterTimelineTrack.TITLE));
         
+        ImGui.beginDisabled(readOnly);
         try {
             // ========== 基本信息 ==========
             if (Card.begin("timeline_track.section_basic", TimelinePropertyAdapterI18n.tr(DirectorLang.Properties.AdapterTimelineTrack.SECTION_BASIC))) {
@@ -429,6 +444,8 @@ public class TimelineTrackPropertyAdapter implements IPropertyAdapter<Object> {
             LOGGER.error("[TimelineTrackPropertyAdapter] 渲染轨道属性时出错", e);
             UITheme.label(TimelinePropertyAdapterI18n.tr(DirectorLang.Properties.AdapterTimelineCommon.RENDER_ERROR, e.getMessage()),
                     UITheme.DarkTheme.TEXT_DISABLED);
+        } finally {
+            ImGui.endDisabled();
         }
         
         return modifiedRef[0];

@@ -70,6 +70,11 @@ public class DeleteClipCommand extends BaseTimelineCommand {
         if (ownerTrack == null && model != null) {
             ownerTrack = model.findTrackForClip(clip);
         }
+        if (ownerTrack != null && ownerTrack.isLocked()) {
+            LOGGER.warn("[Timeline] 删除片段被拒绝：轨道已锁定 ({})", ownerTrack.getName());
+            setResult(TimelineCommand.Result.REJECTED);
+            return;
+        }
         removedIndex = clipList.indexOf(clip);
         if (removedIndex >= 0) {
             // 记录容器ID（删除前）

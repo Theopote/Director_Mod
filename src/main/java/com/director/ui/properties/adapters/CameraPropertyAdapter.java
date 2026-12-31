@@ -35,11 +35,16 @@ public class CameraPropertyAdapter implements IPropertyAdapter<Object> {
             return false;
         }
 
+        var model = com.director.core.DirectorServices.get().containerTimeline().getTimelineModel();
+        boolean readOnly = com.director.export.video.VideoExportManager.getInstance().isExporting()
+                || (model != null && (model.isPlaying() || model.isScrubbing()));
+
         final boolean[] modifiedRef = {false};
 
         UITheme.title(Icons.CAMERA + " "
                 + CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Object.TITLE));
 
+        ImGui.beginDisabled(readOnly);
         try {
             if (Card.begin("camera.section_transform", CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterCamera.Object.SECTION_TRANSFORM))) {
                 Object position = PropertyReflection.readProperty(camera, "position", "getPosition");
@@ -299,6 +304,8 @@ public class CameraPropertyAdapter implements IPropertyAdapter<Object> {
             LOGGER.error("[CameraPropertyAdapter] 渲染相机属性时出错", e);
             UITheme.label(CameraPropertyAdapterI18n.tr(DirectorLang.Properties.AdapterTimelineCommon.RENDER_ERROR, e.getMessage()),
                     UITheme.DarkTheme.TEXT_DISABLED);
+        } finally {
+            ImGui.endDisabled();
         }
 
         return modifiedRef[0];
