@@ -9,6 +9,11 @@ record SoloTemplate(ActorPerformance.Recipe recipe,float speed) {
     }
     String encode() {
         if (recipe.customSteps()!=null) return new SequenceTemplate(recipe,speed).encode();
+        if (recipe.clock()!=null) {
+            var explicit=new ActorPerformance.Recipe(recipe.preset(),recipe.amplitude(),recipe.repeats(),
+                    recipe.mirror(),recipe.seed(),recipe.fadeIn(),recipe.fadeOut(),recipe.sequence(),recipe.clock());
+            return new SequenceTemplate(explicit,speed).encode();
+        }
         return String.join("|","director:solo:1",recipe.preset().name(),""+speed,""+recipe.amplitude(),
                 ""+recipe.repeats(),recipe.mirror()?"1":"0",""+recipe.seed(),""+recipe.fadeIn(),""+recipe.fadeOut());
     }

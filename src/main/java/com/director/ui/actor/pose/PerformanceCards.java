@@ -181,7 +181,7 @@ final class PerformanceCards {
                     previous=choice.get();
                 }
             } finally { ImGui.endChild(); }
-            ImGui.textWrapped(names[choice.get()]);
+            if (choice.get()>=0) ImGui.textWrapped(names[choice.get()]);
             return initial!=choice.get();
         } finally { ImGui.popID(); }
     }

@@ -169,6 +169,34 @@ class TemplateCatalogTest {
         assertNull(new EnsembleTemplate(List.of(roles.getFirst(),reduced)).roles().getLast().recipe().clock());
     }
 
+    @Test void soloEditingPreservesClockUntilStepOrFadeChanges() {
+        var loaded=cast("curtain").get(1).recipe();
+        var draft=loaded.withClock(null);
+        assertEquals(loaded,SoloSequenceEditor.restoreTiming(draft,loaded));
+        var changed=new com.director.actor.animation.ActorPerformance.Recipe(draft.preset(),.8f,
+                draft.repeats(),true,42,draft.fadeIn(),draft.fadeOut(),draft.customSteps());
+        assertEquals(loaded.clock(),SoloSequenceEditor.restoreTiming(changed,loaded).clock());
+        var shifted=new com.director.actor.animation.ActorPerformance.Recipe(draft.preset(),1,1,false,0,
+                draft.fadeIn()+.1f,draft.fadeOut(),draft.customSteps());
+        assertNull(SoloSequenceEditor.restoreTiming(shifted,loaded).clock());
+        var reordered=new com.director.actor.animation.ActorPerformance.Recipe(draft.preset(),1,1,false,0,
+                draft.fadeIn(),draft.fadeOut(),draft.customSteps().subList(1,3));
+        assertNull(SoloSequenceEditor.restoreTiming(reordered,loaded).clock());
+        assertEquals(loaded,SoloSequenceEditor.restoreTiming(draft,loaded));
+    }
+
+    @Test void soloExportKeepsTimingOnPresetWithoutExplicitSteps() {
+        var original=cast("curtain").get(1).recipe();
+        var preset=new com.director.actor.animation.ActorPerformance.Recipe(
+                original.preset(),1,1,false,0,.1f,.1f).withClock(original.clock());
+        var code=new SoloTemplate(preset,1.25f).encode();
+        var decoded=SoloTemplate.decode(new PerformanceTemplate("Timed",code));
+        assertEquals(preset.clock(),decoded.recipe().clock());
+        assertEquals(preset.sequence(),decoded.recipe().sequence());
+        assertEquals(preset.duration(),decoded.recipe().duration(),.001f);
+        assertEquals(1.25f,decoded.speed());
+    }
+
     @Test void featuredBreathsRemainEditableAndSubtle() {
         var breath=cast("curtain").getFirst().recipe().sequence().get(1);
         assertEquals("breathe",breath.motion());

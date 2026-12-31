@@ -56,7 +56,7 @@ final class SoloSequenceEditor {
         }
         var gizmo=GizmoManager.get();
         var pivot=gizmo.isVisible() && !gizmo.isDraggingHandle()?gizmo.getPivot():null;
-        ImGui.sameLine();
+        besideIfFits("pivot");
         if (button("pivot",pivot==null)) steps.set(current,atPoint(step,pivot));
     }
     private int current;
@@ -89,6 +89,20 @@ final class SoloSequenceEditor {
         }
         reveal=true;
         history.record(before,steps,false);
+    }
+
+    ActorPerformance preset(ActorPerformance fallback) { return active?source:fallback; }
+
+    static ActorPerformance.Recipe restoreTiming(ActorPerformance.Recipe draft,ActorPerformance.Recipe loaded) {
+        if (loaded==null || loaded.clock()==null || draft.preset()!=loaded.preset()
+                || draft.fadeIn()!=loaded.fadeIn() || !java.util.Objects.equals(draft.customSteps(),loaded.customSteps()))
+            return draft;
+        return draft.withClock(loaded.clock());
+    }
+
+    SequenceStrip.Range previewRange(ActorPerformance.Recipe recipe) {
+        var raw=previewRange(recipe.fadeIn());
+        return raw==null?null:new SequenceStrip.Range(recipe.mapped(raw.start()),recipe.mapped(raw.end()));
     }
 
     boolean active() { return active; }
@@ -127,6 +141,7 @@ final class SoloSequenceEditor {
             if (ImGui.button(text(steps.isEmpty()?"start":"replace"),-1,0))
                 load(preset,preset.defaultSteps(),text("title"));
         } else if (ImGui.smallButton(text("back"))) {
+            cancelPick();
             active=false;
         }
         if (!active) return preset;
@@ -134,7 +149,7 @@ final class SoloSequenceEditor {
         ImGui.inputTextWithHint("##sequenceName",text("title"),title);
         ImGui.textWrapped(text("hint"));
         boolean undo=button("undo",!history.canUndo());
-        ImGui.sameLine();
+        besideIfFits("redo");
         boolean redo=button("redo",!history.canRedo());
         if (undo || redo) {
             var state=history.restore(new SequenceHistory.State(steps,current),undo);
@@ -207,14 +222,14 @@ final class SoloSequenceEditor {
         }
         boolean full=steps.size()>=ActorPerformance.MAX_STEPS;
         if (button("add",full)) steps.add(++current,new Step("nod"));
-        ImGui.sameLine();
+        besideIfFits("wait");
         if (button("wait",full)) steps.add(++current,Step.pause(1,.2f));
-        ImGui.sameLine();
+        besideIfFits("copy");
         if (button("copy",full)) {
             steps.add(current+1,steps.get(current));
             current++;
         }
-        ImGui.sameLine();
+        besideIfFits("delete");
         boolean lastAction=!steps.get(current).waiting() && steps.stream().filter(s->!s.waiting()).count()==1;
         if (button("delete",lastAction)) {
             steps.remove(current);
@@ -222,7 +237,7 @@ final class SoloSequenceEditor {
         }
         if (button("move",full))
             steps.add(++current,Step.move(new ActorPerformance.Destination(true,0,0,2,true),1,.2f));
-        ImGui.sameLine();
+        besideIfFits("project");
         if (button("project",full)) {
             issue="";
             ImGui.openPopup("##sequenceAssets");
@@ -248,13 +263,12 @@ final class SoloSequenceEditor {
             Collections.swap(steps,current,current-1);
             current--;
         }
-        ImGui.sameLine();
+        besideIfFits("down");
         if (button("down",current==steps.size()-1)) {
             Collections.swap(steps,current,current+1);
             current++;
         }
-        ImGui.sameLine();
-        ImGui.textDisabled((current+1)+" / "+steps.size());
+        ImGui.textDisabled((current+1)+" / "+steps.size()+" · "+stepName.apply(current));
         if (previous!=current) reveal=true;
         var old=steps.get(current);
         float transition=current+1==steps.size()?old.transition():
@@ -308,6 +322,12 @@ final class SoloSequenceEditor {
         ImGui.sliderFloat(text(key),v,min,max,format,ImGuiSliderFlags.AlwaysClamp);
         sliding|=ImGui.isItemActive();
         return Float.isFinite(v[0])?Math.clamp(v[0],min,max):value;
+    }
+
+    private static void besideIfFits(String key) {
+        float needed=ImGui.calcTextSize(text(key)).x+2*ImGui.getStyle().getFramePadding().x;
+        float remaining=ImGui.getContentRegionAvailX()-(ImGui.getItemRectMaxX()-ImGui.getCursorScreenPosX());
+        if (remaining>=needed+ImGui.getStyle().getItemSpacing().x) ImGui.sameLine();
     }
 
     private static boolean button(String key,boolean disabled) {
