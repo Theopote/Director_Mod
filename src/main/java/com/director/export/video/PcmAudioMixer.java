@@ -6,6 +6,9 @@ final class PcmAudioMixer {
 
     static void mix(float[] output, int frames, int channels, int sampleRate, long blockStart,
             float[] source, int sourceChannels, int sourceRate, long soundStart, float gain, float pitch) {
+        if (output == null || frames <= 0 || channels <= 0 || sampleRate <= 0
+                || source == null || sourceChannels <= 0 || sourceRate <= 0
+                || !Float.isFinite(gain) || gain <= 0f || !Float.isFinite(pitch) || pitch <= 0f) return;
         int sourceFrames = source.length / sourceChannels;
         double step = (double) pitch * sourceRate / sampleRate;
         if (step <= 0 || sourceFrames == 0) return;

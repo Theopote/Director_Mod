@@ -30,7 +30,10 @@ final class ScheduledAudioMixer {
             checkCanceled.run();
             Event event = events.get(next++);
             Sound sound = event.loader().load();
-            if (sound == null || sound.samples().length == 0 || sound.gain() <= 0) continue;
+            if (sound == null || sound.samples() == null || sound.samples().length == 0
+                    || sound.channels() <= 0 || sound.sampleRate() <= 0
+                    || !Float.isFinite(sound.gain()) || sound.gain() <= 0f
+                    || !Float.isFinite(sound.pitch()) || sound.pitch() <= 0f) continue;
             double step = (double) sound.pitch() * sound.sampleRate() / sampleRate;
             long duration = (long) Math.ceil((sound.samples().length / sound.channels()) / step);
             long end = Math.addExact(event.startFrame(), duration);

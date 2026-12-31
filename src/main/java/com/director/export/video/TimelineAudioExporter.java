@@ -28,7 +28,11 @@ import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
  * 时间线音频导出器（WAV）
@@ -40,6 +44,7 @@ import java.util.List;
  */
 public final class TimelineAudioExporter implements AudioExporter {
 
+    private static final Logger LOGGER = LoggerFactory.getLogger(TimelineAudioExporter.class);
     private static final int MAX_SOUND_EVENT_DEPTH = 6;
     private static final int BLOCK_FRAMES = 8192;
     private final Runnable checkCanceled;
@@ -183,6 +188,10 @@ public final class TimelineAudioExporter implements AudioExporter {
                 lastPercent = percent;
             }
         }
+        int missingSounds = resolver.getMissingSoundCount();
+        if (missingSounds > 0) {
+            LOGGER.warn("[TimelineAudioExporter] 本次音频导出共有 {} 个音频素材缺失或无法解码（已按静音跳过）", missingSounds);
+        }
     }
 
     private static float clamp01(float v) {
@@ -193,7 +202,7 @@ public final class TimelineAudioExporter implements AudioExporter {
         return Math.clamp(v, -1f, 1f);
     }
 
-    private static final class EventClip {
+    static final class EventClip {
         final float timeSec;
         final float volume;
         final float pitch;
@@ -212,7 +221,10 @@ public final class TimelineAudioExporter implements AudioExporter {
     }
 
     private List<EventClip> collectEventClips(float startTimeSec, float endTimeSec) {
-        TimelineModel model = DirectorServices.get().containerTimeline().getTimelineModel();
+        return collectEventClips(DirectorServices.get().containerTimeline().getTimelineModel(), startTimeSec, endTimeSec);
+    }
+
+    static List<EventClip> collectEventClips(TimelineModel model, float startTimeSec, float endTimeSec) {
         if (model == null) {
             return List.of();
         }
@@ -279,10 +291,22 @@ public final class TimelineAudioExporter implements AudioExporter {
     private static final class SoundResolver {
         private final AudioDecodeCache<Identifier, DecodedSound> cache =
                 new AudioDecodeCache<>(64L * 1024 * 1024, sound -> (long) sound.samples.length * Float.BYTES);
+        private final Set<String> warnedSoundIds = new HashSet<>();
         private final Runnable checkCanceled;
 
         SoundResolver(Runnable checkCanceled) {
             this.checkCanceled = checkCanceled;
+        }
+
+        int getMissingSoundCount() {
+            return warnedSoundIds.size();
+        }
+
+        private void warnMissingOnce(String soundId, String reason) {
+            String key = soundId != null ? soundId : "<null>";
+            if (warnedSoundIds.add(key)) {
+                LOGGER.warn("[TimelineAudioExporter] 音频素材缺失或无法解码，已跳过: soundId={} ({})", key, reason);
+            }
         }
 
         ResolvedSound resolveAndDecode(String soundId, float eventTimeSec) {
@@ -298,6 +322,7 @@ public final class TimelineAudioExporter implements AudioExporter {
 
             Identifier eventId = Identifier.tryParse(soundId);
             if (eventId == null) {
+                warnMissingOnce(soundId, "invalid sound identifier");
                 return null;
             }
 
@@ -305,17 +330,19 @@ public final class TimelineAudioExporter implements AudioExporter {
             Random random = Random.create(seed);
             Sound sound = resolveSound(soundManager, eventId, random, 0);
             if (sound == null) {
+                warnMissingOnce(soundId, "sound event not registered or empty");
                 return null;
             }
 
             Identifier soundFile = sound.getLocation();
             if (soundFile == null) {
+                warnMissingOnce(soundId, "sound resource location missing");
                 return null;
             }
 
             DecodedSound decoded = cache.get(soundFile);
             if (decoded == null) {
-                decoded = decodeSound(resourceManager, sound);
+                decoded = decodeSound(resourceManager, sound, soundId);
                 if (decoded != null) cache.put(soundFile, decoded);
             }
             if (decoded == null) {
@@ -349,9 +376,10 @@ public final class TimelineAudioExporter implements AudioExporter {
             return sound;
         }
 
-        private DecodedSound decodeSound(ResourceFactory resourceFactory, Sound sound) {
+        private DecodedSound decodeSound(ResourceFactory resourceFactory, Sound sound, String soundId) {
             Identifier location = sound.getLocation();
             if (location == null) {
+                warnMissingOnce(soundId, "sound resource location missing");
                 return null;
             }
 
@@ -369,7 +397,8 @@ public final class TimelineAudioExporter implements AudioExporter {
                 return new DecodedSound(samples.toFloatArray(), channels, sampleRate);
             } catch (java.util.concurrent.CancellationException canceled) {
                 throw canceled;
-            } catch (Exception ignored) {
+            } catch (Exception ex) {
+                warnMissingOnce(soundId, ex.getClass().getSimpleName() + ": " + ex.getMessage());
                 return null;
             }
         }
