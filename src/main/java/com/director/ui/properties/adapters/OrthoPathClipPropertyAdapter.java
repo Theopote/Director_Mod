@@ -49,11 +49,7 @@ import java.util.UUID;
 public final class OrthoPathClipPropertyAdapter implements IPropertyAdapter<OrthoPathClip> {
 
     private static final DateTimeFormatter FILE_TS = DateTimeFormatter.ofPattern("yyyyMMdd_HHmmss");
-    private static final int[][] EXPORT_RESOLUTIONS = {
-            { 1920, 1080 },
-            { 2560, 1440 },
-            { 3840, 2160 }
-    };
+    private static final int[] EXPORT_SHORT_EDGES = { 1080, 1440, 2160 };
 
     private final ImInt modeIdx = new ImInt(0);
     private final ImInt themeIdx = new ImInt(0);
@@ -94,6 +90,7 @@ public final class OrthoPathClipPropertyAdapter implements IPropertyAdapter<Orth
 
         TimelineModel model = DirectorServices.get().containerTimeline().getTimelineModel();
         TimelineTrack ownerTrack = model != null ? findOwnerTrack(model, clip) : null;
+        float trackAspect = resolveTrackAspect(ownerTrack);
         boolean trackLocked = ownerTrack != null && ownerTrack.isLocked();
         boolean playing = model != null && model.isPlaying();
         boolean scrubbing = model != null && model.isScrubbing();
@@ -251,7 +248,7 @@ public final class OrthoPathClipPropertyAdapter implements IPropertyAdapter<Orth
                         if (bounds != null) {
                             OrthoPathClip before = clip.copy();
                             clip.setAlignedContainerId(selectedContainer.getId());
-                            clip.fitToBox(bounds, 16.0f / 9.0f);
+                            clip.fitToBox(bounds, trackAspect);
                             syncActiveKeyframeIfAnimated(clip, playhead);
                             commitSnapshot(model, clip, before, "Align Ortho View to Container");
                             modified = true;
@@ -269,7 +266,7 @@ public final class OrthoPathClipPropertyAdapter implements IPropertyAdapter<Orth
                         Box bounds = computeBlockBounds(selectionBlocks);
                         if (bounds != null) {
                             OrthoPathClip before = clip.copy();
-                            clip.fitToBox(bounds, 16.0f / 9.0f);
+                            clip.fitToBox(bounds, trackAspect);
                             syncActiveKeyframeIfAnimated(clip, playhead);
                             commitSnapshot(model, clip, before, "Align Ortho View to Selection");
                             modified = true;
@@ -623,12 +620,20 @@ public final class OrthoPathClipPropertyAdapter implements IPropertyAdapter<Orth
                 }
 
                 ImGui.separator();
-                String[] resLabels = { "1920 x 1080 (1080p)", "2560 x 1440 (1440p)", "3840 x 2160 (4K)" };
+                int[] dim1080 = BlueprintOverlayLayout.computeExportDimensions(trackAspect, EXPORT_SHORT_EDGES[0]);
+                int[] dim1440 = BlueprintOverlayLayout.computeExportDimensions(trackAspect, EXPORT_SHORT_EDGES[1]);
+                int[] dim2160 = BlueprintOverlayLayout.computeExportDimensions(trackAspect, EXPORT_SHORT_EDGES[2]);
+                String[] resLabels = {
+                        dim1080[0] + " x " + dim1080[1] + " (1080)",
+                        dim1440[0] + " x " + dim1440[1] + " (1440)",
+                        dim2160[0] + " x " + dim2160[1] + " (4K)"
+                };
                 PropertyRow.field(tr("gui.director.camera.ortho.export_resolution"));
                 ImGui.combo("##bpExportRes", exportResIdx, resLabels);
                 if (ImGui.button(tr("gui.director.camera.ortho.export_png"), -1f, UITheme.Spacing.BUTTON_HEIGHT)) {
-                    int idx = Math.clamp(exportResIdx.get(), 0, EXPORT_RESOLUTIONS.length - 1);
-                    exportBlueprintPng(model, clip, EXPORT_RESOLUTIONS[idx][0], EXPORT_RESOLUTIONS[idx][1]);
+                    int idx = Math.clamp(exportResIdx.get(), 0, EXPORT_SHORT_EDGES.length - 1);
+                    int[] dims = BlueprintOverlayLayout.computeExportDimensions(trackAspect, EXPORT_SHORT_EDGES[idx]);
+                    exportBlueprintPng(model, clip, dims[0], dims[1]);
                 }
             } finally {
                 ImGui.endDisabled();
@@ -755,6 +760,16 @@ public final class OrthoPathClipPropertyAdapter implements IPropertyAdapter<Orth
                         : tr("gui.director.camera.ortho.export_failed") + ": " + (errorMessage != null ? errorMessage : ""));
             }
         });
+    }
+
+    private static float resolveTrackAspect(TimelineTrack ownerTrack) {
+        if (ownerTrack != null && ownerTrack.getCameraViewportProfile() != null) {
+            float aspect = ownerTrack.getCameraViewportProfile().getAspectRatio();
+            if (Float.isFinite(aspect) && aspect > 1e-4f) {
+                return aspect;
+            }
+        }
+        return 16.0f / 9.0f;
     }
 
     private static TimelineTrack findOwnerTrack(TimelineModel model, OrthoPathClip clip) {

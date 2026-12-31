@@ -43,6 +43,36 @@ public final class BlueprintOverlayLayout {
     private BlueprintOverlayLayout() {}
 
     /**
+     * 按摄像机画幅比与清晰度短边像素（1080 / 1440 / 2160）计算偶数对齐的图纸导出宽高。
+     * 横屏/正方形以短边为高度，竖屏（aspect < 1）以短边为宽度，且自动限制在 [16, 8192] 内。
+     */
+    public static int[] computeExportDimensions(float aspectRatio, int shortEdgePx) {
+        float safeAspect = CameraProjectionMath.sanitizeAspect(aspectRatio);
+        int base = Math.clamp(shortEdgePx, 64, 4320);
+        int w;
+        int h;
+        if (safeAspect >= 1.0f) {
+            h = base;
+            w = Math.round(h * safeAspect);
+        } else {
+            w = base;
+            h = Math.round(w / safeAspect);
+        }
+        // 等比钳制到最大 8192 边长，并保证宽高均为偶数
+        int maxDim = Math.max(w, h);
+        if (maxDim > 8192) {
+            double scale = 8192.0 / maxDim;
+            w = (int) Math.round(w * scale);
+            h = (int) Math.round(h * scale);
+        }
+        w = Math.max(16, (w + 1) & ~1);
+        h = Math.max(16, (h + 1) & ~1);
+        if (w > 8192) w = 8192;
+        if (h > 8192) h = 8192;
+        return new int[] { w, h };
+    }
+
+    /**
      * 计算指定画布尺寸与正交视口参数下的图纸布局。
      */
     public static Layout compute(

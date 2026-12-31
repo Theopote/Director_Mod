@@ -142,10 +142,26 @@ public final class CameraHudOverlayRenderer {
             return;
         }
 
+        int vpX = 0;
+        int vpY = 0;
+        int vpW = screenW;
+        int vpH = screenH;
+        CameraViewportProfile profile = activeCameraTrack.getCameraViewportProfile();
+        if (profile != null) {
+            float targetAspect = profile.getAspectRatio();
+            ViewportMath.ViewportRects viewport = profile.getPreviewScalePolicy() == CameraViewportProfile.PreviewScalePolicy.FIT
+                    ? ViewportMath.computeFit(0, 0, screenW, screenH, targetAspect)
+                    : ViewportMath.computeFill(0, 0, screenW, screenH, targetAspect);
+            vpX = Math.max(0, Math.round(viewport.innerX));
+            vpY = Math.max(0, Math.round(viewport.innerY));
+            vpW = Math.max(64, Math.min(screenW - vpX, Math.round(viewport.innerW)));
+            vpH = Math.max(64, Math.min(screenH - vpY, Math.round(viewport.innerH)));
+        }
+
         com.director.timeline.model.camera.path.OrthoPathClip.SampledState state = activeOrtho.sampleState(t);
         com.director.client.camera.BlueprintOverlayLayout.Layout layout =
                 com.director.client.camera.BlueprintOverlayLayout.compute(
-                        screenW, screenH,
+                        vpW, vpH,
                         state.orthoHalfHeight(),
                         state.yaw(),
                         activeOrtho.getViewPreset(),
@@ -163,31 +179,35 @@ public final class CameraHudOverlayRenderer {
         if (layout.showBorder()) {
             var o = layout.outerBorder();
             var in = layout.innerBorder();
-            drawRectOutline(context, o.x(), o.y(), o.right(), o.bottom(), lineColor, 2);
-            drawRectOutline(context, in.x(), in.y(), in.right(), in.bottom(), lineColor, 1);
+            drawRectOutline(context, vpX + o.x(), vpY + o.y(), vpX + o.right(), vpY + o.bottom(), lineColor, 2);
+            drawRectOutline(context, vpX + in.x(), vpY + in.y(), vpX + in.right(), vpY + in.bottom(), lineColor, 1);
         }
 
         if (layout.showScaleBar()) {
             var sb = layout.scaleBarRect();
+            int sbx = vpX + sb.x();
+            int sby = vpY + sb.y();
+            int sbr = vpX + sb.right();
+            int sbb = vpY + sb.bottom();
             int pad = 4;
-            context.fill(sb.x() - pad, sb.y() - 14, sb.right() + pad, sb.bottom() + pad, panelBg);
-            drawRectOutline(context, sb.x() - pad, sb.y() - 14, sb.right() + pad, sb.bottom() + pad, lineColor, 1);
+            context.fill(sbx - pad, sby - 14, sbr + pad, sbb + pad, panelBg);
+            drawRectOutline(context, sbx - pad, sby - 14, sbr + pad, sbb + pad, lineColor, 1);
             int segs = 4;
             int segW = Math.max(2, sb.width() / segs);
             for (int i = 0; i < segs; i++) {
-                int sx = sb.x() + i * segW;
-                int ex = (i == segs - 1) ? sb.right() : sx + segW;
-                context.fill(sx, sb.y(), ex, sb.bottom(), (i % 2 == 0) ? lineColor : panelBg);
+                int sx = sbx + i * segW;
+                int ex = (i == segs - 1) ? sbr : sx + segW;
+                context.fill(sx, sby, ex, sbb, (i % 2 == 0) ? lineColor : panelBg);
             }
-            drawRectOutline(context, sb.x(), sb.y(), sb.right(), sb.bottom(), lineColor, 1);
+            drawRectOutline(context, sbx, sby, sbr, sbb, lineColor, 1);
             if (client.textRenderer != null) {
-                context.drawText(client.textRenderer, layout.scaleBlocks() + "m", sb.x(), sb.y() - 11, textColor, false);
+                context.drawText(client.textRenderer, layout.scaleBlocks() + "m", sbx, sby - 11, textColor, false);
             }
         }
 
         if (layout.showNorthArrow()) {
-            int cx = layout.northCenterX();
-            int cy = layout.northCenterY();
+            int cx = vpX + layout.northCenterX();
+            int cy = vpY + layout.northCenterY();
             int r = Math.max(10, layout.northRadius());
             context.fill(cx - r, cy - r, cx + r, cy + r, panelBg);
             drawRectOutline(context, cx - r, cy - r, cx + r, cy + r, lineColor, 1);
@@ -202,12 +222,16 @@ public final class CameraHudOverlayRenderer {
 
         if (layout.showTitleBlock()) {
             var tb = layout.titleBlockRect();
-            context.fill(tb.x(), tb.y(), tb.right(), tb.bottom(), panelBg);
-            drawRectOutline(context, tb.x(), tb.y(), tb.right(), tb.bottom(), lineColor, 1);
+            int tbx = vpX + tb.x();
+            int tby = vpY + tb.y();
+            int tbr = vpX + tb.right();
+            int tbb = vpY + tb.bottom();
+            context.fill(tbx, tby, tbr, tbb, panelBg);
+            drawRectOutline(context, tbx, tby, tbr, tbb, lineColor, 1);
             if (client.textRenderer != null) {
-                context.drawText(client.textRenderer, layout.titleText(), tb.x() + 6, tb.y() + 6, textColor, false);
-                context.drawText(client.textRenderer, layout.subtitleText(), tb.x() + 6, tb.y() + 18, lineColor, false);
-                context.drawText(client.textRenderer, layout.scaleCaption(), tb.x() + 6, tb.y() + 30, accentColor, false);
+                context.drawText(client.textRenderer, layout.titleText(), tbx + 6, tby + 6, textColor, false);
+                context.drawText(client.textRenderer, layout.subtitleText(), tbx + 6, tby + 18, lineColor, false);
+                context.drawText(client.textRenderer, layout.scaleCaption(), tbx + 6, tby + 30, accentColor, false);
             }
         }
     }
