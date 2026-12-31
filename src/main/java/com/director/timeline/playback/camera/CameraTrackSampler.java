@@ -219,7 +219,9 @@ public final class CameraTrackSampler {
      */
     /** Package-visible for export preflight / tests (DIR-032-02). */
     static boolean hasExplicitEntry(CameraPathClip clip) {
-        if (clip instanceof RecordedPathClip || clip instanceof CustomPathClip || clip instanceof com.director.timeline.model.camera.path.FollowPathClip) return true;
+        if (clip instanceof RecordedPathClip || clip instanceof CustomPathClip
+                || clip instanceof com.director.timeline.model.camera.path.FollowPathClip
+                || clip instanceof com.director.timeline.model.camera.path.OrthoPathClip) return true;
         if(clip instanceof com.director.timeline.model.camera.path.DollyPathClip value)
             return !value.isAlignStartToCurrentPosition() && value.getStartPosition()!=null && value.getDollyDirection()!=null;
         if(clip instanceof com.director.timeline.model.camera.path.CranePathClip value)
@@ -593,6 +595,24 @@ public final class CameraTrackSampler {
             }
         }
 
+        // Phase 3.0: 正交相机片段接管投影模式、视口半高、安全裁剪面与精确朝向
+        com.director.timeline.model.camera.CameraProjectionMode projectionMode =
+                com.director.timeline.model.camera.CameraProjectionMode.PERSPECTIVE;
+        float orthoHalfHeight = 0.0f;
+        if (activePathClip instanceof com.director.timeline.model.camera.path.OrthoPathClip orthoClip) {
+            projectionMode = orthoClip.getProjectionMode();
+            orthoHalfHeight = orthoClip.sampleOrthoHalfHeight(timeSeconds);
+            yaw = orthoClip.getYaw();
+            pitch = orthoClip.getPitch();
+            roll = 0.0f;
+            fov = orthoClip.effectiveFov();
+            nearPlane = orthoClip.computeNearPlane(timeSeconds);
+            farPlane = orthoClip.computeFarPlane(timeSeconds);
+            if (projectionMode == com.director.timeline.model.camera.CameraProjectionMode.TRUE_ORTHO) {
+                depthOfFieldEnabled = false;
+            }
+        }
+
         // 组合结果：位置/朝向来自 Path Clip（如果有），其他参数来自关键帧（或默认值）
         CameraSample result = new CameraSample(
                 position,
@@ -604,7 +624,9 @@ public final class CameraTrackSampler {
                 farPlane,
                 depthOfFieldEnabled,
                 focusDistance,
-                aperture);
+                aperture,
+                projectionMode,
+                orthoHalfHeight);
 
         // ⭐ 更新状态记录（用于下一帧检测"刚进入"事件）
         // ⭐ 重要：当离开 PathClip 时，需要重置 lastActivePathClip，确保下次进入时能触发 onEnter

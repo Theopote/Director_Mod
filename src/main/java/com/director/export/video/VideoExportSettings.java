@@ -36,6 +36,8 @@ public class VideoExportSettings implements Cloneable {
     public boolean exportDepth = false;
     /** Filled from the frozen project on the client thread, never edited by the dialog. */
     public transient String exportIdentity = "";
+    /** Optional architectural blueprint overlay layout for PNG still export (Phase 3.0). */
+    public transient com.director.client.camera.BlueprintOverlayLayout.Layout blueprintOverlayLayout = null;
 
     public boolean usesOffscreenRendering() { return nativeResolution || supersampling > 1f
             || format == FORMAT_PNG_SEQUENCE || transparentBackground || exportDepth; }

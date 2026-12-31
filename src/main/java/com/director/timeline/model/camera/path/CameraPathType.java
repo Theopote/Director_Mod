@@ -21,5 +21,7 @@ public enum CameraPathType {
     /** 升降路径（Crane - 垂直移动） */
     CRANE,
     FOLLOW,
-    RECORDED
+    RECORDED,
+    /** 正交投影视图（平面 / 立面 / 轴测 / 剖面，Phase 3.0） */
+    ORTHOGRAPHIC
 }

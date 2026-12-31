@@ -1,12 +1,14 @@
 package com.director.timeline.playback.camera;
 
+import com.director.timeline.model.camera.CameraProjectionMode;
 import net.minecraft.util.math.Vec3d;
 
 /**
- * 摄像机状态快照（位置/旋转/FOV/DOF等）。
+ * 摄像机状态快照（位置/旋转/FOV/DOF/正交投影等）。
  * 
  * <p>⭐ 单一摄像机系统：用于存储游戏摄像机的状态快照。
  * <p>v2.0: 扩展了 DOF/光圈等参数，方便后期渲染或导出。
+ * <p>v3.0: 扩展了 {@link CameraProjectionMode} 与 {@code orthoHalfHeight} 支持正交投影相机。
  */
 public record CameraSample(
     Vec3d position,
@@ -18,13 +20,52 @@ public record CameraSample(
     float farPlane,
     boolean depthOfFieldEnabled,
     float focusDistance,
-    float aperture
+    float aperture,
+    CameraProjectionMode projectionMode,
+    float orthoHalfHeight
 ) {
+    /** 向后兼容的 10 参数透视构造器。 */
+    public CameraSample(
+        Vec3d position,
+        float yaw,
+        float pitch,
+        float roll,
+        float fov,
+        float nearPlane,
+        float farPlane,
+        boolean depthOfFieldEnabled,
+        float focusDistance,
+        float aperture
+    ) {
+        this(position, yaw, pitch, roll, fov, nearPlane, farPlane,
+                depthOfFieldEnabled, focusDistance, aperture,
+                CameraProjectionMode.PERSPECTIVE, 0.0f);
+    }
+
+    public CameraSample {
+        if (projectionMode == null) {
+            projectionMode = CameraProjectionMode.PERSPECTIVE;
+        }
+    }
+
+    public boolean isTrueOrthographic() {
+        return projectionMode == CameraProjectionMode.TRUE_ORTHO;
+    }
+
+    public boolean hasValidOrthographic() {
+        return isTrueOrthographic() && hasValidClippingPlanes()
+                && Float.isFinite(orthoHalfHeight) && orthoHalfHeight > 0.0f;
+    }
+
     public boolean hasValidClippingPlanes() {
         return Float.isFinite(nearPlane) && Float.isFinite(farPlane) && nearPlane > 0f && farPlane > nearPlane;
     }
 
     public boolean hasValidDepthOfField() {
+        // 真正交模式下深度非线性还原公式不适用，自动跳过内置景深
+        if (isTrueOrthographic()) {
+            return false;
+        }
         return depthOfFieldEnabled && hasValidClippingPlanes()
                 && Float.isFinite(focusDistance) && focusDistance >= 0f
                 && Float.isFinite(aperture) && aperture > 0f;
@@ -40,6 +81,8 @@ public record CameraSample(
         1_000.0f,
         false,
         10.0f,
-        2.8f
+        2.8f,
+        CameraProjectionMode.PERSPECTIVE,
+        0.0f
     );
 }

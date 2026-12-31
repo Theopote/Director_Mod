@@ -640,6 +640,28 @@ public class TimelineModelPersistence {
         public Float heightDelta;
         public Vec3DTO craneStartPosition;
 
+        // OrthoPathClip 参数 (Phase 3.0)
+        public String orthoProjectionMode;
+        public String orthoViewPreset;
+        public Vec3DTO orthoTargetCenter;
+        public Float orthoYaw;
+        public Float orthoPitch;
+        public Float orthoHalfHeight;
+        public Float orthoEndHalfHeight;
+        public Float orthoFramingPadding;
+        public Float orthoTelephotoFov;
+        public Float orthoPullbackDistance;
+        public Float orthoSectionNearOffset;
+        public String orthoAlignedContainerId;
+        public Boolean blueprintEnabled;
+        public Boolean blueprintShowBorder;
+        public Boolean blueprintShowScaleBar;
+        public Boolean blueprintShowNorthArrow;
+        public Boolean blueprintShowTitleBlock;
+        public String blueprintTheme;
+        public String blueprintTitle;
+        public String blueprintSubtitle;
+
         // CustomPathClip 参数
         public List<AutomationKeyframeDTO> cameraKeyframes = new ArrayList<>();
     }
@@ -1122,6 +1144,33 @@ public class TimelineModelPersistence {
                         pathClipDTO.heightDelta = crane.getHeightDelta();
                         pathClipDTO.alignStartToCurrentPosition = crane.isAlignStartToCurrentPosition();
                         pathClipDTO.craneStartPosition = Vec3DTO.fromVec3d(crane.getStartPosition());
+                    }
+                    case com.director.timeline.model.camera.path.OrthoPathClip ortho -> {
+                        pathClipDTO.orthoProjectionMode = ortho.getProjectionMode().name();
+                        pathClipDTO.orthoViewPreset = ortho.getViewPreset().name();
+                        pathClipDTO.orthoTargetCenter = Vec3DTO.fromVec3d(ortho.getTargetCenter());
+                        pathClipDTO.orthoYaw = ortho.getYaw();
+                        pathClipDTO.orthoPitch = ortho.getPitch();
+                        pathClipDTO.orthoHalfHeight = ortho.getOrthoHalfHeight();
+                        if (ortho.hasEndOrthoHalfHeight()) {
+                            pathClipDTO.orthoEndHalfHeight = ortho.getEndOrthoHalfHeight();
+                        }
+                        pathClipDTO.orthoFramingPadding = ortho.getFramingPadding();
+                        pathClipDTO.orthoTelephotoFov = ortho.getTelephotoFov();
+                        pathClipDTO.orthoPullbackDistance = ortho.getPullbackDistance();
+                        pathClipDTO.orthoSectionNearOffset = ortho.getSectionNearOffset();
+                        if (ortho.getAlignedContainerId() != null) {
+                            pathClipDTO.orthoAlignedContainerId = ortho.getAlignedContainerId().toString();
+                        }
+                        var bp = ortho.getBlueprintConfig();
+                        pathClipDTO.blueprintEnabled = bp.isEnabled();
+                        pathClipDTO.blueprintShowBorder = bp.isShowBorder();
+                        pathClipDTO.blueprintShowScaleBar = bp.isShowScaleBar();
+                        pathClipDTO.blueprintShowNorthArrow = bp.isShowNorthArrow();
+                        pathClipDTO.blueprintShowTitleBlock = bp.isShowTitleBlock();
+                        pathClipDTO.blueprintTheme = bp.getTheme().name();
+                        pathClipDTO.blueprintTitle = bp.getCustomTitle();
+                        pathClipDTO.blueprintSubtitle = bp.getSubtitle();
                     }
                     default -> {
                         // 其他类型暂不支持序列化
@@ -1852,6 +1901,49 @@ public class TimelineModelPersistence {
                                     }
                                 }
                                 pathClip = crane;
+                            }
+                            case "ORTHOGRAPHIC" -> {
+                                var ortho = new com.director.timeline.model.camera.path.OrthoPathClip(
+                                        pathClipDTO.name != null ? pathClipDTO.name : "Ortho View",
+                                        pathClipDTO.startTime,
+                                        pathClipDTO.endTime
+                                );
+                                if (pathClipDTO.orthoProjectionMode != null) {
+                                    ParseUtils.setEnumIfValid(pathClipDTO.orthoProjectionMode,
+                                            com.director.timeline.model.camera.CameraProjectionMode.class,
+                                            "OrthoProjectionMode", ortho::setProjectionMode);
+                                }
+                                if (pathClipDTO.orthoViewPreset != null) {
+                                    ParseUtils.setEnumIfValid(pathClipDTO.orthoViewPreset,
+                                            com.director.timeline.model.camera.path.OrthoViewPreset.class,
+                                            "OrthoViewPreset", ortho::setViewPreset);
+                                }
+                                if (pathClipDTO.orthoTargetCenter != null) ortho.setTargetCenter(pathClipDTO.orthoTargetCenter.toVec3d());
+                                if (pathClipDTO.orthoYaw != null) ortho.setYaw(pathClipDTO.orthoYaw);
+                                if (pathClipDTO.orthoPitch != null) ortho.setPitch(pathClipDTO.orthoPitch);
+                                if (pathClipDTO.orthoHalfHeight != null) ortho.setOrthoHalfHeight(pathClipDTO.orthoHalfHeight);
+                                if (pathClipDTO.orthoEndHalfHeight != null) ortho.setEndOrthoHalfHeight(pathClipDTO.orthoEndHalfHeight);
+                                if (pathClipDTO.orthoFramingPadding != null) ortho.setFramingPadding(pathClipDTO.orthoFramingPadding);
+                                if (pathClipDTO.orthoTelephotoFov != null) ortho.setTelephotoFov(pathClipDTO.orthoTelephotoFov);
+                                if (pathClipDTO.orthoPullbackDistance != null) ortho.setPullbackDistance(pathClipDTO.orthoPullbackDistance);
+                                if (pathClipDTO.orthoSectionNearOffset != null) ortho.setSectionNearOffset(pathClipDTO.orthoSectionNearOffset);
+                                if (pathClipDTO.orthoAlignedContainerId != null) {
+                                    ortho.setAlignedContainerId(ParseUtils.uuidOrNull(pathClipDTO.orthoAlignedContainerId, "orthoAlignedContainerId"));
+                                }
+                                var bp = ortho.getBlueprintConfig();
+                                if (pathClipDTO.blueprintEnabled != null) bp.setEnabled(pathClipDTO.blueprintEnabled);
+                                if (pathClipDTO.blueprintShowBorder != null) bp.setShowBorder(pathClipDTO.blueprintShowBorder);
+                                if (pathClipDTO.blueprintShowScaleBar != null) bp.setShowScaleBar(pathClipDTO.blueprintShowScaleBar);
+                                if (pathClipDTO.blueprintShowNorthArrow != null) bp.setShowNorthArrow(pathClipDTO.blueprintShowNorthArrow);
+                                if (pathClipDTO.blueprintShowTitleBlock != null) bp.setShowTitleBlock(pathClipDTO.blueprintShowTitleBlock);
+                                if (pathClipDTO.blueprintTheme != null) {
+                                    ParseUtils.setEnumIfValid(pathClipDTO.blueprintTheme,
+                                            com.director.timeline.model.camera.path.BlueprintOverlayConfig.Theme.class,
+                                            "BlueprintTheme", bp::setTheme);
+                                }
+                                if (pathClipDTO.blueprintTitle != null) bp.setCustomTitle(pathClipDTO.blueprintTitle);
+                                if (pathClipDTO.blueprintSubtitle != null) bp.setSubtitle(pathClipDTO.blueprintSubtitle);
+                                pathClip = ortho;
                             }
                             default -> throw new IllegalArgumentException("未知的 PathClip 类型: " + pathClipDTO.type);
                         }

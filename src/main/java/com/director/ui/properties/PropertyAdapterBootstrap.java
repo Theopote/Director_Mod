@@ -217,6 +217,9 @@ public final class PropertyAdapterBootstrap {
             registeredCount++;
             registerAdapter(CranePathClip.class, new CranePathClipPropertyAdapter());
             registeredCount++;
+            registerAdapter(com.director.timeline.model.camera.path.OrthoPathClip.class,
+                    new com.director.ui.properties.adapters.OrthoPathClipPropertyAdapter());
+            registeredCount++;
             
             // ✅ 时间关键帧适配器
             registerAdapter(TimeKeyframe.class, new TimeKeyframePropertyAdapter());

@@ -1730,6 +1730,7 @@ public class TimelineRenderer {
                 case FOLLOW -> TimelineColors.rgba(214, 145, 255, 215);
                 case DOLLY -> TimelineColors.rgba(120, 255, 195, 240);  // 绿色（选中）
                 case CRANE -> TimelineColors.rgba(255, 210, 120, 240);  // 橙色（选中）
+                case ORTHOGRAPHIC -> TimelineColors.rgba(110, 235, 235, 240); // 建筑制图青色（选中）
                 default -> TimelineColors.rgba(180, 180, 180, 240);     // 灰色（选中）
             };
         } else if (hovering) {
@@ -1741,6 +1742,7 @@ public class TimelineRenderer {
                 case FOLLOW -> TimelineColors.rgba(214, 145, 255, 215);
                 case DOLLY -> TimelineColors.rgba(90, 255, 180, 200);   // 绿色（hover）
                 case CRANE -> TimelineColors.rgba(255, 200, 120, 200);  // 橙色（hover）
+                case ORTHOGRAPHIC -> TimelineColors.rgba(85, 215, 215, 210); // 建筑制图青色（hover）
                 default -> TimelineColors.rgba(170, 170, 170, 200);     // 灰色（hover）
             };
         } else {
@@ -1752,6 +1754,7 @@ public class TimelineRenderer {
                 case FOLLOW -> TimelineColors.rgba(214, 145, 255, 215);
                 case DOLLY -> TimelineColors.rgba(100, 255, 150, 180);  // 绿色
                 case CRANE -> TimelineColors.rgba(255, 180, 100, 180);  // 橙色
+                case ORTHOGRAPHIC -> TimelineColors.rgba(70, 195, 200, 190); // 建筑制图青色
                 default -> TimelineColors.rgba(150, 150, 150, 180);      // 灰色（FREE 或其他）
             };
         }
@@ -1769,6 +1772,7 @@ public class TimelineRenderer {
             case FOLLOW -> "FOLLOW";
             case DOLLY -> "DOLLY";
             case CRANE -> "CRANE";
+            case ORTHOGRAPHIC -> "ORTHO";
             default -> "PATH";
         };
         

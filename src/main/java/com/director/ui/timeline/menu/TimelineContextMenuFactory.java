@@ -780,6 +780,21 @@ public class TimelineContextMenuFactory {
                     LOGGER.info("[TimelineContextMenuFactory] 创建升降路径: {} @ {}s",
                             craneClip.getName(), startTime);
                 })
+                .item(tr("gui.director.camera.ortho.create"), () -> {
+                    var orthoClip = new com.director.timeline.model.camera.path.OrthoPathClip(
+                            tr("gui.director.camera.ortho.default_name") + " " + formatTime(startTime),
+                            startTime, startTime + 5.0f);
+                    var camera = com.director.timeline.playback.camera.CameraRuntime.getInstance().getCurrentSample();
+                    if (camera != null && camera.position() != null) {
+                        orthoClip.setTargetCenter(camera.position());
+                    }
+                    commandHistory.executeCommand(
+                            new com.director.ui.timeline.commands.AddPathClipCommand(model, track, orthoClip));
+                    model.selectItem(orthoClip, false);
+                    DirectorServices.get().uiSelection().setCurrentSelection(orthoClip);
+                    LOGGER.info("[TimelineContextMenuFactory] 创建正交视图: {} @ {}s",
+                            orthoClip.getName(), startTime);
+                })
                 .separator()
                 .submenu(tr("gui.director.take.menu"), sub -> {
                     var mc = net.minecraft.client.MinecraftClient.getInstance();
