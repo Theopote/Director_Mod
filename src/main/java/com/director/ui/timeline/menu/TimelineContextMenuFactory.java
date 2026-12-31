@@ -1356,8 +1356,9 @@ public class TimelineContextMenuFactory {
             builder.separator();
         } else if (clip instanceof com.director.timeline.model.camera.path.OrthoPathClip orthoPathClip) {
             builder.item(tr(DirectorLang.Timeline.ContextMenu.ADD_CAMERA_KEYFRAME), () -> {
+                float maxTime = Math.max(orthoPathClip.getStartTime(), orthoPathClip.getEndTime() - 0.001f);
                 float currentTime = Math.max(orthoPathClip.getStartTime(),
-                        Math.min(orthoPathClip.getEndTime(), model.getCurrentTime()));
+                        Math.min(maxTime, model.getCurrentTime()));
                 var before = orthoPathClip.copy();
                 var cur = orthoPathClip.sampleState(currentTime);
                 orthoPathClip.upsertKeyframeFromState(

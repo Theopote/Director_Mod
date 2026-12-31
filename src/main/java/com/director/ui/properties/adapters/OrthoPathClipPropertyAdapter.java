@@ -99,9 +99,7 @@ public final class OrthoPathClipPropertyAdapter implements IPropertyAdapter<Orth
         OrthoPathClip.OrthoKeyframe selectedKf = findSelectedKeyframe(model, clip);
         float playhead = selectedKf != null
                 ? selectedKf.getTime()
-                : (model != null
-                    ? Math.clamp(model.getCurrentTime(), clip.getStartTime(), clip.getEndTime())
-                    : clip.getStartTime());
+                : clampEditTimeInsideClip(clip, model != null ? model.getCurrentTime() : clip.getStartTime());
         OrthoPathClip.SampledState live = clip.sampleState(playhead);
 
         boolean modified = false;
@@ -547,7 +545,7 @@ public final class OrthoPathClipPropertyAdapter implements IPropertyAdapter<Orth
                     }
                     if (Float.isFinite(seekTime) && model != null) {
                         model.setCurrentTime(seekTime);
-                        TimelineCameraController.getInstance().previewAt(seekTime);
+                        TimelineCameraController.getInstance().previewAt(safePreviewTimeForClip(clip, seekTime));
                     }
                     if (cycleInterpId != null) {
                         OrthoPathClip before = clip.copy();
@@ -744,8 +742,8 @@ public final class OrthoPathClipPropertyAdapter implements IPropertyAdapter<Orth
         if (model != null) {
             TimelineCommandBridge.execute(new StateChangeCommand(
                     model, desc,
-                    () -> { copyInto(target, before); refreshPreview(model); },
-                    () -> { copyInto(target, after); refreshPreview(model); }
+                    () -> { copyInto(target, before); refreshPreview(model, target, model.getCurrentTime()); },
+                    () -> { copyInto(target, after); refreshPreview(model, target, model.getCurrentTime()); }
             ));
         } else {
             refreshPreview(null);
@@ -785,8 +783,39 @@ public final class OrthoPathClipPropertyAdapter implements IPropertyAdapter<Orth
             if (Math.abs(model.getCurrentTime() - previewTime) > 1e-4f) {
                 model.setCurrentTime(previewTime);
             }
-            TimelineCameraController.getInstance().previewAt(previewTime);
+            OrthoPathClip active = findActiveOrSelectedOrtho(model, previewTime);
+            float safeTime = active != null ? safePreviewTimeForClip(active, previewTime) : previewTime;
+            TimelineCameraController.getInstance().previewAt(safeTime);
         }
+    }
+
+    private static void refreshPreview(TimelineModel model, OrthoPathClip clip, float previewTime) {
+        if (model != null) {
+            model.markDirty();
+            TimelineCameraController.getInstance().previewAt(safePreviewTimeForClip(clip, previewTime));
+        }
+    }
+
+    private static OrthoPathClip findActiveOrSelectedOrtho(TimelineModel model, float time) {
+        Object sel = DirectorServices.get().uiSelection().getCurrentSelection();
+        if (sel instanceof OrthoPathClip ortho) {
+            return ortho;
+        }
+        return null;
+    }
+
+    /** PathClip 区间为左闭右开 [start, end)，位于右侧边界的关键帧需向内偏移极小 epsilon 才能命中当前片段预览。 */
+    private static float safePreviewTimeForClip(OrthoPathClip clip, float time) {
+        if (clip == null) return time;
+        float start = clip.getStartTime();
+        float end = clip.getEndTime();
+        if (end <= start) return start;
+        float maxInclusive = Math.max(start, end - 0.001f);
+        return Math.clamp(time, start, maxInclusive);
+    }
+
+    private static float clampEditTimeInsideClip(OrthoPathClip clip, float time) {
+        return safePreviewTimeForClip(clip, time);
     }
 
     private static void exportBlueprintPng(TimelineModel model, OrthoPathClip clip, int width, int height) {

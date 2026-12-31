@@ -164,9 +164,11 @@ public final class TimelineKeyframeDragHandler {
                 return;
             }
             if (keyframe instanceof com.director.timeline.model.camera.path.OrthoPathClip.OrthoKeyframe orthoKf) {
+                var ownerOrtho = track.findOrthoPathClipForKeyframe(orthoKf);
+                float previewT = safeOrthoPreviewTime(ownerOrtho, orthoKf.getTime());
                 model.setCurrentTime(orthoKf.getTime());
                 com.director.timeline.playback.camera.TimelineCameraController.getInstance()
-                        .previewAt(orthoKf.getTime());
+                        .previewAt(previewT);
                 return;
             }
             deleteAutomationKeyframe(track, keyframe);
@@ -194,9 +196,11 @@ public final class TimelineKeyframeDragHandler {
                 LOGGER.debug("[Timeline] 预览摄像机关键帧 @ {}s", cameraKeyframe.getTime());
             }
         } else if (keyframe instanceof com.director.timeline.model.camera.path.OrthoPathClip.OrthoKeyframe orthoKf) {
+            var ownerOrtho = track.findOrthoPathClipForKeyframe(orthoKf);
+            float previewT = safeOrthoPreviewTime(ownerOrtho, orthoKf.getTime());
             model.setCurrentTime(orthoKf.getTime());
             com.director.timeline.playback.camera.TimelineCameraController.getInstance()
-                    .previewAt(orthoKf.getTime());
+                    .previewAt(previewT);
         }
 
         AutomationKeyframeHandle handle = new AutomationKeyframeHandle(track, keyframe);
@@ -206,6 +210,14 @@ public final class TimelineKeyframeDragHandler {
                 mouseX, ImGui.getMousePosY(),
                 keyframe.getStartTime(), 0f);
         callbacks.onDataChanged();
+    }
+
+    private static float safeOrthoPreviewTime(com.director.timeline.model.camera.path.OrthoPathClip clip, float time) {
+        if (clip == null) return time;
+        float start = clip.getStartTime();
+        float end = clip.getEndTime();
+        if (end <= start) return start;
+        return Math.clamp(time, start, Math.max(start, end - 0.001f));
     }
 
     public void dragKeyframe(float mouseX, float contentX) {
