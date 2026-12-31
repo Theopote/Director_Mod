@@ -76,7 +76,9 @@ final class StoryLibrary {
             scene("curtain",Theme.CELEBRATION,new Formation(Shape.CUSTOM,2,0,false,List.of(
                     new Offset(0,0,0),new Offset(-2,3,-145),new Offset(0,3,180),new Offset(2,3,145)),null),
                     role("performer",presenter,0,-1),
-                    answer("fan",recipe(APPLAUSE,act("clap"),act("cheer"),act("clap")),0,.5f,.18f,0),
+                    role("fan",recipe(APPLAUSE,act("clap"),act("cheer"),act("clap")),0,0)
+                            .linked(new Link(0,0,.5f,0,0,.18f,new Point(2,.5f,1,.43f,0),
+                                    List.of(new Point(3,.85f,2,.45f,.1f)))),
                     answer("guest",recipe(CELEBRATION,act("wave"),act("clap"),act("cheer")),0,.5f,.42f,0),
                     answer("friend",recipe(FESTIVAL,beat("cheer",.9f,.2f),act("wave"),act("clap")),0,.5f,.73f,0)),
             solo("lookout",Theme.ACTION,lookout),

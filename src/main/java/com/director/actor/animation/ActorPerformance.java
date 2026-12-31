@@ -117,14 +117,49 @@ public enum ActorPerformance {
         public float duration() { return waiting()?0:(embedded!=null?embedded.duration():action().getDuration())/speed; }
     }
 
+    /** Piecewise time scaling in recipe seconds. The clock is continuous at each boundary. */
+    public record RateChange(float at,float scale) {
+        public RateChange {
+            if (!(at>0 && Float.isFinite(at) && scale>=.0625f && scale<=16))
+                throw new IllegalArgumentException("Invalid linked speed");
+        }
+    }
+
     public record Recipe(ActorPerformance preset,float amplitude,int repeats,boolean mirror,int seed,
-                         float fadeIn,float fadeOut,List<Step> customSteps) {
+                         float fadeIn,float fadeOut,List<Step> customSteps,List<RateChange> clock) {
+        public Recipe(ActorPerformance preset,float amplitude,int repeats,boolean mirror,int seed,
+                      float fadeIn,float fadeOut,List<Step> customSteps) {
+            this(preset,amplitude,repeats,mirror,seed,fadeIn,fadeOut,customSteps,null);
+        }
+        public Recipe withClock(List<RateChange> value) {
+            return Objects.equals(value,clock)?this:new Recipe(preset,amplitude,repeats,mirror,seed,fadeIn,fadeOut,customSteps,value);
+        }
+        public float mapped(float time) {
+            if (clock==null) return time;
+            float start=0,result=0,scale=1;
+            for (var change:clock) {
+                if (time<=change.at()) break;
+                result+=(change.at()-start)*scale;
+                start=change.at();
+                scale=change.scale();
+            }
+            return result+(time-start)*scale;
+        }
         public Recipe(ActorPerformance preset,float amplitude,int repeats,boolean mirror,int seed,
                       float fadeIn,float fadeOut) {
             this(preset,amplitude,repeats,mirror,seed,fadeIn,fadeOut,null);
         }
         public Recipe {
             Objects.requireNonNull(preset);
+            if (clock!=null) {
+                clock=List.copyOf(clock);
+                if (clock.isEmpty() || clock.size()>6) throw new IllegalArgumentException("Invalid rate count");
+                float last=0;
+                for (var change:clock) {
+                    if (change.at()<=last) throw new IllegalArgumentException("Reversed ensemble cues");
+                    last=change.at();
+                }
+            }
             if (customSteps!=null) {
                 if (customSteps.isEmpty() || customSteps.size()>MAX_STEPS)
                     throw new IllegalArgumentException("表演步骤数量超出范围");
@@ -157,7 +192,7 @@ public enum ActorPerformance {
             return time;
         }
 
-        public float duration() { return schedule(null); }
+        public float duration() { return mapped(schedule(null)); }
 
         /** Seconds from clip start to a point within a first-cycle step, excluding its trailing hold. */
         public float cueTime(int index,float progress) {
@@ -169,7 +204,7 @@ public enum ActorPerformance {
                 var step=steps.get(i);
                 start=step.endAt(start)+step.transition();
             }
-            return start+progress*(target.waiting()?target.hold():target.duration());
+            return mapped(start+progress*(target.waiting()?target.hold():target.duration()));
         }
 
         public boolean hasMoves() {
@@ -231,7 +266,31 @@ public enum ActorPerformance {
             if (step.hold()>0)
                 write(asset,bones,rest,pose,time+step.duration()+step.hold(),amplitude,recipe.mirror());
         });
-        asset.setDuration(duration);
+        // Sample boundaries on the unmodified channels before retiming. A rate change can
+        // fall between source keys, including inside an embedded animation.
+        if (recipe.clock()!=null) {
+            for (var entry:List.copyOf(asset.boneTracks().entrySet())) {
+                var original=entry.getValue().rotation();
+                var result=new BoneTrack();
+                var keys=original.keyframes();
+                for (var key:keys)
+                    result.rotation().put(recipe.mapped(key.time()),key.value(),key.interpolation(),key.ease());
+                for (var change:recipe.clock()) {
+                    float at=change.at();
+                    if (keys.isEmpty() || at<=keys.getFirst().time() || at>=keys.getLast().time()
+                            || original.findAt(at).isPresent()) continue;
+                    var previous=keys.getFirst();
+                    for (var key:keys) {
+                        if (key.time()>=at) break;
+                        previous=key;
+                    }
+                    result.rotation().put(recipe.mapped(at),original.sample(at,previous.value()),
+                            previous.interpolation(),previous.ease());
+                }
+                asset.attachBoneTrack(entry.getKey(),result);
+            }
+        }
+        asset.setDuration(recipe.mapped(duration));
         return asset;
     }
 

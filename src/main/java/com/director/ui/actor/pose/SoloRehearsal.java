@@ -134,12 +134,11 @@ public final class SoloRehearsal extends RehearsalSession {
         }
         if (active==null) return false;
         var session=active;
-        if (ImGui.button(label(session.paused?"sequence_play":"sequence_pause")+"##scene"))
-            session.seek(session.seconds(),!session.paused);
-        ImGui.sameLine();
-        if (ImGui.button(label("rehearse_restart"))) session.seek(0,false);
-        ImGui.sameLine();
-        if (ImGui.button(label("rehearse_stop"))) { stop(); return false; }
+        int action=ActorAssetNavigation.row("rehearsalControls",-1,new String[]{
+                label(session.paused?"sequence_play":"sequence_pause"),label("rehearse_restart"),label("rehearse_stop")});
+        if (action==0) session.seek(session.seconds(),!session.paused);
+        if (action==1) session.seek(0,false);
+        if (action==2) { stop(); return false; }
         float[] cursor={session.seconds()};
         ImGui.setNextItemWidth(-1);
         if (ImGui.sliderFloat("##sceneCursor",cursor,0,session.duration(),"%.2f s",imgui.flag.ImGuiSliderFlags.AlwaysClamp))

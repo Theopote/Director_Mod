@@ -19,6 +19,7 @@ final class EnsemblePanel {
     private final List<Role> roles=new ArrayList<>();
     private final UUID[] bindings=new UUID[8];
     private String code;
+    private final ImInt section=new ImInt(), editingRole=new ImInt();
     private final Map<Integer,RoutePointEditor> routeEditors=new HashMap<>();
     void cancelRouting() { scenePreview.reset(); }
     private final EnsemblePreview scenePreview=new EnsemblePreview();
@@ -43,6 +44,8 @@ final class EnsemblePanel {
                 new ActorPerformance.Recipe(ActorPerformance.GREETING,1,1,false,0,.2f,.2f),1,1,0)));
     }
     void load(EnsembleTemplate template,String name) {
+        section.set(0);
+        editingRole.set(0);
         roles.clear();
         roles.addAll(template.roles());
         Arrays.fill(bindings,null);
@@ -153,31 +156,33 @@ final class EnsemblePanel {
         int leader=driver.get()-1;
         var source=roles.get(leader);
         if (link==null || leader!=link.leader()) link=new Link(leader,0,1,0,0,0);
-        ImGui.textDisabled(tr("sync_first"));
-        var first=point(source,role,link.first());
-        var second=link.second();
-        if (second==null) {
-            if (ImGui.button(tr("sync_add_point"))) {
-                int last=source.recipe().sequence().size()-1;
-                int end=role.recipe().sequence().size()-1;
-                var candidate=new Point(last,1,end,1,0);
-                if (first.cue()<=last && first.response()<=end) {
-                    float offset=first.offset()+(candidate.local(role)-first.local(role))/role.speed()
-                            -(candidate.trigger(source)-first.trigger(source))/source.speed();
-                    candidate=new Point(last,1,end,1,Math.clamp(offset,-60f,60f));
-                }
-                second=candidate;
-            }
-        } else {
-            ImGui.pushID("secondCue");
+        var points=link.points();
+        int remove=-1;
+        for (int n=0;n<points.size();n++) {
+            ImGui.pushID(100+n);
             try {
-                ImGui.textDisabled(tr("sync_second"));
-                second=point(source,role,second);
-                if (ImGui.button(tr("sync_remove_point"))) second=null;
+                ImGui.textDisabled(tr("sync_number")+" "+(n+1));
+                points.set(n,point(source,role,points.get(n)));
+                if (n>0 && ImGui.button(tr("sync_delete"))) remove=n;
             } finally { ImGui.popID(); }
         }
+        if (remove>=0) points.remove(remove);
+        else if (points.size()<8 && ImGui.button(tr(points.size()==1?"sync_add_point":"sync_append"))) {
+            var prev=points.getLast();
+            int last=source.recipe().sequence().size()-1;
+            int end=role.recipe().sequence().size()-1;
+            int next=Math.min(prev.cue()+1,last);
+            int response=Math.min(prev.response()+1,end);
+            var candidate=new Point(next,1,response,1,0);
+            if (prev.cue()<=last && prev.response()<=end) {
+                float offset=prev.offset()+(candidate.local(role)-prev.local(role))/role.speed()
+                        -(candidate.trigger(source)-prev.trigger(source))/source.speed();
+                candidate=new Point(next,1,response,1,Math.clamp(offset,-60f,60f));
+            }
+            points.add(candidate);
+        }
         ImGui.textWrapped(tr("sync_hint"));
-        return link.withPoints(first,second);
+        return link.replacePoints(points);
     }
 
     private Point point(Role source,Role role,Point link) {
@@ -278,9 +283,37 @@ final class EnsemblePanel {
         }
     }
 
+    static void fillBindings(List<TimelineTrack> tracks,UUID[] slots,int count) {
+        var used=new HashSet<UUID>();
+        for (int i=0;i<count;i++) {
+            UUID id=slots[i];
+            slots[i]=null;
+            for (var track:tracks) if (track.getId().equals(id)) {
+                slots[i]=id;
+                used.add(track.getActorTrackPayload().getActorId());
+                break;
+            }
+        }
+        int next=0;
+        for (var track:tracks) {
+            while (next<count && slots[next]!=null) next++;
+            if (next==count) return;
+            if (track.isLocked() || track.isMuted()) continue;
+            var id=track.getActorTrackPayload().getActorId();
+            if (used.contains(id)) continue;
+            var actor=ActorRegistryManager.getInstance().getActor(id);
+            if (actor.isEmpty()) continue;
+            var rig=ActorRigCompatibility.resolveRig(actor.get()).orElse(null);
+            if (rig!=HumanoidRig.DEFINITION && rig!=ArticulatedPlayerRig.DEFINITION) continue;
+            slots[next++]=track.getId();
+            used.add(id);
+        }
+    }
+
     void draw(TimelineModel model,AnimationAssetLibrary library,boolean readOnly) {
         if (roles.isEmpty()) load(example(EnsemblePanel::tr),tr("ensemble_example"));
-        ImGui.textWrapped(tr("ensemble_hint"));
+        ImGui.textWrapped(title);
+        if (ImGui.isItemHovered()) ImGui.setTooltip(tr("ensemble_hint"));
         if (ImGui.button(tr("ensemble_reload"),-1,0)) {
             try {
                 var draft=EnsembleDraft.selected(model,library);
@@ -294,16 +327,29 @@ final class EnsemblePanel {
         }
         if (loadError!=null) ImGui.textWrapped(loadError);
         if (source!=null) {
+            boolean sameSize=source.tracks().size()==roles.size();
+            ImGui.beginDisabled(!sameSize);
             ImGui.checkbox(tr("ensemble_edit"),editOriginal);
-            ImGui.textWrapped(tr(editOriginal.get()?"ensemble_edit_hint":"ensemble_copy"));
+            ImGui.endDisabled();
+            ImGui.textWrapped(tr(!sameSize?"ensemble_fixed":editOriginal.get()?"ensemble_edit_hint":"ensemble_copy"));
         }
-        ImGui.textWrapped(tr("ensemble_drag"));
-        var formation=layoutEditor.draw(roles.size());
+        section.set(ActorAssetNavigation.row("castSection",section.get(),
+                new String[]{tr("cast_bindings"),tr("cast_timing"),tr("cast_layout")}));
+        boolean casting=section.get()==0, timing=section.get()==1;
+        var formation=section.get()==2?layoutEditor.draw(roles.size()):layoutEditor.current(roles.size());
         if (!Objects.equals(formation,lastFormation)) {
             lastFormation=formation;
             code=null;
         }
-        bars(model);
+        if (timing) {
+            ImGui.textWrapped(tr("ensemble_drag"));
+            bars(model);
+            editingRole.set(Math.min(editingRole.get(),roles.size()-1));
+            var labels=new String[roles.size()];
+            for (int i=0;i<roles.size();i++) labels[i]=(char)('A'+i)+" · "+roles.get(i).name();
+            ImGui.setNextItemWidth(-1);
+            ImGui.combo("##editingRole",editingRole,labels);
+        } else drag=null;
         var tracks=model.getAllTracks().stream().filter(t->t.getType()==TrackType.ACTOR
                 && t.getActorTrackPayload()!=null && t.getActorTrackPayload().getActorId()!=null).toList();
         var names=new String[tracks.size()+1];
@@ -313,30 +359,44 @@ final class EnsemblePanel {
             var actor=ActorRegistryManager.getInstance().getActor(track.getActorTrackPayload().getActorId());
             names[i+1]=(i+1)+" · "+actor.map(com.director.actor.Actor::getName).orElse("?")+" / "+track.getName();
         }
+        if (casting && !editOriginal.get()) {
+            if (ImGui.button(tr("cast_fill"),-1,0)) fillBindings(tracks,bindings,roles.size());
+            if (ImGui.isItemHovered()) ImGui.setTooltip(tr("cast_fill_hint"));
+        }
         var selected=new ArrayList<TimelineTrack>();
         var used=new HashSet<UUID>();
         for (int i=0;i<roles.size();i++) {
             ImGui.pushID(i);
             try {
                 var old=roles.get(i);
-                ImGui.separator();
-                ImGui.text(String.format(Locale.ROOT,"%c   %.2f – %.2f s",'A'+i,old.delay(),old.end()));
                 var index=new ImInt();
-                for (int j=0;j<tracks.size();j++) if (tracks.get(j).getId().equals(bindings[i])) index.set(j+1);
-                ImGui.setNextItemWidth(-1);
-                ImGui.combo("##actor",index,names);
+                UUID bound=editOriginal.get()?source.tracks().get(i).getId():bindings[i];
+                for (int j=0;j<tracks.size();j++) if (tracks.get(j).getId().equals(bound)) index.set(j+1);
+                if (casting) {
+                    ImGui.textWrapped((char)('A'+i)+" · "+old.name());
+                    ImGui.setNextItemWidth(-1);
+                    ImGui.beginDisabled(editOriginal.get());
+                    ImGui.combo("##actor",index,names);
+                    ImGui.endDisabled();
+                }
                 var track=index.get()==0?null:tracks.get(index.get()-1);
-                bindings[i]=track==null?null:track.getId();
+                if (!editOriginal.get()) bindings[i]=track==null?null:track.getId();
                 if (track!=null && used.add(track.getActorTrackPayload().getActorId())) selected.add(track);
+                else if (track!=null && casting) ImGui.textWrapped(tr("cast_duplicate"));
+                if (!timing || editingRole.get()!=i) continue;
+                ImGui.textDisabled(String.format(Locale.ROOT,"%.2f – %.2f s",old.delay(),old.end()));
                 ImGui.setNextItemWidth(-1);
                 choose(i,old);
                 var role=roles.get(i);
                 float[] delay={role.delay()},speed={role.speed()};
                 var link=timing(i,role,old.link());
                 if (link==null) ImGui.sliderFloat(tr("ensemble_delay"),delay,0,60,"%.2f s",imgui.flag.ImGuiSliderFlags.AlwaysClamp);
-                if (link!=null && link.second()!=null)
-                    ImGui.textDisabled(tr("sync_auto_rate")+String.format(Locale.ROOT," %.3fx",role.speed()));
-                else ImGui.sliderFloat(tr("rate"),speed,.25f,4,"%.2fx",imgui.flag.ImGuiSliderFlags.AlwaysClamp);
+                if (link!=null && link.second()!=null) {
+                    var rates=new StringBuilder(tr("sync_auto_rate")).append(String.format(Locale.ROOT," %.3fx",role.speed()));
+                    if (role.recipe().clock()!=null) for (var change:role.recipe().clock())
+                        rates.append(String.format(Locale.ROOT," → %.3fx",role.speed()/change.scale()));
+                    ImGui.textWrapped(rates.toString());
+                } else ImGui.sliderFloat(tr("rate"),speed,.25f,4,"%.2fx",imgui.flag.ImGuiSliderFlags.AlwaysClamp);
                 var gaze=new ImInt(role.gaze()<0?0:role.gaze()<i?role.gaze()+1:role.gaze());
                 var targets=new String[roles.size()];
                 targets[0]=tr("ensemble_none");
@@ -363,12 +423,13 @@ final class EnsemblePanel {
                 roles.set(i,next);
             } finally { ImGui.popID(); }
         }
-        if (roles.size()<8 && ImGui.button(tr("ensemble_more"),-1,0)) {
+        if (casting) ImGui.textDisabled(tr("cast_bound")+" "+selected.size()+" / "+roles.size());
+        if (timing && !editOriginal.get() && roles.size()<8 && ImGui.button(tr("ensemble_more"),-1,0)) {
             roles.add(preset(ActorPerformance.WATCH,0,-1));
             code=null;
             return;
         }
-        if (roles.size()>2 && ImGui.button(tr("ensemble_less"),-1,0)) {
+        if (timing && !editOriginal.get() && roles.size()>2 && ImGui.button(tr("ensemble_less"),-1,0)) {
             roles.removeLast();
             bindings[roles.size()]=null;
             roles.replaceAll(r->r.gaze()<roles.size()?r:new Role(r.name(),r.recipe(),r.speed(),r.delay(),-1,r.link()));
@@ -383,6 +444,7 @@ final class EnsemblePanel {
             ImGui.textWrapped(tr(switch (invalid.getMessage()) {
                 case "Missing ensemble cue" -> "sync_missing";
                 case "Reversed ensemble cues" -> "sync_order";
+                case "Split ensemble move" -> "sync_split_move";
                 case "Invalid linked speed" -> "sync_speed_limit";
                 default -> "sync_invalid";
             }));
@@ -394,6 +456,9 @@ final class EnsemblePanel {
             try { code=template.encode(); }
             catch (IllegalArgumentException tooLarge) { code=""; }
         }
+        var update=editOriginal.get()?new EnsembleUpdate(source,library):null;
+        if (selected.size()==roles.size() && (!editOriginal.get() || selected.equals(source.tracks())))
+            SoloRehearsal.ensemble(model,new EnsembleRehearsal.Custom(template,selected,update),readOnly);
         if (!code.isEmpty()) PerformancePackPanel.addButton(title,code);
         else ImGui.textWrapped(tr("ensemble_limit"));
         if (selected.size()!=roles.size()) {
@@ -404,7 +469,6 @@ final class EnsemblePanel {
             ImGui.textWrapped(tr("ensemble_fixed"));
             return;
         }
-        var update=editOriginal.get()?new EnsembleUpdate(source,library):null;
         var suggestion=scenePreview.draw(model,template,selected,update,readOnly);
         if (suggestion!=null) {
             SoloRehearsal.stop();
@@ -415,7 +479,6 @@ final class EnsemblePanel {
             return;
         }
         if (editOriginal.get()) {
-            SoloRehearsal.ensemble(model,new EnsembleRehearsal.Custom(template,selected,update),readOnly);
             ImGui.beginDisabled(readOnly || template.equals(source.template()));
             boolean apply=ImGui.button(tr("ensemble_apply"),-1,0);
             ImGui.endDisabled();
@@ -429,7 +492,6 @@ final class EnsemblePanel {
             });
             return;
         }
-        SoloRehearsal.ensemble(model,new EnsembleRehearsal.Custom(template,selected),readOnly);
         ImGui.beginDisabled(readOnly);
         boolean add=ImGui.button(tr("ensemble_insert"),-1,0);
         ImGui.endDisabled();

@@ -139,6 +139,36 @@ class TemplateCatalogTest {
         assertEquals(1,EnsembleTiming.edges(new EnsembleTemplate(List.of(pair.getFirst(),single)).roles()).size());
     }
 
+    @Test void curtainKeepsAllThreeCuesAndBakesIntermediatePose() {
+        var roles=cast("curtain");
+        var fan=roles.get(1);
+        assertEquals(1,fan.recipe().clock().size());
+        var original=EnsembleTiming.edges(roles);
+        var edited=EnsembleTiming.move(roles,1,3,.2f);
+        var scene=new EnsembleTemplate(edited);
+        assertEquals(scene,EnsembleTemplate.decode(scene.encode()));
+        var edges=EnsembleTiming.edges(edited);
+        for (int i=0;i<3;i++) {
+            var e=edges.get(i);
+            assertEquals(e.trigger()+e.offset(),e.response(),.0001f);
+            assertEquals(original.get(i).response()+(i==2?.2f:0),e.response(),.0001f);
+        }
+        var rig=com.director.actor.rig.skeleton.HumanoidRig.DEFINITION;
+        var recipe=edited.get(1).recipe();
+        var raw=recipe.withClock(null).bake("test:base","base",rig);
+        var baked=recipe.bake("test:warped","warped",rig);
+        float at=recipe.clock().getFirst().at();
+        assertEquals(recipe.duration(),baked.duration(),.0001f);
+        for (var entry:baked.boneTracks().entrySet()) {
+            var rotation=entry.getValue().rotation();
+            var expected=raw.boneTracks().get(entry.getKey()).rotation().sample(at,new org.joml.Quaternionf());
+            assertEquals(1,Math.abs(expected.dot(rotation.findAt(recipe.mapped(at)).orElseThrow().value())),.0001f);
+        }
+        var link=fan.link();
+        var reduced=fan.linked(link.withPoints(link.first(),link.second()));
+        assertNull(new EnsembleTemplate(List.of(roles.getFirst(),reduced)).roles().getLast().recipe().clock());
+    }
+
     @Test void featuredBreathsRemainEditableAndSubtle() {
         var breath=cast("curtain").getFirst().recipe().sequence().get(1);
         assertEquals("breathe",breath.motion());

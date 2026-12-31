@@ -17,8 +17,9 @@ final class EnsembleTiming {
             var link=target.link();
             if (link==null) continue;
             var source=roles.get(link.leader());
-            for (int n=1;n<=(link.second()==null?1:2);n++) {
-                var point=n==1?link.first():link.second();
+            int n=0;
+            for (var point:link.points()) {
+                n++;
                 float trigger=source.delay()+point.trigger(source)/source.speed();
                 float response=target.delay()+point.local(target)/target.speed();
                 edges.add(new Edge(link.leader(),i,trigger,response,n,point.offset()));
@@ -37,10 +38,12 @@ final class EnsembleTiming {
         var copy=new ArrayList<>(original);
         if (marker!=0) {
             var link=role.link();
-            var p=marker==1?link.first():link.second();
+            var points=link.points();
+            var p=points.get(marker-1);
             float offset=Math.round((p.offset()+delta)*100)/100f;
             var moved=new Point(p.cue(),p.progress(),p.response(),p.phase(),offset);
-            copy.set(index,role.linked(marker==1?link.withPoints(moved,link.second()):link.withPoints(link.first(),moved)));
+            points.set(marker-1,moved);
+            copy.set(index,role.linked(link.replacePoints(points)));
         } else {
             float delay=EnsemblePanel.draggedDelay(role.delay(),delta);
             copy.set(index,new Role(role.name(),role.recipe(),role.speed(),delay,role.gaze()));

@@ -56,7 +56,7 @@ final class EnsembleAvoidance {
         int count=(int)role.recipe().sequence().stream().filter(s->s.destination()!=null).count();
         float start=origin+role.delay();
         role.recipe().forEachMove((s,t)->result.add(new Window(result.size()%count,
-                start+t/role.speed(),start+s.endAt(t)/role.speed())));
+                start+role.recipe().mapped(t)/role.speed(),start+role.recipe().mapped(s.endAt(t))/role.speed())));
         return result;
     }
 

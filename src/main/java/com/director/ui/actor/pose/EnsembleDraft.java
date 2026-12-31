@@ -115,7 +115,7 @@ record EnsembleDraft(EnsembleTemplate template,List<TimelineTrack> tracks,UUID b
             if (link!=null && link.leader()<roles.size()) {
                 try {
                     var resolved=link.resolve(roles.get(link.leader()),role);
-                    if (Math.abs(resolved.delay()-delay)<.002f && Math.abs(resolved.speed()-role.speed())<.00001f)
+                    if (resolved.recipe().equals(role.recipe()) && Math.abs(resolved.delay()-delay)<.002f && Math.abs(resolved.speed()-role.speed())<.00001f)
                         role=resolved;
                 } catch (IllegalArgumentException stale) {
                     // An independently edited action may no longer have both cue points.

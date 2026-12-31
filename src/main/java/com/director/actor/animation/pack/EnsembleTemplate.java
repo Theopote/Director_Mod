@@ -49,35 +49,71 @@ public record EnsembleTemplate(List<Role> roles,Formation formation) {
     }
 
     /** Only earlier roles may drive a response, so one forward pass resolves the whole cast. */
-    public record Link(int leader,int cue,float progress,int response,float phase,float offset,Point second) {
+    public record Link(int leader,int cue,float progress,int response,float phase,float offset,Point second,List<Point> extra) {
+        public Link(int leader,int cue,float progress,int response,float phase,float offset,Point second) {
+            this(leader,cue,progress,response,phase,offset,second,null);
+        }
         public Link(int leader,int cue,float progress,int response,float phase,float offset) {
             this(leader,cue,progress,response,phase,offset,null);
         }
         public Link {
             if (leader<0 || leader>=7) throw new IllegalArgumentException("Invalid ensemble leader");
             new Point(cue,progress,response,phase,offset);
+            if (extra!=null) {
+                extra=List.copyOf(extra);
+                if (second==null || extra.isEmpty() || extra.size()>6)
+                    throw new IllegalArgumentException("Invalid cue count");
+            }
         }
         public Point first() { return new Point(cue,progress,response,phase,offset); }
         public Link withPoints(Point a,Point b) {
             return new Link(leader,a.cue,a.progress,a.response,a.phase,a.offset,b);
         }
+        public List<Point> points() {
+            var result=new java.util.ArrayList<Point>();
+            result.add(first());
+            if (second!=null) result.add(second);
+            if (extra!=null) result.addAll(extra);
+            return result;
+        }
+        public Link replacePoints(List<Point> points) {
+            var a=points.getFirst();
+            return new Link(leader,a.cue,a.progress,a.response,a.phase,a.offset,
+                    points.size()>1?points.get(1):null,points.size()>2?points.subList(2,points.size()):null);
+        }
+        private static float rate(Role source,Role target,Point a,Point b) {
+            float gap=b.trigger(source)-a.trigger(source);
+            float interval=gap/source.speed+(b.offset-a.offset);
+            float distance=b.local(target)-a.local(target);
+            if (!(gap>0 && interval>0 && distance>0))
+                throw new IllegalArgumentException("Reversed ensemble cues");
+            float speed=distance/interval;
+            if (!(speed>=.249999f && speed<=4.00001f))
+                throw new IllegalArgumentException("Invalid linked speed");
+            return Math.clamp(speed,.25f,4f);
+        }
         public Role resolve(Role source,Role target) {
+            if (target.recipe.clock()!=null)
+                target=new Role(target.name,target.recipe.withClock(null),target.speed,target.delay,target.gaze,this);
             var first=first();
             float trigger=first.trigger(source),local=first.local(target),speed=target.speed;
-            if (second!=null) {
-                float gap=second.trigger(source)-trigger;
-                float interval=gap/source.speed+(second.offset-offset);
-                float distance=second.local(target)-local;
-                if (!(gap>0 && interval>0 && distance>0))
-                    throw new IllegalArgumentException("Reversed ensemble cues");
-                speed=distance/interval;
-                if (!(speed>=.249999f && speed<=4.00001f))
-                    throw new IllegalArgumentException("Invalid linked speed");
-                speed=Math.clamp(speed,.25f,4f);
+            if (second!=null) speed=rate(source,target,first,second);
+            var recipe=target.recipe;
+            if (extra!=null) {
+                var changes=new java.util.ArrayList<ActorPerformance.RateChange>();
+                Point previous=second;
+                for (var next:extra) {
+                    float segment=rate(source,target,previous,next);
+                    if (recipe.sequence().get(previous.response).destination()!=null && previous.phase>0 && previous.phase<1)
+                        throw new IllegalArgumentException("Split ensemble move");
+                    changes.add(new ActorPerformance.RateChange(previous.local(target),speed/segment));
+                    previous=next;
+                }
+                recipe=recipe.withClock(changes);
             }
             float delay=source.delay+trigger/source.speed+offset-local/speed;
             if (delay<0 && delay>-.00001f) delay=0;
-            return new Role(target.name,target.recipe,speed,delay,target.gaze,this);
+            return new Role(target.name,recipe,speed,delay,target.gaze,this);
         }
     }
 

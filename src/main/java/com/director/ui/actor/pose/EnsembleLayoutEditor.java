@@ -74,11 +74,15 @@ final class EnsembleLayoutEditor {
                 custom?offsets:null,ground.get()?Boolean.TRUE:null);
     }
 
-    Formation draw(int count) {
+    Formation current(int count) {
         if (selected.get()>=count) selected.set(count-1);
         while (offsets.size()>count) offsets.removeLast();
         while (offsets.size()<count) offsets.add(freeSlot(offsets,spacing[0]));
-        var previous=value();
+        return value();
+    }
+
+    Formation draw(int count) {
+        var previous=current(count);
         ImGui.setNextItemWidth(-1);
         if (ImGui.combo("##ensembleFormation",shape,new String[]{tr("keep"),tr("line"),tr("column"),tr("ring"),tr("custom")})) {
             drag=null;

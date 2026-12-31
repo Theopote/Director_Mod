@@ -97,7 +97,7 @@ final class ActorAssetNavigation {
         select(index==0?a:b);
     }
 
-    private static int row(String id,int active,String[] names) {
+    static int row(String id,int active,String[] names) {
         float gap=ImGui.getStyle().getItemSpacing().x;
         float available=ImGui.getContentRegionAvailX();
         float min=0;

@@ -59,7 +59,7 @@ final class SequenceDetour {
             if (step.destination()==null || move--!=0) continue;
             var dest=change.apply(step.destination());
             steps.set(i,Step.move(dest,step.hold(),step.transition()));
-            return new Recipe(r.preset(),r.amplitude(),r.repeats(),r.mirror(),r.seed(),r.fadeIn(),r.fadeOut(),steps);
+            return new Recipe(r.preset(),r.amplitude(),r.repeats(),r.mirror(),r.seed(),r.fadeIn(),r.fadeOut(),steps,r.clock());
         }
         throw new IllegalArgumentException("找不到要绕行的移动步骤");
     }

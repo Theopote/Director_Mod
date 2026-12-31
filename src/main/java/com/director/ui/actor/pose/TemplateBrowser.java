@@ -178,7 +178,7 @@ final class TemplateBrowser {
             int cols=PerformanceCards.columns(width,gap,UITheme.scaled(148),results.size());
             float cell=Math.max(1,(width-gap*(cols-1))/cols);
             for (int i=page*PAGE;i<Math.min(results.size(),(page+1)*PAGE);i++) {
-                if (i%cols!=0) ImGui.sameLine();
+                if ((i-page*PAGE)%cols!=0) ImGui.sameLine();
                 var entry=results.get(i);
                 var t=entry.template();
                 float x=ImGui.getCursorScreenPosX(),y=ImGui.getCursorScreenPosY();

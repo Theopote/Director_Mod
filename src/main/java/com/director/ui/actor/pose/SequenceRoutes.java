@@ -130,8 +130,8 @@ final class SequenceRoutes {
             if (d.ground()) end.y=position.y;
             if (!end.isFinite() || Math.abs(end.x)>30000000 || Math.abs(end.z)>30000000 || Math.abs(end.y)>30000000)
                 throw new IllegalArgumentException("移动终点超出范围");
-            float start=plan.start()+time/plan.speed();
-            float stop=plan.start()+step.endAt(time)/plan.speed();
+            float start=plan.start()+recipe.mapped(time)/plan.speed();
+            float stop=plan.start()+recipe.mapped(step.endAt(time))/plan.speed();
             if (!(stop>start && stop<=plan.end())) throw new IllegalArgumentException("移动时间无效");
             var points=polyline(position,end,d);
             float length=length(points);

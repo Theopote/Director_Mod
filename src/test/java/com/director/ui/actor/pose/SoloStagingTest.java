@@ -397,6 +397,46 @@ class SoloStagingTest {
                 .map(c->EnsembleGround.path(c.mark(),c.paths(),new ActorCollisionDimensions(.6,1.8))).toList();
     }
 
+    @Test void fillBindingsReservesManualChoicesAndSkipsUnavailableTracks() {
+        var slots=new java.util.UUID[]{null,first.getId(),null};
+        var duplicate=new TimelineTrack("copy",TrackType.ACTOR);
+        duplicate.getOrCreateActorTrackPayload().setActorRef(first.getActorTrackPayload().getActorRef());
+        var tracks=List.of(first,duplicate,second);
+        second.setLocked(true);
+        EnsemblePanel.fillBindings(tracks,slots,3);
+        assertNull(slots[0]);
+        assertEquals(first.getId(),slots[1]);
+        second.setLocked(false);
+        second.setMuted(true);
+        EnsemblePanel.fillBindings(tracks,slots,3);
+        assertNull(slots[0]);
+        second.setMuted(false);
+        EnsemblePanel.fillBindings(tracks,slots,3);
+        assertEquals(second.getId(),slots[0]);
+        assertNull(slots[2]);
+        EnsemblePanel.fillBindings(tracks,slots,3);
+        assertEquals(first.getId(),slots[1]);
+        assertNull(slots[2]);
+    }
+
+    @Test void linkedWalkUsesSegmentClockAndRejectsMidMoveBreaks() {
+        var recipe=new ActorPerformance.Recipe(ActorPerformance.GREETING,1,1,false,0,0,0,List.of(
+                new Step("nod"),Step.move(new Destination(true,2,0,0,true),1,.2f),new Step("wave")));
+        var leader=new EnsembleTemplate.Role("A",recipe,1,0,-1);
+        var last=new EnsembleTemplate.Point(1,1,1,1,.5f);
+        var link=new EnsembleTemplate.Link(0,0,0,0,0,0,new EnsembleTemplate.Point(1,0,1,0,0),List.of(last));
+        var target=new EnsembleTemplate.Role("B",recipe,1,0,-1,link);
+        var role=new EnsembleTemplate(List.of(leader,target)).roles().getLast();
+        var payload=first.getActorTrackPayload();
+        var plan=SoloStaging.plan(payload,0,role.recipe().duration(),role.speed(),PLAYHEAD);
+        var route=SequenceRoutes.build(payload,plan,role.recipe()).getFirst();
+        assertEquals(recipe.cueTime(1,0),route.start(),.001f);
+        assertEquals(1.5f,route.end()-route.start(),.001f);
+        assertEquals(recipe.cueTime(1,1)+.5f,role.recipe().cueTime(1,1),.001f);
+        var invalid=link.replacePoints(List.of(link.first(),new EnsembleTemplate.Point(1,.5f,1,.5f,0),last));
+        assertThrows(IllegalArgumentException.class,()->new EnsembleTemplate(List.of(leader,target.linked(invalid))));
+    }
+
     @Test void twoPointSpeedAndCuesSurviveUpdateAndUndo() {
         verifyLinkedTiming("challenge");
     }
