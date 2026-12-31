@@ -13,9 +13,11 @@ public final class ActorEffectExportDiagnostics {
         float to=still?from:settings.rangeMode==VideoExportSettings.RANGE_CUSTOM?settings.customEndTime:
                 source instanceof com.director.timeline.model.TimelineModel model?model.getDuration():from;
         // Multi-frame video exports (MP4 / PNG sequence) step block & whole-container particles
-        // deterministically via VideoRenderPipeline + BlockParticleBudget; only single-frame PNG stills
-        // lack forward particle history and still diagnose live-only vanilla block particles.
-        requireSupported(source,from,to,still);
+        // deterministically via VideoRenderPipeline + BlockParticleBudget; single-frame PNG stills
+        // normally diagnose live-only vanilla block particles, EXCEPT architectural blueprint PNG
+        // exports which capture clean geometry without relying on live particle history.
+        boolean rejectBlockParticles = still && settings.blueprintOverlayLayout == null;
+        requireSupported(source, from, to, rejectBlockParticles);
     }
     public static void requireSupported(ActorTimelineSource source,float from,float to) {
         requireSupported(source,from,to,true);

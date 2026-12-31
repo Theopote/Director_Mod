@@ -595,19 +595,21 @@ public final class CameraTrackSampler {
             }
         }
 
-        // Phase 3.0: 正交相机片段接管投影模式、视口半高、安全裁剪面与精确朝向
+        // Phase 3.0: 正交相机片段接管投影模式、视口半高、安全裁剪面与精确朝向（支持关键帧动画）
         com.director.timeline.model.camera.CameraProjectionMode projectionMode =
                 com.director.timeline.model.camera.CameraProjectionMode.PERSPECTIVE;
         float orthoHalfHeight = 0.0f;
         if (activePathClip instanceof com.director.timeline.model.camera.path.OrthoPathClip orthoClip) {
+            var orthoState = orthoClip.sampleState(timeSeconds);
             projectionMode = orthoClip.getProjectionMode();
-            orthoHalfHeight = orthoClip.sampleOrthoHalfHeight(timeSeconds);
-            yaw = orthoClip.getYaw();
-            pitch = orthoClip.getPitch();
+            orthoHalfHeight = orthoState.orthoHalfHeight();
+            position = orthoState.cameraPosition();
+            yaw = orthoState.yaw();
+            pitch = orthoState.pitch();
             roll = 0.0f;
             fov = orthoClip.effectiveFov();
-            nearPlane = orthoClip.computeNearPlane(timeSeconds);
-            farPlane = orthoClip.computeFarPlane(timeSeconds);
+            nearPlane = orthoState.nearPlane();
+            farPlane = orthoState.farPlane();
             if (projectionMode == com.director.timeline.model.camera.CameraProjectionMode.TRUE_ORTHO) {
                 depthOfFieldEnabled = false;
             }

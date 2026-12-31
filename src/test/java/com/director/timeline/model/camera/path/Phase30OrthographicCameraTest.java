@@ -1,7 +1,13 @@
 package com.director.timeline.model.camera.path;
 
 import com.director.client.camera.BlueprintOverlayLayout;
+import com.director.core.animation.effect.EffectInstance;
+import com.director.core.animation.effect.EffectType;
+import com.director.export.video.ActorEffectExportDiagnostics;
 import com.director.export.video.BlueprintSheetCompositor;
+import com.director.export.video.VideoExportSettings;
+import com.director.timeline.model.TimelineClip;
+import com.director.timeline.model.TimelineInterpolation;
 import com.director.timeline.model.TimelineModel;
 import com.director.timeline.model.TimelineTrack;
 import com.director.timeline.model.TimelineViewportState;
@@ -21,6 +27,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -99,6 +106,11 @@ class Phase30OrthographicCameraTest {
         ortho.setFramingPadding(0.20f);
         ortho.setTelephotoFov(3.0f);
         ortho.setSectionNearOffset(4.5f);
+        ortho.setManualClippingPlanes(true);
+        ortho.setNearPlane(2.5f);
+        ortho.setFarPlane(1200.0f);
+        ortho.addOrUpdateKeyframe(new OrthoPathClip.OrthoKeyframe(2.0f, new Vec3d(10, 65, 0), 170.0f, 30.0f, 16.0f, true, 1.5f, 900.0f, TimelineInterpolation.LINEAR));
+        ortho.addOrUpdateKeyframe(new OrthoPathClip.OrthoKeyframe(8.0f, new Vec3d(30, 75, 20), -170.0f, 45.0f, 32.0f, true, 5.0f, 1500.0f, TimelineInterpolation.SMOOTH));
         ortho.getBlueprintConfig().setTheme(BlueprintOverlayConfig.Theme.DARK_BLUEPRINT);
         ortho.getBlueprintConfig().setCustomTitle("CLOCK TOWER");
         ortho.getBlueprintConfig().setSubtitle("LEVEL 1 PLAN");
@@ -124,9 +136,81 @@ class Phase30OrthographicCameraTest {
         assertEquals(0.20f, loaded.getFramingPadding(), 1e-4f);
         assertEquals(3.0f, loaded.getTelephotoFov(), 1e-4f);
         assertEquals(4.5f, loaded.getSectionNearOffset(), 1e-4f);
+        assertTrue(loaded.isManualClippingPlanes());
+        assertEquals(2.5f, loaded.getNearPlane(), 1e-4f);
+        assertEquals(1200.0f, loaded.getFarPlane(), 1e-4f);
+        assertEquals(2, loaded.getKeyframes().size());
+        assertEquals(TimelineInterpolation.LINEAR, loaded.getKeyframes().get(0).getInterpolation());
+        assertEquals(170.0f, loaded.getKeyframes().get(0).getYaw(), 1e-4f);
+        assertEquals(-170.0f, loaded.getKeyframes().get(1).getYaw(), 1e-4f);
+        assertEquals(32.0f, loaded.getKeyframes().get(1).getOrthoHalfHeight(), 1e-4f);
         assertEquals(BlueprintOverlayConfig.Theme.DARK_BLUEPRINT, loaded.getBlueprintConfig().getTheme());
         assertEquals("CLOCK TOWER", loaded.getBlueprintConfig().getCustomTitle());
         assertEquals("LEVEL 1 PLAN", loaded.getBlueprintConfig().getSubtitle());
+    }
+
+    @Test
+    void orthoKeyframesInterpolatePositionShortestArcYawViewportAndClippingPlanes() {
+        OrthoPathClip clip = new OrthoPathClip("Animated Ortho", 0.0f, 10.0f);
+        clip.setManualClippingPlanes(true);
+        clip.addOrUpdateKeyframe(new OrthoPathClip.OrthoKeyframe(0.0f, new Vec3d(0, 64, 0), 170.0f, 20.0f, 10.0f, true, 1.0f, 500.0f, TimelineInterpolation.LINEAR));
+        clip.addOrUpdateKeyframe(new OrthoPathClip.OrthoKeyframe(4.0f, new Vec3d(20, 84, 40), -170.0f, 40.0f, 30.0f, true, 9.0f, 1500.0f, TimelineInterpolation.STEP));
+        clip.addOrUpdateKeyframe(new OrthoPathClip.OrthoKeyframe(8.0f, new Vec3d(60, 100, 80), 0.0f, 60.0f, 50.0f, true, 15.0f, 2500.0f, TimelineInterpolation.SMOOTH));
+
+        TimelineTrack camTrack = new TimelineTrack("Cam", TrackType.CAMERA);
+        camTrack.addCameraPathClip(clip);
+        CameraTrackSampler sampler = new CameraTrackSampler();
+
+        // Midpoint of LINEAR segment (t=2s): shortest arc from 170° to -170° crosses 180°
+        CameraSample midLinear = sampler.sampleSnapshot(camTrack, List.of(), 2.0f).orElseThrow();
+        assertTrue(midLinear.isTrueOrthographic());
+        assertEquals(20.0f, midLinear.orthoHalfHeight(), 1e-4f);
+        assertEquals(5.0f, midLinear.nearPlane(), 1e-4f);
+        assertEquals(1000.0f, midLinear.farPlane(), 1e-4f);
+        assertEquals(30.0f, midLinear.pitch(), 1e-4f);
+        assertEquals(180.0f, Math.abs(midLinear.yaw()), 1e-3f, "Yaw must interpolate via shortest arc across 180 deg");
+
+        // STEP segment (t=6s holds t=4s keyframe values)
+        CameraSample midStep = sampler.sampleSnapshot(camTrack, List.of(), 6.0f).orElseThrow();
+        assertEquals(30.0f, midStep.orthoHalfHeight(), 1e-4f);
+        assertEquals(9.0f, midStep.nearPlane(), 1e-4f);
+        assertEquals(1500.0f, midStep.farPlane(), 1e-4f);
+
+        // Reverse sampling determinism: re-sampling t=2s yields identical values
+        CameraSample revLinear = sampler.sampleSnapshot(camTrack, List.of(), 2.0f).orElseThrow();
+        assertEquals(midLinear.position().x, revLinear.position().x, 1e-5);
+        assertEquals(midLinear.orthoHalfHeight(), revLinear.orthoHalfHeight(), 1e-5f);
+        assertEquals(midLinear.nearPlane(), revLinear.nearPlane(), 1e-5f);
+    }
+
+    @Test
+    void blueprintPngExportBypassesBlockParticleRejectionWhileRegularStillStillRejects() {
+        TimelineModel model = new TimelineModel(new TimelineViewportState(), false);
+        model.setSuppressPersistenceWrites(true);
+        TimelineTrack containerTrack = new TimelineTrack("Container Track 1", TrackType.CONTAINER);
+        model.addTrack(containerTrack);
+        TimelineClip containerClip = new TimelineClip("Building", 0.0f, 10.0f, 0xFF4A90D9);
+        containerClip.setBoundContainerId(UUID.randomUUID());
+        containerTrack.addClip(containerClip);
+        EffectInstance particleEffect = new EffectInstance(EffectType.DUST_BURST);
+        particleEffect.setEnabled(true);
+        containerClip.getAnimationConfigForEditing().addEffect(particleEffect);
+
+        VideoExportSettings regularStill = new VideoExportSettings();
+        regularStill.format = VideoExportSettings.FORMAT_PNG_STILL;
+        regularStill.stillTime = 5.0f;
+        assertThrows(IllegalStateException.class,
+                () -> ActorEffectExportDiagnostics.requireSupported(model, regularStill),
+                "Regular PNG still without blueprint overlay must still report unsupported block particles");
+
+        VideoExportSettings blueprintStill = new VideoExportSettings();
+        blueprintStill.format = VideoExportSettings.FORMAT_PNG_STILL;
+        blueprintStill.stillTime = 5.0f;
+        blueprintStill.blueprintOverlayLayout = BlueprintOverlayLayout.compute(
+                1920, 1080, 16.0f, 0.0f, OrthoViewPreset.PLAN_TOP,
+                new BlueprintOverlayConfig(), "Building", "Plan");
+        assertDoesNotThrow(() -> ActorEffectExportDiagnostics.requireSupported(model, blueprintStill),
+                "Architectural blueprint PNG still export must not be blocked by live container block particles");
     }
 
     @Test
@@ -179,6 +263,10 @@ class Phase30OrthographicCameraTest {
                 "gui.director.camera.ortho.preset.section",
                 "gui.director.camera.ortho.bp.theme.light",
                 "gui.director.camera.ortho.bp.theme.dark",
+                "gui.director.camera.ortho.manual_clipping",
+                "gui.director.camera.ortho.section.keyframes",
+                "gui.director.camera.ortho.kf.capture_view",
+                "gui.director.camera.ortho.export_resolution",
                 "gui.director.camera.ortho.export_png")) {
             assertTrue(en.has(key) && !en.get(key).getAsString().isBlank(), "Missing EN key: " + key);
             assertTrue(zh.has(key) && !zh.get(key).getAsString().isBlank(), "Missing ZH key: " + key);

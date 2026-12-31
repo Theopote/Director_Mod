@@ -6,6 +6,7 @@ import com.director.core.container.Container;
 import com.director.export.video.VideoExportManager;
 import com.director.export.video.VideoExportSettings;
 import com.director.i18n.DirectorI18n;
+import com.director.timeline.model.TimelineInterpolation;
 import com.director.timeline.model.TimelineModel;
 import com.director.timeline.model.TimelineTrack;
 import com.director.timeline.model.camera.CameraProjectionMode;
@@ -26,6 +27,7 @@ import imgui.type.ImBoolean;
 import imgui.type.ImInt;
 import imgui.type.ImString;
 import net.fabricmc.loader.api.FabricLoader;
+import net.minecraft.client.MinecraftClient;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.Box;
 import net.minecraft.util.math.Vec3d;
@@ -33,8 +35,10 @@ import net.minecraft.util.math.Vec3d;
 import java.nio.file.Path;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
+import java.util.List;
 import java.util.Objects;
 import java.util.Set;
+import java.util.UUID;
 
 /**
  * OrthoPathClipPropertyAdapter — 正交投影相机片段属性面板（Phase 3.0）。
@@ -45,9 +49,16 @@ import java.util.Set;
 public final class OrthoPathClipPropertyAdapter implements IPropertyAdapter<OrthoPathClip> {
 
     private static final DateTimeFormatter FILE_TS = DateTimeFormatter.ofPattern("yyyyMMdd_HHmmss");
+    private static final int[][] EXPORT_RESOLUTIONS = {
+            { 1920, 1080 },
+            { 2560, 1440 },
+            { 3840, 2160 }
+    };
 
     private final ImInt modeIdx = new ImInt(0);
     private final ImInt themeIdx = new ImInt(0);
+    private final ImInt exportResIdx = new ImInt(0);
+    private final ImBoolean manualClipping = new ImBoolean(false);
     private final ImBoolean bpEnabled = new ImBoolean(true);
     private final ImBoolean bpBorder = new ImBoolean(true);
     private final ImBoolean bpScaleBar = new ImBoolean(true);
@@ -247,12 +258,176 @@ public final class OrthoPathClipPropertyAdapter implements IPropertyAdapter<Orth
                     modified = true;
                 }
 
-                if (clip.getViewPreset().isSection()) {
+                float[] yawArr = { clip.getYaw() };
+                PropertyRow.field(tr("gui.director.camera.ortho.yaw"));
+                if (ImGui.dragFloat("##orthoYaw", yawArr, 0.5f, -180.0f, 180.0f, "%.1f°")) {
+                    clip.setYaw(yawArr[0]);
+                    refreshPreview(model);
+                    modified = true;
+                }
+
+                float[] pitchArr = { clip.getPitch() };
+                PropertyRow.field(tr("gui.director.camera.ortho.pitch"));
+                if (ImGui.dragFloat("##orthoPitch", pitchArr, 0.5f, -89.9f, 89.9f, "%.1f°")) {
+                    clip.setPitch(pitchArr[0]);
+                    refreshPreview(model);
+                    modified = true;
+                }
+
+                ImGui.separator();
+                manualClipping.set(clip.isManualClippingPlanes());
+                if (ImGui.checkbox(tr("gui.director.camera.ortho.manual_clipping"), manualClipping)) {
+                    OrthoPathClip before = clip.copy();
+                    clip.setManualClippingPlanes(manualClipping.get());
+                    commitSnapshot(model, clip, before, "Toggle Ortho Manual Clipping Planes");
+                    modified = true;
+                }
+                if (clip.isManualClippingPlanes()) {
+                    float[] nearArr = { clip.getNearPlane() };
+                    PropertyRow.field(tr("gui.director.camera.ortho.near_plane"));
+                    if (ImGui.dragFloat("##orthoNear", nearArr, 0.5f, OrthoPathClip.MIN_NEAR_PLANE,
+                            OrthoPathClip.MAX_NEAR_PLANE, "%.2f m")) {
+                        clip.setNearPlane(nearArr[0]);
+                        refreshPreview(model);
+                        modified = true;
+                    }
+                    float[] farArr = { clip.getFarPlane() };
+                    PropertyRow.field(tr("gui.director.camera.ortho.far_plane"));
+                    if (ImGui.dragFloat("##orthoFar", farArr, 2.0f, Math.max(OrthoPathClip.MIN_FAR_PLANE, clip.getNearPlane() + 0.5f),
+                            OrthoPathClip.MAX_FAR_PLANE, "%.1f m")) {
+                        clip.setFarPlane(farArr[0]);
+                        refreshPreview(model);
+                        modified = true;
+                    }
+                } else if (clip.getViewPreset().isSection()) {
                     float[] secOffset = { clip.getSectionNearOffset() };
                     PropertyRow.field(tr("gui.director.camera.ortho.section_offset"));
                     if (ImGui.dragFloat("##orthoSecOffset", secOffset, 0.5f, 0.0f, 256.0f, "%.1f m")) {
                         clip.setSectionNearOffset(secOffset[0]);
                         refreshPreview(model);
+                        modified = true;
+                    }
+                }
+            } finally {
+                ImGui.endDisabled();
+            }
+        }
+        Card.end();
+
+        // ==================== 2.5 关键帧动画（可移动镜头与视野/裁切面动画） ====================
+        if (Card.begin("ortho.keyframes", tr("gui.director.camera.ortho.section.keyframes"))) {
+            ImGui.beginDisabled(locked);
+            try {
+                float avail = ImGui.getContentRegionAvailX();
+                float spacingX = ImGui.getStyle().getItemSpacingX();
+                float halfW = Math.max(60f, (avail - spacingX) * 0.5f);
+                float playhead = model != null
+                        ? Math.clamp(model.getCurrentTime(), clip.getStartTime(), clip.getEndTime())
+                        : clip.getStartTime();
+
+                if (ImGui.button(tr("gui.director.camera.ortho.kf.capture_view"), halfW, 0)) {
+                    OrthoPathClip before = clip.copy();
+                    OrthoPathClip.SampledState cur = clip.sampleState(playhead);
+                    Vec3d targetCenter = cur.targetCenter();
+                    float kfYaw = cur.yaw();
+                    float kfPitch = cur.pitch();
+                    MinecraftClient client = MinecraftClient.getInstance();
+                    if (client != null && client.player != null) {
+                        kfYaw = client.player.getYaw();
+                        kfPitch = Math.clamp(client.player.getPitch(), -89.9f, 89.9f);
+                        // 将玩家当前眼睛位置沿视线前推 pullbackDistance 作为目标中心（若处于正交预览则保持原中心偏移）
+                        Vec3d eye = client.player.getEyePos();
+                        Vec3d forward = Vec3d.fromPolar(kfPitch, kfYaw).normalize();
+                        double dist = Math.max(8.0, clip.getPullbackDistance());
+                        targetCenter = eye.add(forward.multiply(dist));
+                    }
+                    clip.addOrUpdateKeyframe(new OrthoPathClip.OrthoKeyframe(
+                            playhead, targetCenter, kfYaw, kfPitch,
+                            cur.orthoHalfHeight(), clip.isManualClippingPlanes(),
+                            cur.nearPlane(), cur.farPlane(), TimelineInterpolation.SMOOTH));
+                    commitSnapshot(model, clip, before, "Capture Ortho View Keyframe");
+                    modified = true;
+                }
+                ImGui.sameLine();
+                if (ImGui.button(tr("gui.director.camera.ortho.kf.add_current"), halfW, 0)) {
+                    OrthoPathClip before = clip.copy();
+                    OrthoPathClip.SampledState cur = clip.sampleState(playhead);
+                    clip.addOrUpdateKeyframe(new OrthoPathClip.OrthoKeyframe(
+                            playhead, cur.targetCenter(), cur.yaw(), cur.pitch(),
+                            cur.orthoHalfHeight(), clip.isManualClippingPlanes(),
+                            cur.nearPlane(), cur.farPlane(), TimelineInterpolation.SMOOTH));
+                    commitSnapshot(model, clip, before, "Add Ortho Keyframe");
+                    modified = true;
+                }
+
+                List<OrthoPathClip.OrthoKeyframe> kfs = clip.getKeyframes();
+                if (kfs.isEmpty()) {
+                    UITheme.label(tr("gui.director.camera.ortho.kf.empty"), UITheme.DarkTheme.TEXT_DISABLED);
+                } else {
+                    UUID deleteId = null;
+                    UUID cycleInterpId = null;
+                    float seekTime = Float.NaN;
+                    for (int i = 0; i < kfs.size(); i++) {
+                        OrthoPathClip.OrthoKeyframe kf = kfs.get(i);
+                        ImGui.pushID(kf.getId().toString());
+                        try {
+                            String label = String.format("#%d  %.2fs  |  H=%.1fm  Y=%.0f° P=%.0f°",
+                                    i + 1, kf.getTime(), kf.getOrthoHalfHeight(), kf.getYaw(), kf.getPitch());
+                            float rowAvail = ImGui.getContentRegionAvailX();
+                            float interpW = 64f;
+                            float delW = 24f;
+                            float selectW = Math.max(80f, rowAvail - interpW - delW - spacingX * 2f);
+                            if (ImGui.button(label, selectW, 0)) {
+                                seekTime = kf.getTime();
+                            }
+                            ImGui.sameLine();
+                            String interpLabel = switch (kf.getInterpolation()) {
+                                case LINEAR -> tr("gui.director.camera.ortho.kf.interp.linear");
+                                case STEP -> tr("gui.director.camera.ortho.kf.interp.step");
+                                default -> tr("gui.director.camera.ortho.kf.interp.smooth");
+                            };
+                            if (ImGui.button(interpLabel, interpW, 0)) {
+                                cycleInterpId = kf.getId();
+                            }
+                            ImGui.sameLine();
+                            if (ImGui.button("X", delW, 0)) {
+                                deleteId = kf.getId();
+                            }
+                        } finally {
+                            ImGui.popID();
+                        }
+                    }
+                    if (Float.isFinite(seekTime) && model != null) {
+                        model.setCurrentTime(seekTime);
+                        TimelineCameraController.getInstance().previewAt(seekTime);
+                    }
+                    if (cycleInterpId != null) {
+                        OrthoPathClip before = clip.copy();
+                        for (OrthoPathClip.OrthoKeyframe kf : clip.getKeyframes()) {
+                            if (kf.getId().equals(cycleInterpId)) {
+                                TimelineInterpolation nextInterp = switch (kf.getInterpolation()) {
+                                    case SMOOTH -> TimelineInterpolation.LINEAR;
+                                    case LINEAR -> TimelineInterpolation.STEP;
+                                    default -> TimelineInterpolation.SMOOTH;
+                                };
+                                kf.setInterpolation(nextInterp);
+                                break;
+                            }
+                        }
+                        commitSnapshot(model, clip, before, "Change Ortho Keyframe Interpolation");
+                        modified = true;
+                    }
+                    if (deleteId != null) {
+                        OrthoPathClip before = clip.copy();
+                        if (clip.removeKeyframe(deleteId)) {
+                            commitSnapshot(model, clip, before, "Remove Ortho Keyframe");
+                            modified = true;
+                        }
+                    }
+                    if (ImGui.button(tr("gui.director.camera.ortho.kf.clear_all"), -1f, 0)) {
+                        OrthoPathClip before = clip.copy();
+                        clip.clearKeyframes();
+                        commitSnapshot(model, clip, before, "Clear Ortho Keyframes");
                         modified = true;
                     }
                 }
@@ -322,8 +497,12 @@ public final class OrthoPathClipPropertyAdapter implements IPropertyAdapter<Orth
                 }
 
                 ImGui.separator();
+                String[] resLabels = { "1920 x 1080 (1080p)", "2560 x 1440 (1440p)", "3840 x 2160 (4K)" };
+                PropertyRow.field(tr("gui.director.camera.ortho.export_resolution"));
+                ImGui.combo("##bpExportRes", exportResIdx, resLabels);
                 if (ImGui.button(tr("gui.director.camera.ortho.export_png"), -1f, UITheme.Spacing.BUTTON_HEIGHT)) {
-                    exportBlueprintPng(model, clip);
+                    int idx = Math.clamp(exportResIdx.get(), 0, EXPORT_RESOLUTIONS.length - 1);
+                    exportBlueprintPng(model, clip, EXPORT_RESOLUTIONS[idx][0], EXPORT_RESOLUTIONS[idx][1]);
                 }
             } finally {
                 ImGui.endDisabled();
@@ -365,6 +544,10 @@ public final class OrthoPathClipPropertyAdapter implements IPropertyAdapter<Orth
         dst.setTelephotoFov(src.getTelephotoFov());
         dst.setPullbackDistance(src.getPullbackDistance());
         dst.setSectionNearOffset(src.getSectionNearOffset());
+        dst.setManualClippingPlanes(src.isManualClippingPlanes());
+        dst.setNearPlane(src.getNearPlane());
+        dst.setFarPlane(src.getFarPlane());
+        dst.setKeyframes(src.getKeyframes());
         dst.setAlignedContainerId(src.getAlignedContainerId());
         dst.setBlueprintConfig(src.getBlueprintConfig());
     }
@@ -376,24 +559,25 @@ public final class OrthoPathClipPropertyAdapter implements IPropertyAdapter<Orth
         }
     }
 
-    private static void exportBlueprintPng(TimelineModel model, OrthoPathClip clip) {
+    private static void exportBlueprintPng(TimelineModel model, OrthoPathClip clip, int width, int height) {
         float time = model != null ? Math.clamp(model.getCurrentTime(), clip.getStartTime(), clip.getEndTime()) : clip.getStartTime();
         Path exportDir = FabricLoader.getInstance().getGameDir().resolve("director").resolve("blueprints");
         String fileName = "blueprint_" + clip.getViewPreset().name().toLowerCase(java.util.Locale.ROOT)
                 + "_" + LocalDateTime.now().format(FILE_TS) + ".png";
 
+        OrthoPathClip.SampledState state = clip.sampleState(time);
         VideoExportSettings settings = new VideoExportSettings();
         settings.format = VideoExportSettings.FORMAT_PNG_STILL;
-        settings.width = 1920;
-        settings.height = 1080;
+        settings.width = width;
+        settings.height = height;
         settings.stillTime = time;
         settings.cameraMode = VideoExportSettings.CAMERA_TRACK;
         settings.outputPath = exportDir.resolve(fileName).toString();
         if (clip.getBlueprintConfig().isEnabled()) {
             settings.blueprintOverlayLayout = BlueprintOverlayLayout.compute(
                     settings.width, settings.height,
-                    clip.sampleOrthoHalfHeight(time),
-                    clip.getYaw(),
+                    state.orthoHalfHeight(),
+                    state.yaw(),
                     clip.getViewPreset(),
                     clip.getBlueprintConfig(),
                     clip.getName(),

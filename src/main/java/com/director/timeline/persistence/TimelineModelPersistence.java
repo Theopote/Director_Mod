@@ -652,6 +652,10 @@ public class TimelineModelPersistence {
         public Float orthoTelephotoFov;
         public Float orthoPullbackDistance;
         public Float orthoSectionNearOffset;
+        public Boolean orthoManualClipping;
+        public Float orthoNearPlane;
+        public Float orthoFarPlane;
+        public List<OrthoKeyframeDTO> orthoKeyframes;
         public String orthoAlignedContainerId;
         public Boolean blueprintEnabled;
         public Boolean blueprintShowBorder;
@@ -664,6 +668,22 @@ public class TimelineModelPersistence {
 
         // CustomPathClip 参数
         public List<AutomationKeyframeDTO> cameraKeyframes = new ArrayList<>();
+    }
+
+    /**
+     * OrthoKeyframe DTO（Phase 3.0 正交相机动画关键帧）
+     */
+    public static final class OrthoKeyframeDTO {
+        public String id;
+        public float time;
+        public Vec3DTO targetCenter;
+        public float yaw;
+        public float pitch;
+        public float orthoHalfHeight;
+        public boolean manualClippingPlanes;
+        public float nearPlane;
+        public float farPlane;
+        public String interpolation;
     }
 
     /**
@@ -1159,6 +1179,26 @@ public class TimelineModelPersistence {
                         pathClipDTO.orthoTelephotoFov = ortho.getTelephotoFov();
                         pathClipDTO.orthoPullbackDistance = ortho.getPullbackDistance();
                         pathClipDTO.orthoSectionNearOffset = ortho.getSectionNearOffset();
+                        pathClipDTO.orthoManualClipping = ortho.isManualClippingPlanes();
+                        pathClipDTO.orthoNearPlane = ortho.getNearPlane();
+                        pathClipDTO.orthoFarPlane = ortho.getFarPlane();
+                        if (ortho.hasKeyframes()) {
+                            pathClipDTO.orthoKeyframes = new ArrayList<>();
+                            for (var kf : ortho.getKeyframes()) {
+                                OrthoKeyframeDTO kfDto = new OrthoKeyframeDTO();
+                                kfDto.id = kf.getId().toString();
+                                kfDto.time = kf.getTime();
+                                kfDto.targetCenter = Vec3DTO.fromVec3d(kf.getTargetCenter());
+                                kfDto.yaw = kf.getYaw();
+                                kfDto.pitch = kf.getPitch();
+                                kfDto.orthoHalfHeight = kf.getOrthoHalfHeight();
+                                kfDto.manualClippingPlanes = kf.isManualClippingPlanes();
+                                kfDto.nearPlane = kf.getNearPlane();
+                                kfDto.farPlane = kf.getFarPlane();
+                                kfDto.interpolation = kf.getInterpolation().name();
+                                pathClipDTO.orthoKeyframes.add(kfDto);
+                            }
+                        }
                         if (ortho.getAlignedContainerId() != null) {
                             pathClipDTO.orthoAlignedContainerId = ortho.getAlignedContainerId().toString();
                         }
@@ -1927,6 +1967,36 @@ public class TimelineModelPersistence {
                                 if (pathClipDTO.orthoTelephotoFov != null) ortho.setTelephotoFov(pathClipDTO.orthoTelephotoFov);
                                 if (pathClipDTO.orthoPullbackDistance != null) ortho.setPullbackDistance(pathClipDTO.orthoPullbackDistance);
                                 if (pathClipDTO.orthoSectionNearOffset != null) ortho.setSectionNearOffset(pathClipDTO.orthoSectionNearOffset);
+                                if (pathClipDTO.orthoManualClipping != null) ortho.setManualClippingPlanes(pathClipDTO.orthoManualClipping);
+                                if (pathClipDTO.orthoNearPlane != null) ortho.setNearPlane(pathClipDTO.orthoNearPlane);
+                                if (pathClipDTO.orthoFarPlane != null) ortho.setFarPlane(pathClipDTO.orthoFarPlane);
+                                if (pathClipDTO.orthoKeyframes != null && !pathClipDTO.orthoKeyframes.isEmpty()) {
+                                    List<com.director.timeline.model.camera.path.OrthoPathClip.OrthoKeyframe> loadedKfs = new ArrayList<>();
+                                    for (OrthoKeyframeDTO kfDto : pathClipDTO.orthoKeyframes) {
+                                        if (kfDto == null) continue;
+                                        UUID kfId = kfDto.id != null ? ParseUtils.uuidOrNull(kfDto.id, "OrthoKeyframe.id") : null;
+                                        TimelineInterpolation interp = TimelineInterpolation.SMOOTH;
+                                        if (kfDto.interpolation != null) {
+                                            try {
+                                                interp = TimelineInterpolation.valueOf(kfDto.interpolation);
+                                            } catch (IllegalArgumentException ignored) {
+                                            }
+                                        }
+                                        loadedKfs.add(new com.director.timeline.model.camera.path.OrthoPathClip.OrthoKeyframe(
+                                                kfId,
+                                                kfDto.time,
+                                                kfDto.targetCenter != null ? kfDto.targetCenter.toVec3d() : net.minecraft.util.math.Vec3d.ZERO,
+                                                kfDto.yaw,
+                                                kfDto.pitch,
+                                                kfDto.orthoHalfHeight,
+                                                kfDto.manualClippingPlanes,
+                                                kfDto.nearPlane,
+                                                kfDto.farPlane,
+                                                interp
+                                        ));
+                                    }
+                                    ortho.setKeyframes(loadedKfs);
+                                }
                                 if (pathClipDTO.orthoAlignedContainerId != null) {
                                     ortho.setAlignedContainerId(ParseUtils.uuidOrNull(pathClipDTO.orthoAlignedContainerId, "orthoAlignedContainerId"));
                                 }

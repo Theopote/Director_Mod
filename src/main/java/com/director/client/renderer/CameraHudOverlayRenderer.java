@@ -105,9 +105,110 @@ public final class CameraHudOverlayRenderer {
         int screenH = Math.max(1, client.getWindow().getScaledHeight());
 
         renderCameraViewportOverlay(context, screenW, screenH);
+        renderBlueprintPreviewOverlay(context, client, screenW, screenH);
         if (!TimelineCameraController.getInstance().isProgramPreviewMode()) {
             CameraPathEditController.getInstance().renderHudOverlay(context);
             InteractionHintRenderer.renderDragReadoutHud(context);
+        }
+    }
+
+    /**
+     * 编辑期建筑图纸图框轻量实时预览（仅在非导出状态下、当前激活正交片段且开启图纸叠加时绘制）。
+     */
+    private static void renderBlueprintPreviewOverlay(DrawContext context, MinecraftClient client, int screenW, int screenH) {
+        if (!com.director.client.camera.CameraRenderOverride.get().isTimelineOwner()) {
+            return;
+        }
+        TimelineTrack activeCameraTrack = TimelineCameraController.getInstance().getActiveCameraTrack();
+        if (activeCameraTrack == null) {
+            return;
+        }
+        com.director.timeline.model.TimelineModel model =
+                com.director.core.DirectorServices.get().containerTimeline().getTimelineModel();
+        if (model == null) {
+            return;
+        }
+        float t = model.getCurrentTime();
+        com.director.timeline.model.camera.path.OrthoPathClip activeOrtho = null;
+        for (com.director.timeline.model.camera.path.CameraPathClip clip : activeCameraTrack.getCameraPathClips()) {
+            if (clip instanceof com.director.timeline.model.camera.path.OrthoPathClip ortho
+                    && ortho.isEnabled()
+                    && t >= ortho.getStartTime() && t <= ortho.getEndTime()) {
+                activeOrtho = ortho;
+                break;
+            }
+        }
+        if (activeOrtho == null || !activeOrtho.getBlueprintConfig().isEnabled()) {
+            return;
+        }
+
+        com.director.timeline.model.camera.path.OrthoPathClip.SampledState state = activeOrtho.sampleState(t);
+        com.director.client.camera.BlueprintOverlayLayout.Layout layout =
+                com.director.client.camera.BlueprintOverlayLayout.compute(
+                        screenW, screenH,
+                        state.orthoHalfHeight(),
+                        state.yaw(),
+                        activeOrtho.getViewPreset(),
+                        activeOrtho.getBlueprintConfig(),
+                        activeOrtho.getName(),
+                        com.director.i18n.DirectorI18n.translate(activeOrtho.getViewPreset().i18nKey())
+                );
+
+        boolean dark = layout.theme() == com.director.timeline.model.camera.path.BlueprintOverlayConfig.Theme.DARK_BLUEPRINT;
+        int panelBg = dark ? TimelineColors.rgba(14, 38, 72, 185) : TimelineColors.rgba(248, 246, 240, 185);
+        int lineColor = dark ? TimelineColors.rgba(210, 236, 255, 220) : TimelineColors.rgba(28, 32, 38, 220);
+        int textColor = dark ? TimelineColors.rgba(235, 246, 255, 255) : TimelineColors.rgba(24, 28, 34, 255);
+        int accentColor = dark ? TimelineColors.rgba(110, 200, 255, 255) : TimelineColors.rgba(180, 42, 42, 255);
+
+        if (layout.showBorder()) {
+            var o = layout.outerBorder();
+            var in = layout.innerBorder();
+            drawRectOutline(context, o.x(), o.y(), o.right(), o.bottom(), lineColor, 2);
+            drawRectOutline(context, in.x(), in.y(), in.right(), in.bottom(), lineColor, 1);
+        }
+
+        if (layout.showScaleBar()) {
+            var sb = layout.scaleBarRect();
+            int pad = 4;
+            context.fill(sb.x() - pad, sb.y() - 14, sb.right() + pad, sb.bottom() + pad, panelBg);
+            drawRectOutline(context, sb.x() - pad, sb.y() - 14, sb.right() + pad, sb.bottom() + pad, lineColor, 1);
+            int segs = 4;
+            int segW = Math.max(2, sb.width() / segs);
+            for (int i = 0; i < segs; i++) {
+                int sx = sb.x() + i * segW;
+                int ex = (i == segs - 1) ? sb.right() : sx + segW;
+                context.fill(sx, sb.y(), ex, sb.bottom(), (i % 2 == 0) ? lineColor : panelBg);
+            }
+            drawRectOutline(context, sb.x(), sb.y(), sb.right(), sb.bottom(), lineColor, 1);
+            if (client.textRenderer != null) {
+                context.drawText(client.textRenderer, layout.scaleBlocks() + "m", sb.x(), sb.y() - 11, textColor, false);
+            }
+        }
+
+        if (layout.showNorthArrow()) {
+            int cx = layout.northCenterX();
+            int cy = layout.northCenterY();
+            int r = Math.max(10, layout.northRadius());
+            context.fill(cx - r, cy - r, cx + r, cy + r, panelBg);
+            drawRectOutline(context, cx - r, cy - r, cx + r, cy + r, lineColor, 1);
+            double rad = Math.toRadians(layout.northAngleDegrees());
+            int tipX = cx + (int) Math.round(Math.sin(rad) * (r - 3));
+            int tipY = cy - (int) Math.round(Math.cos(rad) * (r - 3));
+            context.fill(tipX - 2, tipY - 2, tipX + 2, tipY + 2, accentColor);
+            if (client.textRenderer != null) {
+                context.drawText(client.textRenderer, "N", cx - 3, cy - 4, accentColor, false);
+            }
+        }
+
+        if (layout.showTitleBlock()) {
+            var tb = layout.titleBlockRect();
+            context.fill(tb.x(), tb.y(), tb.right(), tb.bottom(), panelBg);
+            drawRectOutline(context, tb.x(), tb.y(), tb.right(), tb.bottom(), lineColor, 1);
+            if (client.textRenderer != null) {
+                context.drawText(client.textRenderer, layout.titleText(), tb.x() + 6, tb.y() + 6, textColor, false);
+                context.drawText(client.textRenderer, layout.subtitleText(), tb.x() + 6, tb.y() + 18, lineColor, false);
+                context.drawText(client.textRenderer, layout.scaleCaption(), tb.x() + 6, tb.y() + 30, accentColor, false);
+            }
         }
     }
 

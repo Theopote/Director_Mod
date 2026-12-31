@@ -1,17 +1,26 @@
 package com.director.timeline.model.camera.path;
 
+import com.director.timeline.model.TimelineInterpolation;
 import com.director.timeline.model.camera.CameraProjectionMode;
 import net.minecraft.util.math.Box;
 import net.minecraft.util.math.Vec3d;
 
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.List;
 import java.util.UUID;
 
 /**
- * OrthoPathClip — 正交投影摄像机片段（Phase 3.0）。
+ * OrthoPathClip — 可动画正交投影摄像机片段（Phase 3.0）。
  *
- * <p>默认使用真正交投影（{@link CameraProjectionMode#TRUE_ORTHO}），同时支持用户切换至
- * 光影兼容超长焦伪正交（{@link CameraProjectionMode#SHADER_COMPAT_TELEPHOTO}）。
- * 内置四视图预设、包围盒一键对齐算法以及建筑图纸图框配置。</p>
+ * <p>默认使用真正交投影（{@link CameraProjectionMode#TRUE_ORTHO}），同时支持光影兼容超长焦伪正交
+ * （{@link CameraProjectionMode#SHADER_COMPAT_TELEPHOTO}）。支持：</p>
+ * <ul>
+ *   <li>无关键帧模式：一键四视图预设与包围盒对齐，直接出建筑图纸；</li>
+ *   <li>关键帧动画模式：自由移动镜头、旋转角度、调节视野半高与远近裁切面并打关键帧，
+ *       按 Linear / Smooth / Step 平滑插值，完整支持时间线播放与视频导出。</li>
+ * </ul>
  */
 public class OrthoPathClip extends CameraPathClip {
 
@@ -22,20 +31,101 @@ public class OrthoPathClip extends CameraPathClip {
     public static final float MIN_TELEPHOTO_FOV = 1.0f;
     public static final float MAX_TELEPHOTO_FOV = 5.0f;
     public static final float DEFAULT_FRAMING_PADDING = 0.15f;
+    public static final float MIN_NEAR_PLANE = 0.05f;
+    public static final float MAX_NEAR_PLANE = 2048.0f;
+    public static final float MIN_FAR_PLANE = 1.0f;
+    public static final float MAX_FAR_PLANE = 8192.0f;
+
+    /** 正交相机动画关键帧（绝对时间线秒数）。 */
+    public static final class OrthoKeyframe {
+        private final UUID id;
+        private float time;
+        private Vec3d targetCenter;
+        private float yaw;
+        private float pitch;
+        private float orthoHalfHeight;
+        private boolean manualClippingPlanes;
+        private float nearPlane;
+        private float farPlane;
+        private TimelineInterpolation interpolation;
+
+        public OrthoKeyframe(float time, Vec3d targetCenter, float yaw, float pitch,
+                             float orthoHalfHeight, boolean manualClippingPlanes,
+                             float nearPlane, float farPlane, TimelineInterpolation interpolation) {
+            this(UUID.randomUUID(), time, targetCenter, yaw, pitch, orthoHalfHeight,
+                    manualClippingPlanes, nearPlane, farPlane, interpolation);
+        }
+
+        public OrthoKeyframe(UUID id, float time, Vec3d targetCenter, float yaw, float pitch,
+                             float orthoHalfHeight, boolean manualClippingPlanes,
+                             float nearPlane, float farPlane, TimelineInterpolation interpolation) {
+            this.id = id != null ? id : UUID.randomUUID();
+            this.time = Float.isFinite(time) ? Math.max(0.0f, time) : 0.0f;
+            this.targetCenter = targetCenter != null ? targetCenter : Vec3d.ZERO;
+            this.yaw = Float.isFinite(yaw) ? yaw : 0.0f;
+            this.pitch = Float.isFinite(pitch) ? Math.clamp(pitch, -89.9f, 89.9f) : 0.0f;
+            this.orthoHalfHeight = clampHalfHeight(orthoHalfHeight);
+            this.manualClippingPlanes = manualClippingPlanes;
+            this.nearPlane = clampNearPlane(nearPlane);
+            this.farPlane = clampFarPlane(farPlane, this.nearPlane);
+            this.interpolation = interpolation != null ? interpolation : TimelineInterpolation.SMOOTH;
+        }
+
+        public OrthoKeyframe copy() {
+            return new OrthoKeyframe(id, time, targetCenter, yaw, pitch, orthoHalfHeight,
+                    manualClippingPlanes, nearPlane, farPlane, interpolation);
+        }
+
+        public UUID getId() { return id; }
+        public float getTime() { return time; }
+        public void setTime(float time) { if (Float.isFinite(time)) this.time = Math.max(0.0f, time); }
+        public Vec3d getTargetCenter() { return targetCenter; }
+        public void setTargetCenter(Vec3d targetCenter) { this.targetCenter = targetCenter != null ? targetCenter : Vec3d.ZERO; }
+        public float getYaw() { return yaw; }
+        public void setYaw(float yaw) { if (Float.isFinite(yaw)) this.yaw = yaw; }
+        public float getPitch() { return pitch; }
+        public void setPitch(float pitch) { if (Float.isFinite(pitch)) this.pitch = Math.clamp(pitch, -89.9f, 89.9f); }
+        public float getOrthoHalfHeight() { return orthoHalfHeight; }
+        public void setOrthoHalfHeight(float h) { this.orthoHalfHeight = clampHalfHeight(h); }
+        public boolean isManualClippingPlanes() { return manualClippingPlanes; }
+        public void setManualClippingPlanes(boolean manual) { this.manualClippingPlanes = manual; }
+        public float getNearPlane() { return nearPlane; }
+        public void setNearPlane(float near) { this.nearPlane = clampNearPlane(near); this.farPlane = clampFarPlane(this.farPlane, this.nearPlane); }
+        public float getFarPlane() { return farPlane; }
+        public void setFarPlane(float far) { this.farPlane = clampFarPlane(far, this.nearPlane); }
+        public TimelineInterpolation getInterpolation() { return interpolation != null ? interpolation : TimelineInterpolation.SMOOTH; }
+        public void setInterpolation(TimelineInterpolation interp) { this.interpolation = interp != null ? interp : TimelineInterpolation.SMOOTH; }
+    }
+
+    /** 某一时刻采样后的完整正交相机状态。 */
+    public record SampledState(
+            Vec3d cameraPosition,
+            Vec3d targetCenter,
+            float yaw,
+            float pitch,
+            float orthoHalfHeight,
+            float nearPlane,
+            float farPlane
+    ) {}
 
     /** 默认固定为真正交模式，UI 提供选项与 Iris 光影兼容提示。 */
     private CameraProjectionMode projectionMode = CameraProjectionMode.TRUE_ORTHO;
     private OrthoViewPreset viewPreset = OrthoViewPreset.AXONOMETRIC_SW;
 
-    /** 视口中心目标点（世界坐标）。 */
+    /** 视口中心目标点（世界坐标，无关键帧时生效）。 */
     private Vec3d targetCenter = Vec3d.ZERO;
     private float yaw = OrthoViewPreset.AXONOMETRIC_SW.defaultYaw();
     private float pitch = OrthoViewPreset.AXONOMETRIC_SW.defaultPitch();
 
     /** 正交视口半高（单位：Minecraft 方块 / 米）。画面总高度严格等于 2 * orthoHalfHeight。 */
     private float orthoHalfHeight = DEFAULT_ORTHO_HALF_HEIGHT;
-    /** 可选结尾视口半高（NaN 表示不缩放，保持恒定画幅）。 */
+    /** 可选结尾视口半高（NaN 表示不缩放，保持恒定画幅；仅在无关键帧时生效）。 */
     private float endOrthoHalfHeight = Float.NaN;
+
+    /** 是否手动覆写远近裁切平面（关闭时自动根据包围盒退距计算安全裁切面）。 */
+    private boolean manualClippingPlanes = false;
+    private float nearPlane = 0.1f;
+    private float farPlane = 1000.0f;
 
     /** 一键对齐包围盒时的安全留白比例（0.0 ~ 0.45）。 */
     private float framingPadding = DEFAULT_FRAMING_PADDING;
@@ -43,11 +133,12 @@ public class OrthoPathClip extends CameraPathClip {
     private float telephotoFov = DEFAULT_TELEPHOTO_FOV;
     /** 真正交相机沿反方向退距（保证位于建筑包围盒外侧，防止视锥误剔除）。 */
     private float pullbackDistance = 64.0f;
-    /** 剖面视图近裁剪面偏移（0 表示默认近裁剪面；正值向目标推进）。 */
+    /** 剖面视图近裁剪面偏移（自动裁剪模式下叠加上去；0 表示默认）。 */
     private float sectionNearOffset = 0.0f;
     /** 可选关联容器 ID（用于记录上次一键对齐目标）。 */
     private UUID alignedContainerId;
 
+    private final List<OrthoKeyframe> keyframes = new ArrayList<>();
     private BlueprintOverlayConfig blueprintConfig = new BlueprintOverlayConfig();
 
     public OrthoPathClip(String name, float startTime, float endTime) {
@@ -61,7 +152,6 @@ public class OrthoPathClip extends CameraPathClip {
 
     @Override
     public void onEnter(CameraPathEnterContext context) {
-        // 正交片段由显式目标中心与视图角度驱动，若尚未设定中心则沿用入口位置作为初始中心。
         if (targetCenter == null && context != null && context.position != null) {
             targetCenter = context.position;
         }
@@ -69,13 +159,101 @@ public class OrthoPathClip extends CameraPathClip {
 
     @Override
     public CameraPathSample sample(float timeSeconds) {
-        Vec3d camPos = computeCameraPosition(timeSeconds);
-        Vec3d center = getTargetCenter();
-        return new CameraPathSample(camPos, center);
+        SampledState state = sampleState(timeSeconds);
+        return new CameraPathSample(state.cameraPosition(), state.targetCenter());
     }
 
-    /** 采样指定时间点的有效正交视口半高（支持可选首尾平滑缩放）。 */
+    /**
+     * 采样指定时间点的完整正交相机状态：
+     * 存在关键帧时按关键帧插值（位置、朝向、视口半高、远近裁切面）；
+     * 无关键帧时沿用静态参数及可选首尾视口半高缓动。
+     */
+    public SampledState sampleState(float timeSeconds) {
+        Vec3d center;
+        float sampledYaw;
+        float sampledPitch;
+        float halfH;
+        boolean manualClip;
+        float manualNear;
+        float manualFar;
+
+        if (keyframes.isEmpty()) {
+            center = getTargetCenter();
+            sampledYaw = this.yaw;
+            sampledPitch = this.pitch;
+            halfH = sampleStaticHalfHeight(timeSeconds);
+            manualClip = this.manualClippingPlanes;
+            manualNear = this.nearPlane;
+            manualFar = this.farPlane;
+        } else if (keyframes.size() == 1 || timeSeconds <= keyframes.get(0).getTime()) {
+            OrthoKeyframe k = keyframes.get(0);
+            center = k.getTargetCenter();
+            sampledYaw = k.getYaw();
+            sampledPitch = k.getPitch();
+            halfH = k.getOrthoHalfHeight();
+            manualClip = k.isManualClippingPlanes();
+            manualNear = k.getNearPlane();
+            manualFar = k.getFarPlane();
+        } else {
+            OrthoKeyframe last = keyframes.get(keyframes.size() - 1);
+            if (timeSeconds >= last.getTime()) {
+                center = last.getTargetCenter();
+                sampledYaw = last.getYaw();
+                sampledPitch = last.getPitch();
+                halfH = last.getOrthoHalfHeight();
+                manualClip = last.isManualClippingPlanes();
+                manualNear = last.getNearPlane();
+                manualFar = last.getFarPlane();
+            } else {
+                OrthoKeyframe k0 = keyframes.get(0);
+                OrthoKeyframe k1 = last;
+                for (int i = 0; i < keyframes.size() - 1; i++) {
+                    OrthoKeyframe a = keyframes.get(i);
+                    OrthoKeyframe b = keyframes.get(i + 1);
+                    if (timeSeconds >= a.getTime() && timeSeconds <= b.getTime()) {
+                        k0 = a;
+                        k1 = b;
+                        break;
+                    }
+                }
+                float span = k1.getTime() - k0.getTime();
+                float u = span > 1e-6f ? Math.clamp((timeSeconds - k0.getTime()) / span, 0.0f, 1.0f) : 0.0f;
+                TimelineInterpolation interp = k0.getInterpolation();
+                if (interp == TimelineInterpolation.STEP) {
+                    u = 0.0f;
+                } else if (interp == TimelineInterpolation.SMOOTH) {
+                    u = u * u * (3.0f - 2.0f * u);
+                }
+                center = lerpVec(k0.getTargetCenter(), k1.getTargetCenter(), u);
+                sampledYaw = lerpAngleDegrees(k0.getYaw(), k1.getYaw(), u);
+                sampledPitch = Math.clamp(k0.getPitch() + (k1.getPitch() - k0.getPitch()) * u, -89.9f, 89.9f);
+                halfH = clampHalfHeight(k0.getOrthoHalfHeight() + (k1.getOrthoHalfHeight() - k0.getOrthoHalfHeight()) * u);
+                manualClip = k0.isManualClippingPlanes() || k1.isManualClippingPlanes();
+                float n0 = k0.isManualClippingPlanes() ? k0.getNearPlane() : computeAutoNearPlane(k0.getOrthoHalfHeight());
+                float n1 = k1.isManualClippingPlanes() ? k1.getNearPlane() : computeAutoNearPlane(k1.getOrthoHalfHeight());
+                float f0 = k0.isManualClippingPlanes() ? k0.getFarPlane() : computeAutoFarPlane(k0.getOrthoHalfHeight(), n0);
+                float f1 = k1.isManualClippingPlanes() ? k1.getFarPlane() : computeAutoFarPlane(k1.getOrthoHalfHeight(), n1);
+                manualNear = clampNearPlane(n0 + (n1 - n0) * u);
+                manualFar = clampFarPlane(f0 + (f1 - f0) * u, manualNear);
+            }
+        }
+
+        double distance = computeDistanceForHalfHeight(halfH);
+        Vec3d forward = OrthoViewPreset.forwardFromYawPitch(sampledYaw, sampledPitch);
+        Vec3d camPos = center.subtract(forward.multiply(distance));
+
+        float resolvedNear = manualClip ? clampNearPlane(manualNear) : computeAutoNearPlane(halfH);
+        float resolvedFar = manualClip ? clampFarPlane(manualFar, resolvedNear) : computeAutoFarPlane(halfH, resolvedNear);
+
+        return new SampledState(camPos, center, sampledYaw, sampledPitch, halfH, resolvedNear, resolvedFar);
+    }
+
+    /** 采样指定时间点的有效正交视口半高。 */
     public float sampleOrthoHalfHeight(float timeSeconds) {
+        return sampleState(timeSeconds).orthoHalfHeight();
+    }
+
+    private float sampleStaticHalfHeight(float timeSeconds) {
         float startH = clampHalfHeight(orthoHalfHeight);
         if (!Float.isFinite(endOrthoHalfHeight)) {
             return startH;
@@ -87,14 +265,15 @@ public class OrthoPathClip extends CameraPathClip {
 
     /** 计算相机在世界空间中的精确位置（按投影模式自动确定安全退距）。 */
     public Vec3d computeCameraPosition(float timeSeconds) {
-        Vec3d forward = OrthoViewPreset.forwardFromYawPitch(yaw, pitch);
-        double distance = computeEffectiveDistance(timeSeconds);
-        return getTargetCenter().subtract(forward.multiply(distance));
+        return sampleState(timeSeconds).cameraPosition();
     }
 
     /** 计算当前投影模式下相机距目标中心的有效距离。 */
     public double computeEffectiveDistance(float timeSeconds) {
-        float halfH = sampleOrthoHalfHeight(timeSeconds);
+        return computeDistanceForHalfHeight(sampleOrthoHalfHeight(timeSeconds));
+    }
+
+    private double computeDistanceForHalfHeight(float halfH) {
         if (getProjectionMode() == CameraProjectionMode.SHADER_COMPAT_TELEPHOTO) {
             double halfFovRad = Math.toRadians(getTelephotoFov() * 0.5);
             double tanHalf = Math.tan(halfFovRad);
@@ -104,9 +283,8 @@ public class OrthoPathClip extends CameraPathClip {
         return Math.max(16.0, pullbackDistance);
     }
 
-    /** 计算当前投影模式下的安全近裁剪面距离。 */
-    public float computeNearPlane(float timeSeconds) {
-        double dist = computeEffectiveDistance(timeSeconds);
+    private float computeAutoNearPlane(float halfH) {
+        double dist = computeDistanceForHalfHeight(halfH);
         if (getProjectionMode() == CameraProjectionMode.SHADER_COMPAT_TELEPHOTO) {
             double span = Math.max(32.0, pullbackDistance);
             double baseNear = Math.max(0.5, dist - span);
@@ -115,11 +293,20 @@ public class OrthoPathClip extends CameraPathClip {
         return (float) Math.max(0.05, 0.1 + Math.max(0.0f, sectionNearOffset));
     }
 
-    /** 计算当前投影模式下的安全远裁剪面距离。 */
-    public float computeFarPlane(float timeSeconds) {
-        double dist = computeEffectiveDistance(timeSeconds);
+    private float computeAutoFarPlane(float halfH, float resolvedNear) {
+        double dist = computeDistanceForHalfHeight(halfH);
         double span = Math.max(128.0, pullbackDistance * 2.5);
-        return (float) Math.max(computeNearPlane(timeSeconds) + 64.0, dist + span);
+        return (float) Math.max(resolvedNear + 64.0, dist + span);
+    }
+
+    /** 计算当前投影模式下的近裁剪面距离。 */
+    public float computeNearPlane(float timeSeconds) {
+        return sampleState(timeSeconds).nearPlane();
+    }
+
+    /** 计算当前投影模式下的远裁剪面距离。 */
+    public float computeFarPlane(float timeSeconds) {
+        return sampleState(timeSeconds).farPlane();
     }
 
     /** 返回当前投影模式下的有效 FOV（真正交模式不使用 FOV，返回默认值 70°）。 */
@@ -140,14 +327,7 @@ public class OrthoPathClip extends CameraPathClip {
         }
     }
 
-    /**
-     * 一键对齐世界包围盒（容器或选区）：
-     * 将 8 个顶点投影到当前视图基向量 {@code (right, up, forward)} 上，
-     * 精确计算中心点、安全退距与带留白的正交视口半高。
-     *
-     * @param bounds      目标世界包围盒
-     * @param aspectRatio 画幅宽高比（如 16/9 ≈ 1.7778），必须 > 0
-     */
+    /** 一键对齐世界包围盒（容器或选区）。 */
     public void fitToBox(Box bounds, float aspectRatio) {
         if (bounds == null) return;
         double aspect = (Float.isFinite(aspectRatio) && aspectRatio > 0.05f) ? aspectRatio : (16.0 / 9.0);
@@ -181,6 +361,43 @@ public class OrthoPathClip extends CameraPathClip {
         this.pullbackDistance = (float) Math.max(32.0, maxF + 32.0);
     }
 
+    // ==================== 关键帧管理 ====================
+
+    public List<OrthoKeyframe> getKeyframes() {
+        return Collections.unmodifiableList(keyframes);
+    }
+
+    public boolean hasKeyframes() {
+        return !keyframes.isEmpty();
+    }
+
+    public void addOrUpdateKeyframe(OrthoKeyframe kf) {
+        if (kf == null) return;
+        keyframes.removeIf(existing -> existing.getId().equals(kf.getId())
+                || Math.abs(existing.getTime() - kf.getTime()) < 1e-4f);
+        keyframes.add(kf);
+        keyframes.sort(Comparator.comparingDouble(OrthoKeyframe::getTime));
+    }
+
+    public boolean removeKeyframe(UUID id) {
+        if (id == null) return false;
+        return keyframes.removeIf(k -> id.equals(k.getId()));
+    }
+
+    public void clearKeyframes() {
+        keyframes.clear();
+    }
+
+    public void setKeyframes(List<OrthoKeyframe> next) {
+        keyframes.clear();
+        if (next != null) {
+            for (OrthoKeyframe k : next) {
+                if (k != null) keyframes.add(k.copy());
+            }
+            keyframes.sort(Comparator.comparingDouble(OrthoKeyframe::getTime));
+        }
+    }
+
     @Override
     public OrthoPathClip copy() {
         OrthoPathClip copy = new OrthoPathClip(getName(), getStartTime(), getEndTime());
@@ -198,18 +415,45 @@ public class OrthoPathClip extends CameraPathClip {
         copy.pitch = this.pitch;
         copy.orthoHalfHeight = this.orthoHalfHeight;
         copy.endOrthoHalfHeight = this.endOrthoHalfHeight;
+        copy.manualClippingPlanes = this.manualClippingPlanes;
+        copy.nearPlane = this.nearPlane;
+        copy.farPlane = this.farPlane;
         copy.framingPadding = this.framingPadding;
         copy.telephotoFov = this.telephotoFov;
         copy.pullbackDistance = this.pullbackDistance;
         copy.sectionNearOffset = this.sectionNearOffset;
         copy.alignedContainerId = this.alignedContainerId;
+        copy.setKeyframes(this.keyframes);
         copy.blueprintConfig = this.blueprintConfig != null ? this.blueprintConfig.copy() : new BlueprintOverlayConfig();
         return copy;
+    }
+
+    private static Vec3d lerpVec(Vec3d a, Vec3d b, float t) {
+        return new Vec3d(
+                a.x + (b.x - a.x) * t,
+                a.y + (b.y - a.y) * t,
+                a.z + (b.z - a.z) * t
+        );
+    }
+
+    private static float lerpAngleDegrees(float a, float b, float t) {
+        float diff = ((b - a + 540.0f) % 360.0f) - 180.0f;
+        return a + diff * t;
     }
 
     private static float clampHalfHeight(float value) {
         if (!Float.isFinite(value)) return DEFAULT_ORTHO_HALF_HEIGHT;
         return Math.clamp(value, MIN_ORTHO_HALF_HEIGHT, MAX_ORTHO_HALF_HEIGHT);
+    }
+
+    private static float clampNearPlane(float value) {
+        if (!Float.isFinite(value)) return 0.1f;
+        return Math.clamp(value, MIN_NEAR_PLANE, MAX_NEAR_PLANE);
+    }
+
+    private static float clampFarPlane(float value, float near) {
+        if (!Float.isFinite(value)) return Math.max(near + 10.0f, 1000.0f);
+        return Math.clamp(Math.max(value, near + 1.0f), MIN_FAR_PLANE, MAX_FAR_PLANE);
     }
 
     // ==================== Getters & Setters ====================
@@ -256,6 +500,20 @@ public class OrthoPathClip extends CameraPathClip {
     public boolean hasEndOrthoHalfHeight() { return Float.isFinite(endOrthoHalfHeight); }
     public void setEndOrthoHalfHeight(float endOrthoHalfHeight) {
         this.endOrthoHalfHeight = Float.isFinite(endOrthoHalfHeight) ? clampHalfHeight(endOrthoHalfHeight) : Float.NaN;
+    }
+
+    public boolean isManualClippingPlanes() { return manualClippingPlanes; }
+    public void setManualClippingPlanes(boolean manualClippingPlanes) { this.manualClippingPlanes = manualClippingPlanes; }
+
+    public float getNearPlane() { return clampNearPlane(nearPlane); }
+    public void setNearPlane(float nearPlane) {
+        this.nearPlane = clampNearPlane(nearPlane);
+        this.farPlane = clampFarPlane(this.farPlane, this.nearPlane);
+    }
+
+    public float getFarPlane() { return clampFarPlane(farPlane, getNearPlane()); }
+    public void setFarPlane(float farPlane) {
+        this.farPlane = clampFarPlane(farPlane, getNearPlane());
     }
 
     public float getFramingPadding() { return framingPadding; }
