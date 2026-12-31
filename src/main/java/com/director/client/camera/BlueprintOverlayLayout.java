@@ -91,8 +91,8 @@ public final class BlueprintOverlayLayout {
         BlueprintOverlayConfig cfg = config != null ? config : new BlueprintOverlayConfig();
         OrthoViewPreset safePreset = preset != null ? preset : OrthoViewPreset.AXONOMETRIC_SW;
 
-        int margin = Math.max(12, Math.round(Math.min(w, h) * 0.025f));
-        int innerInset = Math.max(4, Math.round(margin * 0.25f));
+        int margin = Math.max(10, Math.round(Math.min(w, h) * 0.020f));
+        int innerInset = Math.max(3, Math.round(margin * 0.25f));
         Rect outer = new Rect(margin, margin, Math.max(16, w - margin * 2), Math.max(16, h - margin * 2));
         Rect inner = new Rect(
                 outer.x() + innerInset,
@@ -103,11 +103,11 @@ public final class BlueprintOverlayLayout {
 
         // 比例尺换算：画面总高度 h 对应 2 * orthoHalfHeight 方块（米）
         double pixelsPerBlock = h / (2.0 * safeHalfH);
-        double targetBarPx = w * 0.15;
+        double targetBarPx = w * 0.13;
         int chosenBlocks = pickStandardScaleBlocks(targetBarPx / Math.max(1e-5, pixelsPerBlock));
-        int barWidthPx = Math.max(40, Math.min(inner.width() / 3, (int) Math.round(chosenBlocks * pixelsPerBlock)));
-        int barHeightPx = Math.max(8, Math.round(h * 0.011f));
-        int pad = Math.max(14, Math.round(Math.min(w, h) * 0.022f));
+        int barWidthPx = Math.max(36, Math.min(inner.width() / 4, (int) Math.round(chosenBlocks * pixelsPerBlock)));
+        int barHeightPx = Math.max(6, Math.round(h * 0.009f));
+        int pad = Math.max(10, Math.round(Math.min(w, h) * 0.016f));
         Rect scaleRect = new Rect(
                 inner.x() + pad,
                 inner.bottom() - pad - barHeightPx,
@@ -115,16 +115,16 @@ public final class BlueprintOverlayLayout {
                 barHeightPx
         );
 
-        // 指北针（右上角内侧）：Minecraft 中 -Z 为北，yaw=0 朝南(+Z)，因此屏幕上方为北时指针朝上(0°)
-        int northRadius = Math.max(16, Math.round(Math.min(w, h) * 0.032f));
+        // 指北针（右上角内侧，紧凑比例）：Minecraft 中 -Z 为北，yaw=0 朝南(+Z)
+        int northRadius = Math.max(11, Math.round(Math.min(w, h) * 0.020f));
         int northCx = inner.right() - pad - northRadius;
         int northCy = inner.y() + pad + northRadius;
         // 相机朝向 yawDeg 时，正北(-Z) 在屏幕中的顺时针偏转角：
         float northAngleDeg = normalizeDegrees(180.0f - cameraYawDegrees);
 
-        // 标题栏（右下角内侧）
-        int titleW = Math.max(180, Math.min(inner.width() / 3, Math.round(w * 0.24f)));
-        int titleH = Math.max(54, Math.round(h * 0.085f));
+        // 标题栏（右下角内侧，紧凑建筑图签）
+        int titleW = Math.max(136, Math.min(inner.width() / 4, Math.round(w * 0.175f)));
+        int titleH = Math.max(38, Math.round(h * 0.058f));
         Rect titleRect = new Rect(
                 inner.right() - titleW,
                 inner.bottom() - titleH,
@@ -138,7 +138,7 @@ public final class BlueprintOverlayLayout {
         String subtitle = !cfg.getSubtitle().isBlank()
                 ? cfg.getSubtitle()
                 : (viewLabel != null && !viewLabel.isBlank() ? viewLabel : safePreset.name());
-        String scaleCaption = String.format("1 block = 1m  |  Bar: %dm (%d blk)", chosenBlocks, chosenBlocks);
+        String scaleCaption = String.format("1 blk = 1m | Bar: %dm", chosenBlocks);
 
         return new Layout(
                 w, h,

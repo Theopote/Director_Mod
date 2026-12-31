@@ -229,9 +229,10 @@ public final class CameraHudOverlayRenderer {
             context.fill(tbx, tby, tbr, tbb, panelBg);
             drawRectOutline(context, tbx, tby, tbr, tbb, lineColor, 1);
             if (client.textRenderer != null) {
-                context.drawText(client.textRenderer, layout.titleText(), tbx + 6, tby + 6, textColor, false);
-                context.drawText(client.textRenderer, layout.subtitleText(), tbx + 6, tby + 18, lineColor, false);
-                context.drawText(client.textRenderer, layout.scaleCaption(), tbx + 6, tby + 30, accentColor, false);
+                int lineH = Math.max(10, (tb.height() - 8) / 3);
+                context.drawText(client.textRenderer, layout.titleText(), tbx + 5, tby + 4, textColor, false);
+                context.drawText(client.textRenderer, layout.subtitleText(), tbx + 5, tby + 4 + lineH, lineColor, false);
+                context.drawText(client.textRenderer, layout.scaleCaption(), tbx + 5, tby + 4 + lineH * 2, accentColor, false);
             }
         }
     }
