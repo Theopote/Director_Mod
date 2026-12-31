@@ -250,6 +250,17 @@ class Phase30OrthographicCameraTest {
         // Max half-height up to 1024m
         clip.setOrthoHalfHeight(1024.0f);
         assertEquals(1024.0f, clip.getOrthoHalfHeight(), 1e-4f);
+
+        // Keyframe offset, remap, and upsert preserve animation contract
+        clip.upsertKeyframeFromState(2.0f, new Vec3d(0, 64, 0), 180.0f, 89.9f, 40.0f, false, 0.1f, 1000.0f);
+        clip.upsertKeyframeFromState(6.0f, new Vec3d(50, 64, 0), 180.0f, 89.9f, 80.0f, false, 0.1f, 1000.0f);
+        assertEquals(2, clip.getKeyframes().size());
+        clip.offsetKeyframes(3.0f);
+        assertEquals(5.0f, clip.getKeyframes().get(0).getTime(), 1e-4f);
+        assertEquals(9.0f, clip.getKeyframes().get(1).getTime(), 1e-4f);
+        clip.remapKeyframes(3.0f, 13.0f, 0.0f, 20.0f);
+        assertEquals(4.0f, clip.getKeyframes().get(0).getTime(), 1e-4f);
+        assertEquals(12.0f, clip.getKeyframes().get(1).getTime(), 1e-4f);
     }
 
     @Test

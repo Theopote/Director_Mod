@@ -1711,6 +1711,45 @@ public class TimelineRenderer {
                     drawKeyframeShape(drawList, kxAligned, centerY, keyframeSize,
                             kfColor, keyframe.getKeyType(), keySelected);
                 }
+            } else if (clip instanceof com.director.timeline.model.camera.path.OrthoPathClip orthoPathClip
+                    && orthoPathClip.hasKeyframes()) {
+                float centerY = pathClipY + pathClipHeight * 0.5f;
+                float origStart = clip.getStartTime();
+                float origEnd = clip.getEndTime();
+                boolean clipTransformed = Math.abs(startTime - origStart) > 1e-5f
+                        || Math.abs(endTime - origEnd) > 1e-5f;
+                float origDuration = origEnd - origStart;
+                float newDuration = Math.max(0f, endTime - startTime);
+                for (var kf : orthoPathClip.getKeyframes()) {
+                    if (kf == null) {
+                        continue;
+                    }
+                    float keyTime = kf.getTime();
+                    if (clipTransformed) {
+                        float normalized = origDuration > 1e-4f
+                                ? Math.max(0f, Math.min(1f, (keyTime - origStart) / origDuration))
+                                : 0f;
+                        keyTime = startTime + normalized * newDuration;
+                    }
+                    if (keyTime < startTime || keyTime > endTime || keyTime < visibleStart || keyTime > visibleEnd) {
+                        continue;
+                    }
+                    float kx = math.timeToX(keyTime);
+                    if (kx < contentX || kx > contentX + contentW) {
+                        continue;
+                    }
+                    float kxAligned = (float) Math.floor(kx) + 0.5f;
+                    int kfColor = isTrackLocked
+                            ? TimelineColors.grayscale(TimelineColors.COLOR_KEYFRAME)
+                            : TimelineColors.COLOR_KEYFRAME;
+                    drawList.addRectFilled(kxAligned - 1.5f, pathClipY + 3f, kxAligned + 1.5f,
+                            pathClipY + pathClipHeight - 3f, TimelineColors.rgba(0, 0, 0, 80));
+                    drawList.addRectFilled(kxAligned - 0.5f, pathClipY + 3f, kxAligned + 0.5f,
+                            pathClipY + pathClipHeight - 3f, kfColor);
+                    float keyframeSize = TimelineClipRenderer.KEYFRAME_RADIUS * 1.2f;
+                    drawKeyframeShape(drawList, kxAligned, centerY, keyframeSize,
+                            kfColor, com.director.timeline.model.camera.CameraKeyframe.KeyType.SMOOTH, false);
+                }
             }
         }
     }
@@ -1796,6 +1835,10 @@ public class TimelineRenderer {
 
         if (pathType == CameraPathType.CUSTOM && clip instanceof com.director.timeline.model.camera.path.CustomPathClip custom) {
             return typeName + " · " + custom.getKeyframes().size() + " KF";
+        }
+        if (pathType == CameraPathType.ORTHOGRAPHIC && clip instanceof com.director.timeline.model.camera.path.OrthoPathClip ortho
+                && ortho.hasKeyframes()) {
+            return typeName + " · " + ortho.getKeyframes().size() + " KF";
         }
         
         return typeName;

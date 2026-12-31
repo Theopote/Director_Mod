@@ -90,6 +90,8 @@ public class MovePathClipCommand extends BaseTimelineCommand {
     private void applyTimes(float start, float end) {
         if (clip instanceof CustomPathClip customPathClip) {
             customPathClip.offsetKeyframes(start - clip.getStartTime());
+        } else if (clip instanceof com.director.timeline.model.camera.path.OrthoPathClip orthoPathClip) {
+            orthoPathClip.offsetKeyframes(start - clip.getStartTime());
         }
         clip.setStartTime(start);
         clip.setEndTime(end);

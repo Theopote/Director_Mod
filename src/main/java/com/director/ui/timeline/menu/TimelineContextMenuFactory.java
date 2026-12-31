@@ -1305,6 +1305,37 @@ public class TimelineContextMenuFactory {
                 );
             });
             builder.separator();
+        } else if (clip instanceof com.director.timeline.model.camera.path.OrthoPathClip orthoPathClip) {
+            builder.item(tr(DirectorLang.Timeline.ContextMenu.ADD_CAMERA_KEYFRAME), () -> {
+                float currentTime = Math.max(orthoPathClip.getStartTime(),
+                        Math.min(orthoPathClip.getEndTime(), model.getCurrentTime()));
+                var before = orthoPathClip.copy();
+                var cur = orthoPathClip.sampleState(currentTime);
+                orthoPathClip.upsertKeyframeFromState(
+                        currentTime,
+                        cur.targetCenter(),
+                        cur.yaw(),
+                        cur.pitch(),
+                        cur.orthoHalfHeight(),
+                        orthoPathClip.isManualClippingPlanes(),
+                        cur.nearPlane(),
+                        cur.farPlane()
+                );
+                var after = orthoPathClip.copy();
+                commandHistory.executeCommand(new com.director.ui.timeline.commands.StateChangeCommand(
+                        model,
+                        "Add Ortho Camera Keyframe",
+                        () -> {
+                            orthoPathClip.setKeyframes(before.getKeyframes());
+                            com.director.timeline.playback.camera.TimelineCameraController.getInstance().previewAt(model.getCurrentTime());
+                        },
+                        () -> {
+                            orthoPathClip.setKeyframes(after.getKeyframes());
+                            com.director.timeline.playback.camera.TimelineCameraController.getInstance().previewAt(model.getCurrentTime());
+                        }
+                ));
+            });
+            builder.separator();
         }
 
         builder.item(tr("gui.director.camera.copy_path_clip"), () ->

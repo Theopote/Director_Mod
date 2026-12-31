@@ -313,6 +313,55 @@ public class OrthoPathClip extends CameraPathClip {
         this.targetCenter = getTargetCenter().add(right.multiply(r)).add(up.multiply(u));
     }
 
+    /** 整体平移所有正交关键帧的时间（拖动片段位置时调用）。 */
+    public void offsetKeyframes(float deltaTime) {
+        if (!Float.isFinite(deltaTime) || Math.abs(deltaTime) < 1e-6f || keyframes.isEmpty()) {
+            return;
+        }
+        for (OrthoKeyframe kf : keyframes) {
+            if (kf != null) {
+                kf.setTime(Math.max(0.0f, kf.getTime() + deltaTime));
+            }
+        }
+        keyframes.sort(Comparator.comparingDouble(OrthoKeyframe::getTime));
+    }
+
+    /** 按新旧片段起止时间线性重映射所有正交关键帧（缩放片段长度时调用）。 */
+    public void remapKeyframes(float oldStart, float oldEnd, float newStart, float newEnd) {
+        if (keyframes.isEmpty()) {
+            return;
+        }
+        float oldDur = oldEnd - oldStart;
+        float newDur = Math.max(0.0f, newEnd - newStart);
+        for (OrthoKeyframe kf : keyframes) {
+            if (kf == null) continue;
+            float norm = oldDur > 1e-4f
+                    ? Math.clamp((kf.getTime() - oldStart) / oldDur, 0.0f, 1.0f)
+                    : 0.0f;
+            kf.setTime(Math.max(0.0f, newStart + norm * newDur));
+        }
+        keyframes.sort(Comparator.comparingDouble(OrthoKeyframe::getTime));
+    }
+
+    /** 重新按时间排序关键帧。 */
+    public void sortKeyframes() {
+        keyframes.sort(Comparator.comparingDouble(OrthoKeyframe::getTime));
+    }
+
+    /** 在指定时刻更新已有邻近关键帧（保留其插值类型）或插入新关键帧。 */
+    public void upsertKeyframeFromState(float timeSeconds, Vec3d center, float kfYaw, float kfPitch,
+                                        float halfH, boolean manualClip, float near, float far) {
+        TimelineInterpolation interp = TimelineInterpolation.SMOOTH;
+        for (OrthoKeyframe existing : keyframes) {
+            if (existing != null && Math.abs(existing.getTime() - timeSeconds) <= 0.02f) {
+                interp = existing.getInterpolation();
+                break;
+            }
+        }
+        addOrUpdateKeyframe(new OrthoKeyframe(timeSeconds, center, kfYaw, kfPitch,
+                halfH, manualClip, near, far, interp));
+    }
+
     /** 计算当前投影模式下的近裁剪面距离。 */
     public float computeNearPlane(float timeSeconds) {
         return sampleState(timeSeconds).nearPlane();
@@ -542,7 +591,7 @@ public class OrthoPathClip extends CameraPathClip {
 
     public float getPullbackDistance() { return pullbackDistance; }
     public void setPullbackDistance(float pullbackDistance) {
-        if (Float.isFinite(pullbackDistance)) this.pullbackDistance = Math.clamp(pullbackDistance, 16.0f, 2048.0f);
+        if (Float.isFinite(pullbackDistance)) this.pullbackDistance = Math.clamp(pullbackDistance, 16.0f, 4096.0f);
     }
 
     public float getSectionNearOffset() { return sectionNearOffset; }

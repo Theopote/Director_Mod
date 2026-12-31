@@ -74,12 +74,21 @@ public class ResizePathClipCommand extends BaseTimelineCommand {
                     originalKeyframeTimes.put(kf.getId(), kf.getTime());
                 }
             }
+        } else if (clip instanceof com.director.timeline.model.camera.path.OrthoPathClip ortho && originalKeyframeTimes == null) {
+            originalKeyframeTimes = new HashMap<>();
+            for (var kf : ortho.getKeyframes()) {
+                if (kf != null && kf.getId() != null) {
+                    originalKeyframeTimes.put(kf.getId(), kf.getTime());
+                }
+            }
         }
 
         float previousStart = clip.getStartTime();
         float previousEnd = clip.getEndTime();
         if (clip instanceof CustomPathClip customPathClip) {
             customPathClip.remapKeyframes(previousStart, previousEnd, newStart, newEnd);
+        } else if (clip instanceof com.director.timeline.model.camera.path.OrthoPathClip orthoPathClip) {
+            orthoPathClip.remapKeyframes(previousStart, previousEnd, newStart, newEnd);
         }
         clip.setStartTime(newStart);
         clip.setEndTime(newEnd);
@@ -103,6 +112,13 @@ public class ResizePathClipCommand extends BaseTimelineCommand {
                 }
             }
             custom.onKeyframeChanged();
+        } else if (clip instanceof com.director.timeline.model.camera.path.OrthoPathClip ortho && originalKeyframeTimes != null) {
+            for (var kf : ortho.getKeyframes()) {
+                if (kf != null && kf.getId() != null && originalKeyframeTimes.containsKey(kf.getId())) {
+                    kf.setTime(originalKeyframeTimes.get(kf.getId()));
+                }
+            }
+            ortho.sortKeyframes();
         }
         clip.setStartTime(oldStart);
         clip.setEndTime(oldEnd);
