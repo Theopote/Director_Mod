@@ -18,10 +18,22 @@ final class SoloStagingPanel {
     private final imgui.type.ImBoolean atStops=new imgui.type.ImBoolean(false);
     boolean atStops() { return atStops.get(); }
     private String error;
+    private SequenceTerrain.Blocked blocked;
+    private SoloStaging.Plan blockedPlan;
+    void cancelRouting() { detour.reset(); }
+    private final SoloDetour detour=new SoloDetour();
+
+    boolean routeControls(TimelineModel model,UUID actor,com.director.actor.animation.ActorPerformance.Recipe recipe,
+                          SoloSequenceEditor editor,boolean disabled) {
+        if (disabled || blocked==null || !editor.active()) { detour.reset(); return false; }
+        var track=ActorAnimationAssetEditing.resolveActorTrack(model,actor);
+        return detour.draw(model,track,recipe,editor,blocked,blockedPlan,terrain);
+    }
     private final SequenceTerrain terrain=new SequenceTerrain();
     private final imgui.type.ImBoolean showRoutes=new imgui.type.ImBoolean(true);
 
     void clear() {
+        detour.reset();
         timing.set(0);
         target=null;
         camera=false;
@@ -68,6 +80,7 @@ final class SoloStagingPanel {
         }
         if (recipe.hasMoves()) ImGui.checkbox(text("solo_show_routes"),showRoutes);
         error=null;
+        blocked=null;
         float resolvedSpeed=speed;
         try {
             if (target!=null && choice.get()>=actors.size()+2) throw new IllegalArgumentException(text("solo_missing"));
@@ -77,6 +90,7 @@ final class SoloStagingPanel {
             resolvedSpeed=plan.speed();
             var payload=track.getActorTrackPayload();
             ActorMotionDrop.validateTrack(model,track,payload,actorId,plan.start(),plan.end(),null);
+            blockedPlan=plan;
             var routes=SequenceRoutes.build(payload,plan,recipe,terrain);
             boolean allowPreview = !model.isPlaying() && !model.isScrubbing();
             if (!routes.isEmpty()) {
@@ -98,6 +112,7 @@ final class SoloStagingPanel {
             if (!model.isPlaying() && !model.isScrubbing()
                     && showRoutes.get() && invalid instanceof SequenceTerrain.Blocked failure)
                 SequenceRoutePreview.show(model,failure.completed,failure);
+            if (invalid instanceof SequenceTerrain.Blocked failed) blocked=failed;
             error=invalid.getMessage();
             ImGui.textWrapped(error);
             return resolvedSpeed;

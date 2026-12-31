@@ -467,6 +467,70 @@ class SoloStagingTest {
         assertThrows(IllegalArgumentException.class,()->SequenceRoutes.polyline(new Vector3f(),new Vector3f(0,1,0),1));
     }
 
+    @Test void multiPointSearchNavigatesAlternatingWallsAndKeepsControlsPortable() {
+        var blocks=List.of(new Box(-1,-1,-3,10,0,3),new Box(2,0,-4,3,4,.75),new Box(5,0,-.75,6,4,4));
+        var terrain=new ActorGroundTerrain(new ActorGroundTerrain.CollisionWorld() {
+            public boolean loaded(Box bounds) { return true; }
+            public Iterable<Box> collisions(Box bounds) { return blocks.stream().filter(bounds::intersects).toList(); }
+        },new ActorCollisionDimensions(.6,1.8));
+        var ground=new SequenceTerrain(terrain);
+        var recipe=new ActorPerformance.Recipe(ActorPerformance.GREETING,1,1,false,0,0,0,
+                List.of(Step.move(new Destination(true,8,0,0,true,.3f,true),3,.2f),new Step("nod")));
+        var payload=first.getActorTrackPayload();
+        var plan=SoloStaging.plan(payload,0,recipe.duration(),1,PLAYHEAD);
+        var blocked=assertThrows(SequenceTerrain.Blocked.class,()->SequenceRoutes.build(payload,plan,recipe,ground));
+        var search=new SequenceDetour(blocked,terrain,recipe);
+        int passes=0;
+        while (!search.advance(terrain)) assertTrue(++passes<1000);
+        var via=search.controls();
+        assertTrue(via.stream().anyMatch(p->p.side()>1));
+        assertTrue(via.stream().anyMatch(p->p.side()< -1));
+        var next=SequenceDetour.replace(recipe,search.move,d->d.withVia(via));
+        var actual=SequenceRoutes.build(payload,plan,next,ground).getFirst();
+        assertEquals(8,actual.to().x);
+        assertEquals(3,actual.end());
+        var template=new EnsembleTemplate(List.of(new EnsembleTemplate.Role("A",next,1,0,-1),walkingRole("B",0,1)));
+        assertEquals(template,EnsembleTemplate.decode(template.encode()));
+        var d=next.sequence().getFirst().destination();
+        var rotated=SequenceRoutes.polyline(new Vector3f(10,0,0),new Vector3f(10,0,8),d);
+        assertEquals(10-via.getFirst().side(),rotated.get(1).x,.001f);
+        assertEquals(8*via.getFirst().fraction(),rotated.get(1).z,.001f);
+        assertEquals(via,SoloSequenceEditor.atPoint(next.sequence().getFirst(),new net.minecraft.util.math.Vec3d(4,0,0)).destination().via());
+        assertEquals(1,first.getClips().size());
+    }
+
+    @Test void unreachableDetourTerminatesWithoutChangingTheTimeline() {
+        var blocks=List.of(new Box(-8,-1,-8,12,0,8),new Box(1,0,-12,2,5,12));
+        var terrain=new ActorGroundTerrain(new ActorGroundTerrain.CollisionWorld() {
+            public boolean loaded(Box bounds) { return true; }
+            public Iterable<Box> collisions(Box bounds) { return blocks.stream().filter(bounds::intersects).toList(); }
+        },new ActorCollisionDimensions(.6,1.8));
+        var recipe=groundWalk();
+        var payload=first.getActorTrackPayload();
+        var plan=SoloStaging.plan(payload,0,recipe.duration(),1,PLAYHEAD);
+        var failure=assertThrows(SequenceTerrain.Blocked.class,
+                ()->SequenceRoutes.build(payload,plan,recipe,new SequenceTerrain(terrain)));
+        var task=new SequenceDetour(failure,terrain,recipe);
+        int passes=0;
+        while (!task.advance(terrain)) assertTrue(++passes<7000);
+        assertThrows(IllegalArgumentException.class,task::controls);
+        assertEquals(1,first.getClips().size());
+        assertFalse(history.undo());
+    }
+
+    @Test void routeControlsRejectInvalidGeometryAndCanReset() {
+        var d=new Destination(true,5,0,0,true);
+        var mid=RoutePointEditor.between(List.of(),0);
+        assertEquals(.5f,mid.fraction());
+        assertEquals(.25f,RoutePointEditor.between(List.of(mid),0).fraction());
+        assertEquals(.75f,RoutePointEditor.between(List.of(mid),1).fraction());
+        assertEquals(d,d.withVia(List.of(mid)).withVia(List.of()));
+        assertThrows(IllegalArgumentException.class,()->d.withVia(java.util.Collections.nCopies(33,mid)));
+        assertThrows(IllegalArgumentException.class,()->new ActorPerformance.Via(Float.NaN,0));
+        assertThrows(IllegalArgumentException.class,()->SequenceRoutes.polyline(new Vector3f(),new Vector3f(5,0,0),
+                d.withVia(List.of(mid,mid))));
+    }
+
     @Test void blockedGroundStepCanDetourAroundSolidWall() {
         var ground=terrain(1.8,new Box(-2,63,-10,8,64,10),new Box(1.5,64,-.5,2.5,68,.5));
         var blocked=assertThrows(SequenceTerrain.Blocked.class,()->projectWalk(ground));

@@ -75,43 +75,64 @@ final class CrowdTraffic {
     // Half-block lattice keeps fractional floor heights and uses the actual actor clearance.
     // Both limits are shared by all retries within their respective scope.
     GroundRoute detour(Vec3d start,Vec3d goal,GroundRoute.Terrain terrain,double limit) {
-        var open=new PriorityQueue<Node>(Comparator.comparingDouble(Node::score).thenComparingInt(Node::order));
-        var best=new HashMap<Cell,Double>();
-        var first=new Cell(0,0,start.y);
-        open.add(new Node(first,start,null,0,0,0));
-        best.put(first,0d);
-        int order=0,expanded=0;
-        while (!open.isEmpty() && expanded<768 && remaining>0) {
-            var n=open.remove();
-            if (n.distance>best.get(n.cell)) continue;
-            remaining--;
-            expanded++;
-            if (Math.hypot(n.point.x-goal.x,n.point.z-goal.z)<=.72) {
-                var curve=new ArrayList<Vec3d>();
-                curve.add(goal);
-                for (var step=n;step!=null;step=step.parent) curve.add(step.point);
-                var route=GroundRoute.compile(curve.reversed(),terrain);
-                if (usable(route,start,goal) && route.length()<=limit) return route;
-            }
-            for (int dx=-1;dx<=1;dx++) for (int dz=-1;dz<=1;dz++) {
-                if (dx==0 && dz==0) continue;
-                int ix=n.cell.x+dx,iz=n.cell.z+dz;
-                double x=start.x+ix*.5,z=start.z+iz*.5;
-                double distance=n.distance+.5*Math.hypot(dx,dz);
-                double h=Math.hypot(x-goal.x,z-goal.z);
-                if (distance+h>limit || distance>=best.getOrDefault(new Cell(ix,iz,n.point.y),Double.POSITIVE_INFINITY)) continue;
-                var floor=terrain.floor(x,z,n.point.y,.6,1.25);
-                if (floor.isEmpty()) continue;
-                var cell=new Cell(ix,iz,floor.getAsDouble());
-                if (distance>=best.getOrDefault(cell,Double.POSITIVE_INFINITY)) continue;
-                var point=new Vec3d(x,cell.y,z);
-                var edge=GroundRoute.compile(List.of(n.point,point),terrain);
-                if (!usable(edge,n.point,point)) continue;
-                best.put(cell,distance);
-                open.add(new Node(cell,point,n,distance,distance+1.15*h,++order));
+        var search=new Search(start,goal,limit);
+        search.advance(Integer.MAX_VALUE,terrain);
+        return search.result;
+    }
+
+    final class Search {
+        private final PriorityQueue<Node> open=new PriorityQueue<>(Comparator.comparingDouble(Node::score).thenComparingInt(Node::order));
+        private final Map<Cell,Double> best=new HashMap<>();
+        private final Vec3d start,goal;
+        private final double limit;
+        private int order,expanded;
+        private GroundRoute result;
+
+        Search(Vec3d start,Vec3d goal,double limit) {
+            this.start=start;
+            this.goal=goal;
+            this.limit=limit;
+            var first=new Cell(0,0,start.y);
+            open.add(new Node(first,start,null,0,0,0));
+            best.put(first,0d);
+        }
+
+        boolean done() { return result!=null || open.isEmpty() || expanded>=768 || remaining<=0; }
+        GroundRoute result() { return result; }
+
+        void advance(int steps,GroundRoute.Terrain terrain) {
+            if (done()) return;
+            while (!open.isEmpty() && expanded<768 && remaining>0 && steps-->0) {
+                var n=open.remove();
+                if (n.distance>best.get(n.cell)) continue;
+                remaining--;
+                expanded++;
+                if (Math.hypot(n.point.x-goal.x,n.point.z-goal.z)<=.72) {
+                    var curve=new ArrayList<Vec3d>();
+                    curve.add(goal);
+                    for (var step=n;step!=null;step=step.parent) curve.add(step.point);
+                    var route=GroundRoute.compile(curve.reversed(),terrain);
+                    if (usable(route,start,goal) && route.length()<=limit) { result=route; return; }
+                }
+                for (int dx=-1;dx<=1;dx++) for (int dz=-1;dz<=1;dz++) {
+                    if (dx==0 && dz==0) continue;
+                    int ix=n.cell.x+dx,iz=n.cell.z+dz;
+                    double x=start.x+ix*.5,z=start.z+iz*.5;
+                    double distance=n.distance+.5*Math.hypot(dx,dz);
+                    double h=Math.hypot(x-goal.x,z-goal.z);
+                    if (distance+h>limit || distance>=best.getOrDefault(new Cell(ix,iz,n.point.y),Double.POSITIVE_INFINITY)) continue;
+                    var floor=terrain.floor(x,z,n.point.y,.6,1.25);
+                    if (floor.isEmpty()) continue;
+                    var cell=new Cell(ix,iz,floor.getAsDouble());
+                    if (distance>=best.getOrDefault(cell,Double.POSITIVE_INFINITY)) continue;
+                    var point=new Vec3d(x,cell.y,z);
+                    var edge=GroundRoute.compile(List.of(n.point,point),terrain);
+                    if (!usable(edge,n.point,point)) continue;
+                    best.put(cell,distance);
+                    open.add(new Node(cell,point,n,distance,distance+1.15*h,++order));
+                }
             }
         }
-        return null;
     }
 
     static boolean usable(GroundRoute path,Vec3d a,Vec3d b) {

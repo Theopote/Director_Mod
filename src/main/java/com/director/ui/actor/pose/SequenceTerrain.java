@@ -58,10 +58,14 @@ final class SequenceTerrain {
     static final class Blocked extends IllegalArgumentException {
         final List<SequenceRoutes.Segment> completed;
         final List<Vector3f> reachable;
-        final Vector3f goal;
+        final Vector3f from,scale,goal;
+        final float seconds;
         int role=-1;
-        Blocked(List<SequenceRoutes.Segment> completed,List<Vector3f> reachable,Vector3f goal,String reason) {
+        Blocked(Vector3f from,Vector3f scale,float seconds,List<SequenceRoutes.Segment> completed,List<Vector3f> reachable,Vector3f goal,String reason) {
             super("移动 "+(completed.size()+1)+" 无法贴地完成："+reason);
+            this.from=new Vector3f(from);
+            this.scale=new Vector3f(scale);
+            this.seconds=seconds;
             this.completed=List.copyOf(completed);
             this.reachable=List.copyOf(reachable);
             this.goal=new Vector3f(goal);

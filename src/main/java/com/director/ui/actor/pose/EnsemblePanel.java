@@ -17,6 +17,8 @@ final class EnsemblePanel {
     private final List<Role> roles=new ArrayList<>();
     private final UUID[] bindings=new UUID[8];
     private String code;
+    private final Map<Integer,RoutePointEditor> routeEditors=new HashMap<>();
+    void cancelRouting() { scenePreview.reset(); }
     private final EnsemblePreview scenePreview=new EnsemblePreview();
     private final EnsembleLayoutEditor layoutEditor=new EnsembleLayoutEditor();
     private EnsembleTemplate.Formation lastFormation;
@@ -44,6 +46,7 @@ final class EnsemblePanel {
         Arrays.fill(bindings,null);
         title=name;
         scenePreview.reset();
+        routeEditors.clear();
         layoutEditor.load(template.formation());
         loadError=null;
         source=null;
@@ -240,7 +243,19 @@ final class EnsemblePanel {
                 int target=gaze.get()<=i?gaze.get()-1:gaze.get();
                 if (!Float.isFinite(speed[0])) speed[0]=role.speed();
                 if (!Float.isFinite(delay[0])) delay[0]=role.delay();
-                var next=new Role(role.name(),role.recipe(),speed[0],delay[0],target);
+                var recipe=role.recipe();
+                if (recipe.hasMoves()) {
+                    int move=0;
+                    for (var step:recipe.sequence()) {
+                        if (step.destination()==null) continue;
+                        var editor=routeEditors.computeIfAbsent(i*32+move,key->new RoutePointEditor());
+                        var destination=editor.draw(step.destination(),move);
+                        if (!destination.equals(step.destination()))
+                            recipe=SequenceDetour.replace(recipe,move,oldPoint->destination);
+                        move++;
+                    }
+                }
+                var next=new Role(role.name(),recipe,speed[0],delay[0],target);
                 if (!next.equals(old)) code=null;
                 roles.set(i,next);
             } finally { ImGui.popID(); }

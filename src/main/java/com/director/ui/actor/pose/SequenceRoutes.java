@@ -54,6 +54,26 @@ final class SequenceRoutes {
         return List.of(new Vector3f(from),mid,new Vector3f(to));
     }
 
+    static List<Vector3f> polyline(Vector3f from,Vector3f to,ActorPerformance.Destination target) {
+        if (target.via()==null) return polyline(from,to,target.lateral());
+        double dx=to.x-from.x,dz=to.z-from.z,n=Math.hypot(dx,dz);
+        if (n<.001) throw new IllegalArgumentException("控制点路径需要水平位移");
+        var points=new ArrayList<Vector3f>();
+        points.add(new Vector3f(from));
+        for (var p:target.via()) {
+            var v=new Vector3f((float)(from.x+dx*p.fraction()-dz*p.side()/n),
+                    from.y+(to.y-from.y)*Math.clamp(p.fraction(),0,1),
+                    (float)(from.z+dz*p.fraction()+dx*p.side()/n));
+            if (!v.isFinite() || Math.abs(v.x)>30000000 || Math.abs(v.z)>30000000)
+                throw new IllegalArgumentException("路径控制点超出世界范围");
+            if (v.distance(points.getLast())<.001) throw new IllegalArgumentException("相邻路径控制点重合");
+            points.add(v);
+        }
+        if (to.distance(points.getLast())<.001) throw new IllegalArgumentException("末尾控制点与终点重合");
+        points.add(new Vector3f(to));
+        return List.copyOf(points);
+    }
+
     static float length(List<Vector3f> points) {
         float total=0;
         for (int i=1;i<points.size();i++) total+=points.get(i-1).distance(points.get(i));
@@ -113,7 +133,7 @@ final class SequenceRoutes {
             float start=plan.start()+time/plan.speed();
             float stop=plan.start()+step.endAt(time)/plan.speed();
             if (!(stop>start && stop<=plan.end())) throw new IllegalArgumentException("移动时间无效");
-            var points=polyline(position,end,d.lateral());
+            var points=polyline(position,end,d);
             float length=length(points);
             if (d.ground()) {
                 double horizontal=length;
@@ -121,7 +141,7 @@ final class SequenceRoutes {
                     throw new IllegalArgumentException("贴地路径需有水平位移，速度不超过 20 格/秒，累计不超过 1024 格");
                 var result=terrain.project(track.getActorId(),initial.scale,points);
                 if (!result.valid() || result.truncated() || !result.warning().isEmpty())
-                    throw new SequenceTerrain.Blocked(routes,result.waypoints().isEmpty()
+                    throw new SequenceTerrain.Blocked(position,initial.scale,stop-start,routes,result.waypoints().isEmpty()
                             ?List.of(new Vector3f(position)):result.waypoints(),end,result.warning());
                 points=result.waypoints();
                 end.set(points.getLast());

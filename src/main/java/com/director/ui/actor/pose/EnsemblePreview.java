@@ -24,6 +24,8 @@ final class EnsemblePreview {
     private EnsembleAvoidance.Fix fix;
     private final ArrayDeque<EnsembleAvoidance.Fix> pending=new ArrayDeque<>();
     private SequenceTerrain.Blocked obstacle;
+    private SequenceDetour search;
+    private int controlCount;
     private List<Line> proposed=List.of();
     private float heading;
     private String message;
@@ -40,6 +42,8 @@ final class EnsemblePreview {
         ready=false;
         pending.clear();
         obstacle=null;
+        search=null;
+        controlCount=0;
         proposed=List.of();
         message=null;
         fix=null;
@@ -128,6 +132,21 @@ final class EnsemblePreview {
         }
         if (!ready && now-changed>=150_000_000L) inspect(model);
         if (!ready) return null;
+        if (search!=null) {
+            if (ImGui.button(tr("cancel_search"),-1,0)) { search=null; return null; }
+            try {
+                int role=obstacle.role,move=search.move;
+                if (!search.advance(EnsembleGround.terrain(tracks.get(role),obstacle.scale))) {
+                    SequenceRoutePreview.publish(model,lines);
+                    return null;
+                }
+                var controls=search.controls();
+                var route=EnsembleAvoidance.changePath(template,role,move,d->d.withVia(controls));
+                controlCount=controls.size();
+                pending.add(new EnsembleAvoidance.Fix(List.of(new EnsembleAvoidance.Adjustment(role,0,0,0,move,0)),route));
+            } catch (IllegalArgumentException failure) { message=failure.getMessage(); }
+            search=null;
+        }
         // Terrain reads must stay on the client thread. Test at most one candidate per UI pass.
         if (!pending.isEmpty()) {
             var candidate=pending.removeFirst();
@@ -153,9 +172,18 @@ final class EnsemblePreview {
         if (fix==null) {
             for (var hit:hits) ImGui.textWrapped(tr("hit")+String.format(Locale.ROOT,"  %c / %c · %.2f s",
                     (char)('A'+hit.first()),(char)('A'+hit.second()),hit.contact().time()-next.origin));
+            if (obstacle!=null && ImGui.button(tr("find_route"),-1,0)) {
+                try {
+                    var terrain=EnsembleGround.terrain(tracks.get(obstacle.role),obstacle.scale);
+                    search=new SequenceDetour(obstacle,terrain,template.roles().get(obstacle.role).recipe());
+                    message=null;
+                } catch (IllegalArgumentException invalid) { message=invalid.getMessage(); }
+                return null;
+            }
             boolean joint=obstacle==null && ImGui.button(tr("suggest"),-1,0);
             if (joint || ImGui.button(tr("detour"),-1,0)) {
                 message=null;
+                controlCount=0;
                 pending.addAll(obstacle==null?EnsembleAvoidance.options(template,cast,heading,!joint)
                         :EnsembleAvoidance.blocked(template,obstacle.role,obstacle.completed.size()));
                 if (pending.isEmpty()) message=tr("no_fix");
@@ -164,7 +192,9 @@ final class EnsemblePreview {
             ImGui.textWrapped(tr("proposal"));
             for (var change:fix.changes()) {
                 char actor=(char)('A'+change.index());
-                if (change.move()>=0)
+                if (controlCount>0)
+                    ImGui.textWrapped(tr("controls")+String.format(Locale.ROOT,"  %c · #%d · %d",actor,change.move()+1,controlCount));
+                else if (change.move()>=0)
                     ImGui.textWrapped(tr("bend_fix")+String.format(Locale.ROOT,"  %c · #%d  %+.2f",actor,change.move()+1,change.lateral()));
                 else if (change.seconds()!=0)
                     ImGui.textWrapped(tr("delay_fix")+String.format(Locale.ROOT,"  %c  %+.2f s",actor,change.seconds()));

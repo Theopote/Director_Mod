@@ -173,6 +173,10 @@ public final class ActorAnimationAssetPanel {
             return;
         }
         float previewSpeed=staging.draw(model,actorId,recipe,tempo[0]);
+        if (staging.routeControls(model,actorId,recipe,sequence,readOnly)) {
+            SoloRehearsal.stop();
+            return;
+        }
         var key=new PreviewKey(rig.id(),recipe,previewSpeed);
         if (!key.equals(performanceKey)) {
             var demo=recipe.bake("preview:performance",assetName,rig);
@@ -917,6 +921,8 @@ public final class ActorAnimationAssetPanel {
         } else navigation.draw(ActorAnimationAssetPanel::label,PerformancePackPanel.draftSize(),pendingPack!=null);
         var view=navigation.current();
         if (before!=view) {
+            staging.cancelRouting();
+            ensemble.cancelRouting();
             if (before==ActorAssetNavigation.View.LIBRARY) {
                 ActorAnimationTryOnSession.getInstance().stop();
                 dragging=null;

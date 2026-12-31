@@ -29,7 +29,7 @@ final class SoloSequenceEditor {
     static Step atPoint(Step old,Vec3d point) {
         var d=old.destination();
         return Step.move(new ActorPerformance.Destination(false,(float)point.x,(float)point.y,(float)point.z,
-                d.faceTravel(),d.turnSeconds(),d.ground(),d.bend()),old.hold(),old.transition());
+                d.faceTravel(),d.turnSeconds(),d.ground(),d.bend(),d.via()),old.hold(),old.transition());
     }
 
     void cancelPick() {
@@ -63,6 +63,7 @@ final class SoloSequenceEditor {
     private final SequenceHistory history=new SequenceHistory();
     private String issue="";
     private boolean sliding;
+    private final RoutePointEditor routeEditor=new RoutePointEditor();
     private final SequenceStrip strip=new SequenceStrip();
     private final imgui.type.ImBoolean solo=new imgui.type.ImBoolean(false);
 
@@ -77,6 +78,18 @@ final class SoloSequenceEditor {
     private boolean reveal;
     private ActorPerformance source;
     private boolean active;
+
+    void applyRoute(ActorPerformance.Recipe recipe,int move) {
+        var before=new SequenceHistory.State(steps,current);
+        steps.clear();
+        steps.addAll(recipe.sequence());
+        for (int i=0;i<steps.size();i++) if (steps.get(i).destination()!=null && move--==0) {
+            current=i;
+            break;
+        }
+        reveal=true;
+        history.record(before,steps,false);
+    }
 
     boolean active() { return active; }
     List<Step> snapshot() { return List.copyOf(steps); }
@@ -261,11 +274,14 @@ final class SoloSequenceEditor {
             if (ground.get()) ImGui.textWrapped(text("ground_hint"));
             ImGui.checkbox(text("face"),facing);
             float turn=facing.get()?slider("turn",d.turnSeconds(),0,2,"%.2f s"):d.turnSeconds();
-            float lateral=slider("bend",d.lateral(),-8,8,"%.2f");
+            float lateral=d.via()==null?slider("bend",d.lateral(),-8,8,"%.2f"):0;
             float seconds=slider("travel_time",old.hold(),.2f,10,"%.2f s");
-            if (java.util.Arrays.stream(new double[]{xyz[0],xyz[1],xyz[2]}).allMatch(v->Math.abs(v)<=30000000))
-                steps.set(current,Step.move(new ActorPerformance.Destination(relative.get(),xyz[0],xyz[1],xyz[2],
-                        facing.get(),turn,ground.get(),lateral),seconds,transition));
+            if (java.util.Arrays.stream(new double[]{xyz[0],xyz[1],xyz[2]}).allMatch(v->Math.abs(v)<=30000000)) {
+                var next=new ActorPerformance.Destination(relative.get(),xyz[0],xyz[1],xyz[2],
+                        facing.get(),turn,ground.get(),lateral==0?null:lateral,d.via());
+                steps.set(current,Step.move(routeEditor.draw(next,current),seconds,transition));
+                sliding|=routeEditor.sliding;
+            }
             pickControls(steps.get(current));
             return;
         }

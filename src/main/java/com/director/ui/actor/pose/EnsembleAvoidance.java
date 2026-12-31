@@ -61,21 +61,17 @@ final class EnsembleAvoidance {
     }
 
     static EnsembleTemplate bend(EnsembleTemplate template,int index,int move,float lateral) {
+        return changePath(template,index,move,d->new Destination(d.relative(),d.x(),d.y(),d.z(),
+                d.faceTravel(),d.turnSeconds(),d.ground(),lateral));
+    }
+
+    static EnsembleTemplate changePath(EnsembleTemplate template,int index,int move,
+                                       java.util.function.UnaryOperator<Destination> change) {
         var roles=new ArrayList<>(template.roles());
         var role=roles.get(index);
-        var r=role.recipe();
-        var steps=new ArrayList<>(r.sequence());
-        for (int i=0;i<steps.size();i++) {
-            var step=steps.get(i);
-            var d=step.destination();
-            if (d==null || move--!=0) continue;
-            var dest=new Destination(d.relative(),d.x(),d.y(),d.z(),d.faceTravel(),d.turnSeconds(),d.ground(),lateral);
-            steps.set(i,Step.move(dest,step.hold(),step.transition()));
-            var recipe=new Recipe(r.preset(),r.amplitude(),r.repeats(),r.mirror(),r.seed(),r.fadeIn(),r.fadeOut(),steps);
-            roles.set(index,new Role(role.name(),recipe,role.speed(),role.delay(),role.gaze()));
-            return new EnsembleTemplate(roles,template.formation());
-        }
-        throw new IllegalArgumentException("找不到要绕行的移动步骤");
+        var recipe=SequenceDetour.replace(role.recipe(),move,change);
+        roles.set(index,new Role(role.name(),recipe,role.speed(),role.delay(),role.gaze()));
+        return new EnsembleTemplate(roles,template.formation());
     }
 
     static List<Fix> blocked(EnsembleTemplate template,int index,int completed) {
@@ -182,6 +178,9 @@ final class EnsembleAvoidance {
             var windows=windows(template.roles().get(i),old.keys().getFirst().time());
             for (var w:windows) {
                 if (first.contact.time()<w.start || first.contact.time()>w.end) continue;
+                var dest=template.roles().get(i).recipe().sequence().stream().map(Step::destination)
+                        .filter(Objects::nonNull).skip(w.move).findFirst().orElseThrow();
+                if (dest.via()!=null) continue;
                 for (int step=1;step<=12;step++) for (float side:new float[]{step*.5f,-step*.5f}) {
                     if (done()) return;
                     var moved=curved(old,windows,w.move,side);
