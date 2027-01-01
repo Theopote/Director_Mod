@@ -1087,6 +1087,16 @@ public final class TimelineCameraController extends AbstractModelTimelinePlaybac
         commitState();
     }
 
+    /**
+     * Phase 2.12-E.1: 只读解析导出在指定时间点实际生效的摄像机轨道（与 {@link #applySampleForExport(float)}
+     * 共享 {@link #resolveCameraCut(float)} 镜头切换逻辑，不修改激活轨道或播放状态）。
+     */
+    public synchronized TimelineTrack resolveExportTrackAt(float timeSeconds) {
+        var cut = resolveCameraCut(timeSeconds);
+        TimelineTrack track = cut.track();
+        return isValidTrack(track) ? track : null;
+    }
+
     /** Export owns the camera only when this frame has a valid shot. */
     public synchronized void applySampleForExport(float timeSeconds) {
         clearPreviewState();

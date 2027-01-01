@@ -427,7 +427,7 @@ public final class VideoRenderPipeline {
         Vec3d position = head.settings.cameraMode == VideoExportSettings.CAMERA_PLAYER
                 ? cameraPos
                 : resolveChunkStreamingAnchor(
-                        TimelineCameraController.getInstance().getActiveCameraTrack(),
+                        TimelineCameraController.getInstance().resolveExportTrackAt(head.timeSeconds),
                         head.timeSeconds,
                         cameraPos);
         ExportCameraChunkStreamer.ChunkCoord currentCamChunk = null;
@@ -567,7 +567,7 @@ public final class VideoRenderPipeline {
         var runtime = com.director.timeline.playback.camera.CameraRuntime.getInstance();
         if (runtime.isTimelineOwner() && runtime.getCurrentSample() != null) {
             Vec3d chunkAnchor = resolveChunkStreamingAnchor(
-                    cameraController.getActiveCameraTrack(),
+                    cameraController.resolveExportTrackAt(timeSeconds),
                     timeSeconds,
                     runtime.getCurrentSample().position());
             ExportCameraChunkStreamer.getInstance().updateForCamera(chunkAnchor);
@@ -575,18 +575,49 @@ public final class VideoRenderPipeline {
     }
 
     /**
-     * Phase 2.12-D.1 (D.1.2): 解析导出区块流式加载与就绪检查的中心坐标。
+     * Phase 2.12-D.1 (D.1.2) &amp; Phase 2.12-E.1: 解析导出区块流式加载与就绪检查的中心坐标。
      * 对于 {@link com.director.timeline.model.camera.path.OrthoPathClip}，正交相机可能沿视线退距数百格，
      * 区块加载中心应锚定在实际拍摄目标中心 {@code targetCenter}，避免目标建筑落在已加载半径之外。
+     *
+     * <p>Phase 2.12-E.1 补齐与 {@link ExportCameraCoverage} 完全一致的空白区间保持语义：
+     * <ul>
+     *   <li>片段内部：直接采样活跃 {@code OrthoPathClip} 的 {@code targetCenter}</li>
+     *   <li>中段空白 / 末段之后：若前驱保持片段为 {@code OrthoPathClip}，锚定在其末帧保持时刻的 {@code targetCenter}</li>
+     *   <li>首段之前：若首个启用片段为 {@code OrthoPathClip}，锚定在其起始时刻的 {@code targetCenter}</li>
+     *   <li>轨道为空 / 静音 / 活跃或保持片段为非正交相机：回退到 {@code fallbackCameraPos}</li>
+     * </ul>
      */
     static Vec3d resolveChunkStreamingAnchor(TimelineTrack track, float timeSeconds, Vec3d fallbackCameraPos) {
-        if (track != null) {
-            var activeClip = track.findActivePathClip(timeSeconds);
-            if (activeClip instanceof com.director.timeline.model.camera.path.OrthoPathClip orthoClip) {
-                Vec3d target = orthoClip.sampleState(timeSeconds).targetCenter();
-                if (target != null && Double.isFinite(target.x) && Double.isFinite(target.z)) {
-                    return target;
-                }
+        if (track == null || track.isMuted() || !Float.isFinite(timeSeconds) || timeSeconds < 0f) {
+            return fallbackCameraPos;
+        }
+        var activeClip = track.findActivePathClip(timeSeconds);
+        if (activeClip != null) {
+            return sampleOrthoTargetOrFallback(activeClip, timeSeconds, fallbackCameraPos);
+        }
+        var predecessor = ExportCameraCoverage.latestClipEndingOnOrBefore(track, timeSeconds);
+        if (predecessor != null) {
+            float holdAt = ExportCameraCoverage.holdInstantForClipEnd(predecessor);
+            if (Float.isFinite(holdAt)) {
+                return sampleOrthoTargetOrFallback(predecessor, holdAt, fallbackCameraPos);
+            }
+            return fallbackCameraPos;
+        }
+        var first = ExportCameraCoverage.earliestEnabledClip(track);
+        if (first != null && timeSeconds < first.getStartTime()) {
+            return sampleOrthoTargetOrFallback(first, first.getStartTime(), fallbackCameraPos);
+        }
+        return fallbackCameraPos;
+    }
+
+    private static Vec3d sampleOrthoTargetOrFallback(
+            com.director.timeline.model.camera.path.CameraPathClip clip,
+            float sampleTime,
+            Vec3d fallbackCameraPos) {
+        if (clip instanceof com.director.timeline.model.camera.path.OrthoPathClip orthoClip) {
+            Vec3d target = orthoClip.sampleState(sampleTime).targetCenter();
+            if (target != null && Double.isFinite(target.x) && Double.isFinite(target.z)) {
+                return target;
             }
         }
         return fallbackCameraPos;

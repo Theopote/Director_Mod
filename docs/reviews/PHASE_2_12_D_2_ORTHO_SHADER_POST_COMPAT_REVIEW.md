@@ -1,7 +1,7 @@
 # Director Mod — Phase 2.12-D.2 正交相机光影、灯光与后处理兼容专项审查报告
 
-> **前置阶段状态**：Phase 2.12-A（30/30）、Phase 2.12-B（40/40）、Phase 2.12-C.1（36/36）、Phase 2.12-D.1（44/44）累计 **150 项**真机验收全部通过，均已标记为 `PASS / FROZEN`。
-> **本阶段状态**：全链路代码审查、D.1 后续提交补充回归、专项自动化测试与全量构建已完成；**真机验收待执行（PENDING）**。
+> **前置阶段状态**：Phase 2.12-A（30/30）、Phase 2.12-B（40/40）、Phase 2.12-C.1（36/36）、Phase 2.12-D.1（44/44）、Phase 2.12-D.2（51/51）累计 **201 项**真机验收全部通过，均已标记为 `PASS / FROZEN`。
+> **本阶段状态**：**`PASS / FROZEN`**（真机验收 **51 / 51 通过**，自动化测试 4,700/4,704 通过，0 失败 / 0 错误）。说明：`TRUE_ORTHO` 模式下 Director 内置景深保持安全禁用，条件式景深验收项不代表已实现真正交景深。
 > **工作区状态**：干净工作区构建，无未提交并行开发文件混入。
 
 ---
@@ -33,7 +33,7 @@ CameraTrackSampler / OrthoPathClip.sampleState
         ├─▶ CameraMixin: 写入位置、Yaw/Pitch/Roll（世界渲染与 Iris 阴影/后处理共享）
         ├─▶ GameRendererMixin.getBasicProjectionMatrix:
         │     ├─ TRUE_ORTHO → CameraProjectionMath.buildOrthographicProjectionFromHalfHeight()
-        │     ├─ SHADER_COMPAT_TELEPHOTO → 小 FOV 透视矩阵（与所有光影包 100% 兼容）
+        │     ├─ SHADER_COMPAT_TELEPHOTO → 小 FOV 透视矩阵（采用标准小 FOV 透视投影，兼容绝大多数第三方光影包）
         │     └─ PERSPECTIVE → 原版透视矩阵（支持自定义 Near/Far）
         ├─▶ WorldRendererMixin.onWorldRenderHead → StaticSectionMeshRenderer + VideoRenderPipeline
         ├─▶ PointLightRuntime / PointLightSampler: 纯 3D 世界空间光照注入（与投影无关）
@@ -65,7 +65,7 @@ CameraTrackSampler / OrthoPathClip.sampleState
 
 ## 6. 正交景深最终处理策略
 
-- **策略结论：保留现有「真正交模式下安全禁用景深」策略（`CameraSample.hasValidDepthOfField()` 在 `TRUE_ORTHO` 下返回 `false`）**。
+- **策略结论：保留现有「真正交模式下安全禁用景深」策略（`CameraSample.hasValidDepthOfField()` 在 `TRUE_ORTHO` 下返回 `false`）**；本阶段及后续 Phase 2.12-E.1 均不重新开发正交景深，条件式景深验收仅确认安全让出与切回透视后的恢复正常，不代表真正交景深已实现。
 - **依据**：
   1. Phase 2.12-A 与 Phase 2.12-D.1 已将此契约冻结并纳入 3 套回归测试（`Phase30OrthographicCameraTest`、`Phase212AOrthographicFoundationTest`、`Phase212D1OrthoFrustumAndChunkAuditTest`）。
   2. 真正交模式下 `OrthoPathClip` 不提供景深参数，且第三方光影包（如 Iris + BSL）在真正交下的复合深度缓冲与天空深度约定存在差异，强行开启可能引入光影边缘异常；若用户需要“正交构图 + 景深”，可直接选用已支持的 **光影兼容超长焦模式（`SHADER_COMPAT_TELEPHOTO`）**。
