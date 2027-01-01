@@ -123,6 +123,20 @@ public class WeatherSample {
     /** 特殊天气强度 [0-1] */
     public float specialWeatherIntensity = 0.0f;
 
+    // ========== 确定性氛围粒子场 ==========
+
+    public com.director.atmosphere.AmbientParticlePreset ambientParticlePreset =
+            com.director.atmosphere.AmbientParticlePreset.NONE;
+    public float ambientParticleDensity = 0.0f;
+    public float ambientParticleWindSpeed = 0.6f;
+    public boolean ambientParticleCustomBox = false;
+    public float ambientBoxCenterX = 0.0f;
+    public float ambientBoxCenterY = 70.0f;
+    public float ambientBoxCenterZ = 0.0f;
+    public float ambientBoxSizeX = 24.0f;
+    public float ambientBoxSizeY = 12.0f;
+    public float ambientBoxSizeZ = 24.0f;
+
     // ==========================================================
     // 工具方法
     // ==========================================================
@@ -203,6 +217,30 @@ public class WeatherSample {
         // ✅ 布尔值：取最近关键帧的值（不插值）
         visualOnlyThunder = (t < 0.5f) ? a.visualOnlyThunder : b.visualOnlyThunder;
 
+        // 氛围粒子场插值（若两端仅一端开启，密度自然渐入/渐出）
+        boolean aActive = a.ambientParticlePreset != null && a.ambientParticlePreset != com.director.atmosphere.AmbientParticlePreset.NONE;
+        boolean bActive = b.ambientParticlePreset != null && b.ambientParticlePreset != com.director.atmosphere.AmbientParticlePreset.NONE;
+        float aDens = aActive ? a.ambientParticleDensity : 0.0f;
+        float bDens = bActive ? b.ambientParticleDensity : 0.0f;
+        ambientParticleDensity = lerp(aDens, bDens, t);
+        ambientParticleWindSpeed = lerp(a.ambientParticleWindSpeed, b.ambientParticleWindSpeed, t);
+        if (aActive && bActive) {
+            ambientParticlePreset = (t < 0.5f) ? a.ambientParticlePreset : b.ambientParticlePreset;
+        } else if (aActive) {
+            ambientParticlePreset = a.ambientParticlePreset;
+        } else if (bActive) {
+            ambientParticlePreset = b.ambientParticlePreset;
+        } else {
+            ambientParticlePreset = com.director.atmosphere.AmbientParticlePreset.NONE;
+        }
+        ambientParticleCustomBox = (t < 0.5f) ? a.ambientParticleCustomBox : b.ambientParticleCustomBox;
+        ambientBoxCenterX = lerp(a.ambientBoxCenterX, b.ambientBoxCenterX, t);
+        ambientBoxCenterY = lerp(a.ambientBoxCenterY, b.ambientBoxCenterY, t);
+        ambientBoxCenterZ = lerp(a.ambientBoxCenterZ, b.ambientBoxCenterZ, t);
+        ambientBoxSizeX = lerp(a.ambientBoxSizeX, b.ambientBoxSizeX, t);
+        ambientBoxSizeY = lerp(a.ambientBoxSizeY, b.ambientBoxSizeY, t);
+        ambientBoxSizeZ = lerp(a.ambientBoxSizeZ, b.ambientBoxSizeZ, t);
+
         enabled = true;
     }
 
@@ -245,6 +283,18 @@ public class WeatherSample {
         humidityBias = s.humidityBias;
         specialWeatherType = s.specialWeatherType;
         specialWeatherIntensity = s.specialWeatherIntensity;
+
+        ambientParticlePreset = s.ambientParticlePreset != null
+                ? s.ambientParticlePreset : com.director.atmosphere.AmbientParticlePreset.NONE;
+        ambientParticleDensity = s.ambientParticleDensity;
+        ambientParticleWindSpeed = s.ambientParticleWindSpeed;
+        ambientParticleCustomBox = s.ambientParticleCustomBox;
+        ambientBoxCenterX = s.ambientBoxCenterX;
+        ambientBoxCenterY = s.ambientBoxCenterY;
+        ambientBoxCenterZ = s.ambientBoxCenterZ;
+        ambientBoxSizeX = s.ambientBoxSizeX;
+        ambientBoxSizeY = s.ambientBoxSizeY;
+        ambientBoxSizeZ = s.ambientBoxSizeZ;
     }
 
     private float lerp(float a, float b, float t) {

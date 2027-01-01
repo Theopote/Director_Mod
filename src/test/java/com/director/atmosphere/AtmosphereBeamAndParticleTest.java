@@ -1,0 +1,173 @@
+package com.director.atmosphere;
+
+import com.director.lighting.LightRig;
+import com.director.lighting.PointLight;
+import com.director.timeline.model.TimelineInterpolation;
+import com.director.timeline.model.TimelineModel;
+import com.director.timeline.model.TimelineTrack;
+import com.director.timeline.model.TimelineViewportState;
+import com.director.timeline.model.TrackType;
+import com.director.timeline.model.weather.WeatherKeyframe;
+import com.director.timeline.persistence.TimelineModelPersistence;
+import com.director.timeline.playback.weather.WeatherSample;
+import com.director.timeline.playback.weather.WeatherTrackSampler;
+import net.minecraft.util.math.Vec3d;
+import org.junit.jupiter.api.Test;
+
+import java.util.List;
+import java.util.UUID;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+/**
+ * Unit tests for Spotlight Volumetric Beam ({@link LightRig}) and Deterministic Ambient Particle Field
+ * ({@link AmbientParticleField}, {@link WeatherKeyframe}, {@link WeatherTrackSampler}, persistence).
+ */
+class AtmosphereBeamAndParticleTest {
+
+    @Test
+    void lightRigVolumetricBeamDefaultsPreservationAndJsonRoundTrip() {
+        // 1. Legacy 5-arg constructor defaults
+        LightRig legacy = new LightRig(true, 45f, 0.3f, 0.5f, null);
+        assertFalse(legacy.beamEnabled());
+        assertEquals(LightRig.DEFAULT_BEAM_INTENSITY, legacy.beamIntensity(), 1e-6f);
+        assertEquals(LightRig.DEFAULT_BEAM_COLOR_RGB, legacy.resolvedBeamColorRgb());
+        assertEquals(14.0f, legacy.resolvedBeamLength(14.0f), 1e-5f);
+
+        // 2. withBeam, withCone, withActorId preserve beam properties
+        LightRig beamed = legacy.withBeam(true, 0.85f, 0xFFE0A0, 18.0f);
+        assertTrue(beamed.beamEnabled());
+        assertEquals(0.85f, beamed.beamIntensity(), 1e-6f);
+        assertEquals(0xFFE0A0, beamed.resolvedBeamColorRgb());
+        assertEquals(18.0f, beamed.resolvedBeamLength(10.0f), 1e-5f);
+
+        LightRig animatedCone = beamed.withCone(60f, 0.5f);
+        assertTrue(animatedCone.beamEnabled());
+        assertEquals(0.85f, animatedCone.beamIntensity(), 1e-6f);
+        assertEquals(0xFFE0A0, animatedCone.beamColorRgb());
+        assertEquals(18.0f, animatedCone.beamLength(), 1e-6f);
+
+        UUID actorId = UUID.randomUUID();
+        LightRig attached = animatedCone.withActorId(actorId);
+        assertEquals(actorId, attached.actorId());
+        assertTrue(attached.beamEnabled());
+        assertEquals(0xFFE0A0, attached.beamColorRgb());
+
+        // 3. Full TimelineModelPersistence JSON round-trip
+        TimelineViewportState vpOut = new TimelineViewportState();
+        TimelineModel modelOut = new TimelineModel(vpOut, false);
+        PointLight light = PointLight.create(10, 80, 20)
+                .named("WindowBeam")
+                .settings(15f, 12f, 1f, true)
+                .withRig(beamed);
+        modelOut.replacePointLight(light.id(), light);
+        TimelineTrack lightTrack = new TimelineTrack("Spotlight Track", TrackType.LIGHT);
+        lightTrack.addClip(new com.director.lighting.LightTimelineClip("WindowBeam", 0f, 10f, light.id()));
+        modelOut.addTrack(lightTrack);
+
+        String json = TimelineModelPersistence.toCompactJson(TimelineModelPersistence.toDTO(modelOut, vpOut));
+        TimelineViewportState vpIn = new TimelineViewportState();
+        TimelineModel modelIn = new TimelineModel(vpIn, false);
+        TimelineModelPersistence.fromDTO(TimelineModelPersistence.fromJson(json), modelIn, vpIn);
+
+        PointLight restored = modelIn.getPointLight(light.id());
+        assertNotNull(restored);
+        assertTrue(restored.rig().beamEnabled());
+        assertEquals(0.85f, restored.rig().beamIntensity(), 1e-5f);
+        assertEquals(0xFFE0A0, restored.rig().resolvedBeamColorRgb());
+        assertEquals(18.0f, restored.rig().beamLength(), 1e-5f);
+    }
+
+    @Test
+    void ambientParticleFieldDeterminismBoundsAndAllPresets() {
+        Vec3d center = new Vec3d(100.0, 72.0, -50.0);
+        Vec3d half = new Vec3d(12.0, 6.0, 12.0);
+
+        // NONE or zero density returns empty
+        assertTrue(AmbientParticleField.sample(
+                AmbientParticlePreset.NONE, 0.8f, 1.0f, 0f, 3.0, center, half, false, 200).isEmpty());
+        assertTrue(AmbientParticleField.sample(
+                AmbientParticlePreset.DUST, 0.0f, 1.0f, 0f, 3.0, center, half, false, 200).isEmpty());
+
+        for (AmbientParticlePreset preset : AmbientParticlePreset.values()) {
+            if (preset == AmbientParticlePreset.NONE) continue;
+
+            List<AmbientParticleField.Particle> forward = AmbientParticleField.sample(
+                    preset, 0.6f, 0.8f, 45f, 4.25, center, half, false, 200);
+            assertFalse(forward.isEmpty(), "Expected particles for preset " + preset);
+
+            // Sample another time, then jump back to 4.25s -> must be bit-identical
+            AmbientParticleField.sample(preset, 0.6f, 0.8f, 45f, 12.75, center, half, false, 200);
+            List<AmbientParticleField.Particle> rewound = AmbientParticleField.sample(
+                    preset, 0.6f, 0.8f, 45f, 4.25, center, half, false, 200);
+            assertEquals(forward, rewound, "Ambient particle field must be 100% deterministic across seeks");
+
+            for (AmbientParticleField.Particle p : forward) {
+                assertTrue(p.x() >= center.x - half.x - 1e-6 && p.x() <= center.x + half.x + 1e-6);
+                assertTrue(p.y() >= center.y - half.y - 1e-6 && p.y() <= center.y + half.y + 1e-6);
+                assertTrue(p.z() >= center.z - half.z - 1e-6 && p.z() <= center.z + half.z + 1e-6);
+                assertTrue(Float.isFinite(p.size()) && p.size() > 0f);
+                assertTrue(p.alpha() >= 0f && p.alpha() <= 1f);
+            }
+        }
+    }
+
+    @Test
+    void ambientParticleWeatherInterpolationAndPersistenceRoundTrip() {
+        TimelineViewportState vpOut = new TimelineViewportState();
+        TimelineModel modelOut = new TimelineModel(vpOut, false);
+        TimelineTrack weatherTrack = new TimelineTrack("Weather", TrackType.WEATHER);
+
+        WeatherKeyframe k0 = new WeatherKeyframe(0.0f);
+        k0.setInterpolation(TimelineInterpolation.LINEAR);
+        k0.setAmbientParticlePreset(AmbientParticlePreset.NONE);
+        k0.setAmbientParticleDensity(0.0f);
+
+        WeatherKeyframe k1 = new WeatherKeyframe(10.0f);
+        k1.setInterpolation(TimelineInterpolation.LINEAR);
+        k1.setAmbientParticlePreset(AmbientParticlePreset.FIREFLIES);
+        k1.setAmbientParticleDensity(0.8f);
+        k1.setAmbientParticleWindSpeed(1.2f);
+        k1.setAmbientParticleCustomBox(true);
+        k1.setAmbientBoxCenter(128.0f, 70.0f, -64.0f);
+        k1.setAmbientBoxSize(32.0f, 14.0f, 28.0f);
+
+        weatherTrack.addAutomationKeyframe(k0);
+        weatherTrack.addAutomationKeyframe(k1);
+        modelOut.addTrack(weatherTrack);
+
+        // Interpolation from NONE -> FIREFLIES smoothly fades density from 0 to 0.8
+        WeatherTrackSampler sampler = new WeatherTrackSampler(weatherTrack);
+        WeatherSample mid = sampler.sampleAt(5.0f);
+        assertEquals(AmbientParticlePreset.FIREFLIES, mid.ambientParticlePreset);
+        assertEquals(0.4f, mid.ambientParticleDensity, 1e-4f);
+
+        // Full JSON round-trip via TimelineModelPersistence
+        String json = TimelineModelPersistence.toCompactJson(TimelineModelPersistence.toDTO(modelOut, vpOut));
+        TimelineViewportState vpIn = new TimelineViewportState();
+        TimelineModel modelIn = new TimelineModel(vpIn, false);
+        TimelineModelPersistence.fromDTO(TimelineModelPersistence.fromJson(json), modelIn, vpIn);
+
+        TimelineTrack restoredTrack = modelIn.getTracks().stream()
+                .filter(t -> t.getType() == TrackType.WEATHER)
+                .findFirst()
+                .orElseThrow();
+        WeatherKeyframe restoredK1 = restoredTrack.getAutomationKeyframes().stream()
+                .filter(WeatherKeyframe.class::isInstance)
+                .map(WeatherKeyframe.class::cast)
+                .filter(k -> Math.abs(k.getTime() - 10.0f) < 1e-3f)
+                .findFirst()
+                .orElseThrow();
+
+        assertEquals(AmbientParticlePreset.FIREFLIES, restoredK1.getAmbientParticlePreset());
+        assertEquals(0.8f, restoredK1.getAmbientParticleDensity(), 1e-4f);
+        assertEquals(1.2f, restoredK1.getAmbientParticleWindSpeed(), 1e-4f);
+        assertTrue(restoredK1.isAmbientParticleCustomBox());
+        assertEquals(128.0f, restoredK1.getAmbientBoxCenterX(), 1e-3f);
+        assertEquals(70.0f, restoredK1.getAmbientBoxCenterY(), 1e-3f);
+        assertEquals(-64.0f, restoredK1.getAmbientBoxCenterZ(), 1e-3f);
+        assertEquals(32.0f, restoredK1.getAmbientBoxSizeX(), 1e-3f);
+        assertEquals(14.0f, restoredK1.getAmbientBoxSizeY(), 1e-3f);
+        assertEquals(28.0f, restoredK1.getAmbientBoxSizeZ(), 1e-3f);
+    }
+}

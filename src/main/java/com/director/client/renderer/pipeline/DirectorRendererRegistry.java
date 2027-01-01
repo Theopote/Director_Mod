@@ -155,6 +155,10 @@ public final class DirectorRendererRegistry {
     public void initialize() {
         registerRenderer(RendererStage.LIGHT_EMITTERS, "LightEmitters",
                 com.director.lighting.LightEmitterRenderer::render, 50);
+        registerRenderer(RendererStage.LIGHT_EMITTERS, "AmbientParticles", ctx -> {
+            if (isDirectorActive() || VideoExportManager.getInstance().isExporting())
+                com.director.atmosphere.AmbientParticleRenderer.render(ctx);
+        }, 55);
         registerRenderer(RendererStage.LIGHT_EMITTERS, "VoxelGraphics", ctx -> {
             if (isDirectorActive() || VideoExportManager.getInstance().isExporting())
                 com.director.client.renderer.VoxelRenderer.render(ctx);

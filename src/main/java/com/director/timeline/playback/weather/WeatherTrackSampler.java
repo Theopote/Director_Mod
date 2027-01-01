@@ -236,6 +236,17 @@ public class WeatherTrackSampler {
         out.specialWeatherType = kf.getSpecialWeatherType();
         out.specialWeatherIntensity = kf.getSpecialWeatherIntensity();
 
+        out.ambientParticlePreset = kf.getAmbientParticlePreset();
+        out.ambientParticleDensity = kf.getAmbientParticleDensity();
+        out.ambientParticleWindSpeed = kf.getAmbientParticleWindSpeed();
+        out.ambientParticleCustomBox = kf.isAmbientParticleCustomBox();
+        out.ambientBoxCenterX = kf.getAmbientBoxCenterX();
+        out.ambientBoxCenterY = kf.getAmbientBoxCenterY();
+        out.ambientBoxCenterZ = kf.getAmbientBoxCenterZ();
+        out.ambientBoxSizeX = kf.getAmbientBoxSizeX();
+        out.ambientBoxSizeY = kf.getAmbientBoxSizeY();
+        out.ambientBoxSizeZ = kf.getAmbientBoxSizeZ();
+
         return out;
     }
 

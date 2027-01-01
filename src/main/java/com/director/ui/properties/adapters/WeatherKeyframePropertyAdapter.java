@@ -489,6 +489,103 @@ public class WeatherKeyframePropertyAdapter implements IPropertyAdapter<WeatherK
                 }
             }
             Card.end();
+
+            // ==========================================================
+            // 氛围粒子场 (Deterministic Ambient Particle Field)
+            // ==========================================================
+            var ambientPresets = com.director.atmosphere.AmbientParticlePreset.values();
+            boolean hasAmbient = kf.getAmbientParticlePreset() != com.director.atmosphere.AmbientParticlePreset.NONE;
+            if (Card.begin("weather.ambient_particles", "氛围粒子场", hasAmbient)) {
+                String[] presetLabels = new String[ambientPresets.length];
+                for (int i = 0; i < ambientPresets.length; i++) {
+                    presetLabels[i] = ambientPresets[i].displayName();
+                }
+                ImInt presetIdx = new ImInt(kf.getAmbientParticlePreset().ordinal());
+                PropertyRow.field("粒子类型");
+                if (ImGui.combo("##ambient_preset", presetIdx, presetLabels)) {
+                    int idx = Math.clamp(presetIdx.get(), 0, ambientPresets.length - 1);
+                    WeatherSnapshot before = WeatherSnapshot.capture(kf);
+                    markCustom(kf);
+                    kf.setAmbientParticlePreset(ambientPresets[idx]);
+                    commitInstantUndo(kf, timelineModel, weatherController, before, "切换氛围粒子类型", false);
+                    parameterChanged = true;
+                }
+                if (ImGui.isItemHovered()) {
+                    ImGui.setTooltip("纯确定性氛围微粒（尘埃/花粉/萤火虫/落叶/灰烬），预览、静帧与视频导出完全一致");
+                }
+
+                if (kf.getAmbientParticlePreset() != com.director.atmosphere.AmbientParticlePreset.NONE) {
+                    float[] densArr = { kf.getAmbientParticleDensity() };
+                    PropertyRow.field("粒子密度");
+                    if (ImGui.sliderFloat("##ambient_density", densArr, 0.05f, 1.0f, "%.2f")
+                            && Float.isFinite(densArr[0])) {
+                        beginDragUndo(kf, "调整氛围粒子密度", false);
+                        markCustom(kf);
+                        kf.setAmbientParticleDensity(densArr[0]);
+                        parameterChanged = true;
+                    }
+                    finishDragUndoIfDeactivated(kf, timelineModel, weatherController, ImGui.isItemDeactivatedAfterEdit());
+
+                    float[] windArr = { kf.getAmbientParticleWindSpeed() };
+                    PropertyRow.field("飘动风速");
+                    if (ImGui.sliderFloat("##ambient_wind", windArr, 0.0f, 3.0f, "%.2f")
+                            && Float.isFinite(windArr[0])) {
+                        beginDragUndo(kf, "调整氛围粒子风速", false);
+                        markCustom(kf);
+                        kf.setAmbientParticleWindSpeed(windArr[0]);
+                        parameterChanged = true;
+                    }
+                    finishDragUndoIfDeactivated(kf, timelineModel, weatherController, ImGui.isItemDeactivatedAfterEdit());
+
+                    ImBoolean customBoxBool = new ImBoolean(kf.isAmbientParticleCustomBox());
+                    PropertyRow.label("限定区域盒");
+                    if (ImGui.checkbox("##ambient_custom_box", customBoxBool)) {
+                        WeatherSnapshot before = WeatherSnapshot.capture(kf);
+                        markCustom(kf);
+                        kf.setAmbientParticleCustomBox(customBoxBool.get());
+                        commitInstantUndo(kf, timelineModel, weatherController, before, "切换氛围粒子区域模式", false);
+                        parameterChanged = true;
+                    }
+                    if (ImGui.isItemHovered()) {
+                        ImGui.setTooltip("关闭：围绕当前相机世界空间无限平铺；开启：仅在指定世界区域盒内飘浮");
+                    }
+
+                    if (kf.isAmbientParticleCustomBox()) {
+                        float[] centerArr = { kf.getAmbientBoxCenterX(), kf.getAmbientBoxCenterY(), kf.getAmbientBoxCenterZ() };
+                        PropertyRow.field("区域中心");
+                        if (ImGui.dragFloat3("##ambient_box_center", centerArr, 0.5f, -30000000f, 30000000f, "%.1f")) {
+                            beginDragUndo(kf, "调整氛围区域中心", false);
+                            markCustom(kf);
+                            kf.setAmbientBoxCenter(centerArr[0], centerArr[1], centerArr[2]);
+                            parameterChanged = true;
+                        }
+                        finishDragUndoIfDeactivated(kf, timelineModel, weatherController, ImGui.isItemDeactivatedAfterEdit());
+
+                        float[] sizeArr = { kf.getAmbientBoxSizeX(), kf.getAmbientBoxSizeY(), kf.getAmbientBoxSizeZ() };
+                        PropertyRow.field("区域尺寸");
+                        if (ImGui.dragFloat3("##ambient_box_size", sizeArr, 0.5f, 2.0f, 128.0f, "%.1f")) {
+                            beginDragUndo(kf, "调整氛围区域尺寸", false);
+                            markCustom(kf);
+                            kf.setAmbientBoxSize(sizeArr[0], sizeArr[1], sizeArr[2]);
+                            parameterChanged = true;
+                        }
+                        finishDragUndoIfDeactivated(kf, timelineModel, weatherController, ImGui.isItemDeactivatedAfterEdit());
+
+                        if (ImGui.button("使用当前相机位置##ambient_use_cam", -1f, UITheme.Spacing.BUTTON_HEIGHT)) {
+                            var client = net.minecraft.client.MinecraftClient.getInstance();
+                            if (client != null && client.gameRenderer != null && client.gameRenderer.getCamera() != null) {
+                                var pos = client.gameRenderer.getCamera().getPos();
+                                WeatherSnapshot before = WeatherSnapshot.capture(kf);
+                                markCustom(kf);
+                                kf.setAmbientBoxCenter((float) pos.x, (float) pos.y, (float) pos.z);
+                                commitInstantUndo(kf, timelineModel, weatherController, before, "定位氛围区域到相机", false);
+                                parameterChanged = true;
+                            }
+                        }
+                    }
+                }
+            }
+            Card.end();
         } finally {
             ImGui.endDisabled();
         }
@@ -718,7 +815,17 @@ public class WeatherKeyframePropertyAdapter implements IPropertyAdapter<WeatherK
             float stormDarkness,
             float cloudDensity,
             float cloudSpeed,
-            float cloudBrightness) {
+            float cloudBrightness,
+            com.director.atmosphere.AmbientParticlePreset ambientParticlePreset,
+            float ambientParticleDensity,
+            float ambientParticleWindSpeed,
+            boolean ambientParticleCustomBox,
+            float ambientBoxCenterX,
+            float ambientBoxCenterY,
+            float ambientBoxCenterZ,
+            float ambientBoxSizeX,
+            float ambientBoxSizeY,
+            float ambientBoxSizeZ) {
 
         static WeatherSnapshot capture(WeatherKeyframe kf) {
             return new WeatherSnapshot(
@@ -738,7 +845,17 @@ public class WeatherKeyframePropertyAdapter implements IPropertyAdapter<WeatherK
                     kf.getStormDarkness(),
                     kf.getCloudDensity(),
                     kf.getCloudSpeed(),
-                    kf.getCloudBrightness());
+                    kf.getCloudBrightness(),
+                    kf.getAmbientParticlePreset(),
+                    kf.getAmbientParticleDensity(),
+                    kf.getAmbientParticleWindSpeed(),
+                    kf.isAmbientParticleCustomBox(),
+                    kf.getAmbientBoxCenterX(),
+                    kf.getAmbientBoxCenterY(),
+                    kf.getAmbientBoxCenterZ(),
+                    kf.getAmbientBoxSizeX(),
+                    kf.getAmbientBoxSizeY(),
+                    kf.getAmbientBoxSizeZ());
         }
 
         void applyTo(WeatherKeyframe kf) {
@@ -765,6 +882,12 @@ public class WeatherKeyframePropertyAdapter implements IPropertyAdapter<WeatherK
             kf.setCloudDensity(cloudDensity);
             kf.setCloudSpeed(cloudSpeed);
             kf.setCloudBrightness(cloudBrightness);
+            kf.setAmbientParticlePreset(ambientParticlePreset);
+            kf.setAmbientParticleDensity(ambientParticleDensity);
+            kf.setAmbientParticleWindSpeed(ambientParticleWindSpeed);
+            kf.setAmbientParticleCustomBox(ambientParticleCustomBox);
+            kf.setAmbientBoxCenter(ambientBoxCenterX, ambientBoxCenterY, ambientBoxCenterZ);
+            kf.setAmbientBoxSize(ambientBoxSizeX, ambientBoxSizeY, ambientBoxSizeZ);
         }
     }
 }

@@ -775,6 +775,12 @@ public class TimelineModelPersistence {
         public float humidityBias;
         public String specialWeatherType;
         public float specialWeatherIntensity;
+        public String ambientParticlePreset;
+        public Float ambientParticleDensity;
+        public Float ambientParticleWindSpeed;
+        public Boolean ambientParticleCustomBox;
+        public Vec3DTO ambientBoxCenter;
+        public Vec3DTO ambientBoxSize;
 
         // ===== SeasonKeyframe =====
         public String seasonType;
@@ -924,6 +930,14 @@ public class TimelineModelPersistence {
                         kdto.humidityBias = wk.getHumidityBias();
                         kdto.specialWeatherType = wk.getSpecialWeatherType() != null ? wk.getSpecialWeatherType().name() : null;
                         kdto.specialWeatherIntensity = wk.getSpecialWeatherIntensity();
+                        if (wk.getAmbientParticlePreset() != com.director.atmosphere.AmbientParticlePreset.NONE) {
+                            kdto.ambientParticlePreset = wk.getAmbientParticlePreset().name();
+                            kdto.ambientParticleDensity = wk.getAmbientParticleDensity();
+                            kdto.ambientParticleWindSpeed = wk.getAmbientParticleWindSpeed();
+                            kdto.ambientParticleCustomBox = wk.isAmbientParticleCustomBox();
+                            kdto.ambientBoxCenter = new Vec3DTO(wk.getAmbientBoxCenterX(), wk.getAmbientBoxCenterY(), wk.getAmbientBoxCenterZ());
+                            kdto.ambientBoxSize = new Vec3DTO(wk.getAmbientBoxSizeX(), wk.getAmbientBoxSizeY(), wk.getAmbientBoxSizeZ());
+                        }
                     }
                     case SeasonKeyframe sk -> {
                         kdto.seasonType = sk.getSeasonType() != null ? sk.getSeasonType().name() : null;
@@ -1515,6 +1529,16 @@ public class TimelineModelPersistence {
                                     ParseUtils.setEnumIfValid(kdto.specialWeatherType, WeatherKeyframe.SpecialWeatherType.class, "SpecialWeatherType", wk::setSpecialWeatherType);
                                 }
                                 wk.setSpecialWeatherIntensity(kdto.specialWeatherIntensity);
+                                if (kdto.ambientParticlePreset != null) {
+                                    ParseUtils.setEnumIfValid(kdto.ambientParticlePreset,
+                                            com.director.atmosphere.AmbientParticlePreset.class,
+                                            "AmbientParticlePreset", wk::setAmbientParticlePreset);
+                                }
+                                if (kdto.ambientParticleDensity != null) wk.setAmbientParticleDensity(kdto.ambientParticleDensity);
+                                if (kdto.ambientParticleWindSpeed != null) wk.setAmbientParticleWindSpeed(kdto.ambientParticleWindSpeed);
+                                if (kdto.ambientParticleCustomBox != null) wk.setAmbientParticleCustomBox(kdto.ambientParticleCustomBox);
+                                if (kdto.ambientBoxCenter != null) wk.setAmbientBoxCenter(kdto.ambientBoxCenter.x, kdto.ambientBoxCenter.y, kdto.ambientBoxCenter.z);
+                                if (kdto.ambientBoxSize != null) wk.setAmbientBoxSize(kdto.ambientBoxSize.x, kdto.ambientBoxSize.y, kdto.ambientBoxSize.z);
                                 // ✅ 修复：最后设置 weatherType（直接写字段，不触发 applyWeatherDefaults）
                                 if (kdto.weatherType != null) {
                                     ParseUtils.setEnumIfValid(kdto.weatherType, WeatherKeyframe.WeatherType.class, "WeatherType", wk::setWeatherType);
@@ -3460,6 +3484,14 @@ public class TimelineModelPersistence {
                             out.name("humidityBias").value(v.humidityBias);
                             writeString(out, "specialWeatherType", v.specialWeatherType);
                             out.name("specialWeatherIntensity").value(v.specialWeatherIntensity);
+                            if (v.ambientParticlePreset != null) {
+                                writeString(out, "ambientParticlePreset", v.ambientParticlePreset);
+                                if (v.ambientParticleDensity != null) out.name("ambientParticleDensity").value(v.ambientParticleDensity);
+                                if (v.ambientParticleWindSpeed != null) out.name("ambientParticleWindSpeed").value(v.ambientParticleWindSpeed);
+                                if (v.ambientParticleCustomBox != null) out.name("ambientParticleCustomBox").value(v.ambientParticleCustomBox);
+                                writeVec3(out, "ambientBoxCenter", v.ambientBoxCenter, vec3Adapter);
+                                writeVec3(out, "ambientBoxSize", v.ambientBoxSize, vec3Adapter);
+                            }
                             out.endObject();
                         }
                         case "SeasonKeyframe" -> {

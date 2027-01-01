@@ -21,6 +21,10 @@ final class LightRigControls {
     private final ImString name = new ImString(256);
     private boolean nameActive;
     private final ImBoolean spot = new ImBoolean();
+    private final ImBoolean beamEnabled = new ImBoolean();
+    private final float[] beamIntensity = {LightRig.DEFAULT_BEAM_INTENSITY};
+    private final float[] beamColor = {1.0f, 0.957f, 0.839f};
+    private final float[] beamLength = {0.0f};
     private final float[] size = {0};
     private UUID target;
 
@@ -36,6 +40,14 @@ final class LightRigControls {
                 if (!sameLight) nameActive = false;
             }
             spot.set(light.rig().spotlight());
+            beamEnabled.set(light.rig().beamEnabled());
+            beamIntensity[0] = light.rig().beamIntensity() > 0f || light.rig().beamEnabled()
+                    ? light.rig().beamIntensity() : LightRig.DEFAULT_BEAM_INTENSITY;
+            int rgb = light.rig().resolvedBeamColorRgb();
+            beamColor[0] = ((rgb >> 16) & 0xFF) / 255.0f;
+            beamColor[1] = ((rgb >> 8) & 0xFF) / 255.0f;
+            beamColor[2] = (rgb & 0xFF) / 255.0f;
+            beamLength[0] = light.rig().beamLength();
             size[0] = light.rig().emitterSize();
             target = light.rig().actorId();
         }
@@ -85,6 +97,45 @@ final class LightRigControls {
                 ImGui.endDisabled();
             }
 
+            if (supportsSpotlight && spot.get()) {
+                PropertyRow.label("体积光束");
+                if (ImGui.checkbox("##light_rig_beam", beamEnabled)) {
+                    if (beamEnabled.get() && beamIntensity[0] <= 0.01f) {
+                        beamIntensity[0] = LightRig.DEFAULT_BEAM_INTENSITY;
+                    }
+                    previewChanged = true;
+                    commitImmediate = true;
+                }
+                if (ImGui.isItemHovered()) {
+                    ImGui.setTooltip("为聚光灯叠加软边缘体积光柱（窗光、林间光柱），自动跟随灯光动画与亮度变化");
+                }
+                if (beamEnabled.get()) {
+                    PropertyRow.field("光束浓度");
+                    previewChanged |= ImGui.sliderFloat("##light_rig_beam_intensity", beamIntensity, 0.05f, LightRig.MAX_BEAM_INTENSITY, "%.2f");
+                    sliderActive |= ImGui.isItemActive();
+                    commitImmediate |= ImGui.isItemDeactivatedAfterEdit();
+                    if (!locked && LightParameterControls.resetOnRightClick(beamIntensity, LightRig.DEFAULT_BEAM_INTENSITY)) {
+                        previewChanged = true;
+                        commitImmediate = true;
+                    }
+
+                    PropertyRow.field("光束颜色");
+                    previewChanged |= ImGui.colorEdit3("##light_rig_beam_color", beamColor);
+                    sliderActive |= ImGui.isItemActive();
+                    commitImmediate |= ImGui.isItemDeactivatedAfterEdit();
+
+                    PropertyRow.field("光束长度");
+                    previewChanged |= ImGui.sliderFloat("##light_rig_beam_length", beamLength, 0f, LightRig.MAX_BEAM_LENGTH,
+                            beamLength[0] <= 0.01f ? "自动 (半径)" : "%.1f 格");
+                    sliderActive |= ImGui.isItemActive();
+                    commitImmediate |= ImGui.isItemDeactivatedAfterEdit();
+                    if (!locked && LightParameterControls.resetOnRightClick(beamLength, 0f)) {
+                        previewChanged = true;
+                        commitImmediate = true;
+                    }
+                }
+            }
+
             PropertyRow.field(LightsPanel.tr("emitter_size"));
             previewChanged |= ImGui.sliderFloat("##light_rig_size", size, 0, 8, "%.2f");
             sliderActive |= ImGui.isItemActive();
@@ -126,7 +177,12 @@ final class LightRigControls {
 
             if (previewChanged && !locked) {
                 float safeSize = Float.isFinite(size[0]) ? Math.max(0f, Math.min(8f, size[0])) : light.rig().emitterSize();
-                var nextRig = new LightRig(spot.get(), light.rig().angle(), light.rig().softness(), safeSize, target);
+                int nextRgb = ((Math.round(Math.clamp(beamColor[0], 0f, 1f) * 255f) & 0xFF) << 16)
+                        | ((Math.round(Math.clamp(beamColor[1], 0f, 1f) * 255f) & 0xFF) << 8)
+                        | (Math.round(Math.clamp(beamColor[2], 0f, 1f) * 255f) & 0xFF);
+                var nextRig = new LightRig(
+                        spot.get(), light.rig().angle(), light.rig().softness(), safeSize, target,
+                        spot.get() && beamEnabled.get(), beamIntensity[0], nextRgb, beamLength[0]);
                 var next = light.withRig(nextRig);
                 if (!Objects.equals(target, previousTarget)) {
                     if (target == null) {

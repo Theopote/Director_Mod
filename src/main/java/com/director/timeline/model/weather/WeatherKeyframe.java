@@ -193,6 +193,31 @@ public class WeatherKeyframe implements TimelineSelectable, Comparable<WeatherKe
     /** 特殊天气强度 [0-1] */
     private float specialWeatherIntensity = 0.0f;
 
+    // ========== ⑥ 确定性氛围粒子场 ==========
+
+    /** 氛围粒子预设（尘埃/花粉/萤火虫/落叶/灰烬） */
+    private com.director.atmosphere.AmbientParticlePreset ambientParticlePreset =
+            com.director.atmosphere.AmbientParticlePreset.NONE;
+
+    /** 氛围粒子密度 [0-1] */
+    private float ambientParticleDensity = 0.5f;
+
+    /** 氛围粒子风速倍率 [0-3] */
+    private float ambientParticleWindSpeed = 0.6f;
+
+    /** true = 固定世界区域盒；false = 跟随相机无限世界平铺 */
+    private boolean ambientParticleCustomBox = false;
+
+    /** 自定义区域盒中心 XYZ */
+    private float ambientBoxCenterX = 0.0f;
+    private float ambientBoxCenterY = 70.0f;
+    private float ambientBoxCenterZ = 0.0f;
+
+    /** 自定义区域盒尺寸 XYZ（格） */
+    private float ambientBoxSizeX = 24.0f;
+    private float ambientBoxSizeY = 12.0f;
+    private float ambientBoxSizeZ = 24.0f;
+
     // ========== 构造 ==========
 
     /**
@@ -755,6 +780,58 @@ public class WeatherKeyframe implements TimelineSelectable, Comparable<WeatherKe
     }
 
     // ========== 工具方法 ==========
+
+    public com.director.atmosphere.AmbientParticlePreset getAmbientParticlePreset() {
+        return ambientParticlePreset != null ? ambientParticlePreset : com.director.atmosphere.AmbientParticlePreset.NONE;
+    }
+
+    public void setAmbientParticlePreset(com.director.atmosphere.AmbientParticlePreset preset) {
+        this.ambientParticlePreset = preset != null ? preset : com.director.atmosphere.AmbientParticlePreset.NONE;
+    }
+
+    public float getAmbientParticleDensity() {
+        return ambientParticleDensity;
+    }
+
+    public void setAmbientParticleDensity(float density) {
+        this.ambientParticleDensity = clamp01(density);
+    }
+
+    public float getAmbientParticleWindSpeed() {
+        return ambientParticleWindSpeed;
+    }
+
+    public void setAmbientParticleWindSpeed(float windSpeed) {
+        this.ambientParticleWindSpeed = Float.isFinite(windSpeed) ? Math.clamp(windSpeed, 0.0f, 3.0f) : 0.6f;
+    }
+
+    public boolean isAmbientParticleCustomBox() {
+        return ambientParticleCustomBox;
+    }
+
+    public void setAmbientParticleCustomBox(boolean customBox) {
+        this.ambientParticleCustomBox = customBox;
+    }
+
+    public float getAmbientBoxCenterX() { return ambientBoxCenterX; }
+    public float getAmbientBoxCenterY() { return ambientBoxCenterY; }
+    public float getAmbientBoxCenterZ() { return ambientBoxCenterZ; }
+
+    public void setAmbientBoxCenter(float x, float y, float z) {
+        if (Float.isFinite(x)) this.ambientBoxCenterX = x;
+        if (Float.isFinite(y)) this.ambientBoxCenterY = y;
+        if (Float.isFinite(z)) this.ambientBoxCenterZ = z;
+    }
+
+    public float getAmbientBoxSizeX() { return ambientBoxSizeX; }
+    public float getAmbientBoxSizeY() { return ambientBoxSizeY; }
+    public float getAmbientBoxSizeZ() { return ambientBoxSizeZ; }
+
+    public void setAmbientBoxSize(float sx, float sy, float sz) {
+        if (Float.isFinite(sx)) this.ambientBoxSizeX = Math.clamp(sx, 2.0f, 128.0f);
+        if (Float.isFinite(sy)) this.ambientBoxSizeY = Math.clamp(sy, 2.0f, 128.0f);
+        if (Float.isFinite(sz)) this.ambientBoxSizeZ = Math.clamp(sz, 2.0f, 128.0f);
+    }
 
     private static float clamp01(float v) {
         return Float.isFinite(v) ? Math.max(0, Math.min(v, 1)) : 0;
