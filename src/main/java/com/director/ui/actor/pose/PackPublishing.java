@@ -1,6 +1,7 @@
 package com.director.ui.actor.pose;
 
 import com.director.actor.animation.pack.PackCover;
+import com.director.actor.animation.asset.AnimationAsset;
 import com.director.actor.animation.pack.GlobalAnimationPackStore;
 import imgui.ImGui;
 import imgui.type.ImString;
@@ -12,6 +13,94 @@ final class PackPublishing {
     private final ImString title=new ImString(512),author=new ImString(256),category=new ImString(160),
             tags=new ImString(512),description=new ImString(4096);
     private PackCover cover;
+    private String originalId;
+    private final java.util.Map<String,AnimationAsset> pool=new java.util.LinkedHashMap<>();
+    private final java.util.Set<String> excluded=new java.util.HashSet<>();
+    private final java.util.Map<String,AnimationAsset> originals=new java.util.LinkedHashMap<>();
+    private List<String> originalTags;
+
+    String packId(String name) { return originalId==null?GlobalAnimationPackStore.packIdForName(name):originalId; }
+
+    void restore(PublicationDraft value) {
+        originalId=value.packId();
+        title.set(value.title());
+        author.set(value.author());
+        category.set(value.category());
+        description.set(value.description());
+        tags.set(value.tags());
+        originalTags=value.originalTags();
+        cover=value.cover();
+        pool.clear();
+        for (var motion:value.motions()) pool.put(motion.id(),motion);
+        originals.clear();
+        originals.putAll(pool);
+        excluded.clear();
+        excluded.addAll(value.excluded());
+        PerformancePackPanel.restore(value);
+        error=null;
+    }
+
+    PublicationDraft snapshot(List<AnimationAsset> selected,boolean custom) {
+        var motions=new java.util.LinkedHashMap<>(pool);
+        var omitted=new java.util.HashSet<>(custom?excluded:pool.keySet());
+        if (!custom) for (var asset:selected) {
+            motions.put(asset.id(),asset);
+            omitted.remove(asset.id());
+        }
+        return new PublicationDraft(originalId,title.get(),author.get(),category.get(),description.get(),tags.get(),
+                PerformancePackPanel.version.get(),cover,List.copyOf(motions.values()),
+                PerformancePackPanel.candidates(),omitted,PerformancePackPanel.unchecked(),originalTags);
+    }
+
+    void switchSource(AnimationAsset project) {
+        var id=project.id();
+        var original=originals.get(id);
+        if (original==null) throw new IllegalArgumentException("No draft motion with that ID");
+        pool.put(id,pool.get(id)==original?project:original);
+    }
+
+    List<AnimationAsset> selectedMotions() {
+        return pool.values().stream().filter(m->!excluded.contains(m.id())).toList();
+    }
+
+    List<AnimationAsset> choose(List<AnimationAsset> project) {
+        boolean all=ImGui.smallButton(tr("draft_all"));
+        ImGui.sameLine();
+        boolean none=ImGui.smallButton(tr("draft_none"));
+        if (all) excluded.clear();
+        if (none) excluded.addAll(pool.keySet());
+        var items=new java.util.LinkedHashMap<>(pool);
+        var live=new java.util.HashMap<String,AnimationAsset>();
+        for (var asset:project) {
+            items.putIfAbsent(asset.id(),asset);
+            live.put(asset.id(),asset);
+        }
+        ImGui.beginChild("##motionChecklist",0,ImGui.getTextLineHeightWithSpacing()*7,true);
+        try {
+            int index=0;
+            for (var item:items.values()) {
+                String id=item.id();
+                boolean existing=pool.containsKey(id);
+                var check=new imgui.type.ImBoolean(all || existing && !excluded.contains(id));
+                if (ImGui.checkbox("##include_"+(index++),check) || all) {
+                    if (check.get()) {
+                        pool.putIfAbsent(id,item);
+                        excluded.remove(id);
+                    } else excluded.add(id);
+                }
+                ImGui.sameLine();
+                ImGui.textWrapped(item.name()+" · "+id);
+                if (originals.containsKey(id) && live.containsKey(id)) {
+                    boolean fromFile=item==originals.get(id);
+                    ImGui.pushID(id);
+                    if (ImGui.smallButton(tr(fromFile?"draft_use_project":"draft_use_file")))
+                        switchSource(live.get(id));
+                    ImGui.popID();
+                }
+            }
+        } finally { ImGui.endChild(); }
+        return selectedMotions();
+    }
     private String error;
 
     private static String tr(String key) { return I18n.translate("gui.director.actor.assets."+key); }
@@ -19,14 +108,18 @@ final class PackPublishing {
     String author() { return author.get().strip(); }
     String category() { return category.get().strip(); }
     String description() { return description.get().strip(); }
-    List<String> tags() { return ActorActionPackExporter.parseTags(tags.get()); }
+    List<String> tags() {
+        if (originalTags!=null && tags.get().equals(String.join(", ",originalTags))) return originalTags;
+        return ActorActionPackExporter.parseTags(tags.get());
+    }
     PackCover cover() { return cover; }
 
     void draw() {
         if (!ImGui.treeNode(tr("publish_details")+"###publishDetails")) return;
         try {
             field("publish_title",title);
-            if (!title.get().isBlank()) ImGui.textWrapped(GlobalAnimationPackStore.packIdForName(title.get()));
+            if (originalId!=null || !title.get().isBlank()) ImGui.textWrapped(packId(title.get()));
+            if (originalId!=null && ImGui.smallButton(tr("draft_new_id"))) originalId=null;
             field("pack_author",author);
             field("pack_category",category);
             field("pack_tags",tags);

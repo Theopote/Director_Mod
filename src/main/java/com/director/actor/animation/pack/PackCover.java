@@ -53,7 +53,7 @@ public final class PackCover {
         throw new IOException("Incomplete PNG cover");
     }
 
-    static PackCover decode(byte[] data) throws IOException {
+    public static PackCover decode(byte[] data) throws IOException {
         if (data.length>LIMIT) throw new IOException("PNG cover exceeds 2 MiB");
         checkChunks(data);
         var reader=ImageIO.getImageReadersByFormatName("PNG").next();
@@ -71,7 +71,7 @@ public final class PackCover {
                 int c=image.getRGB(x*image.getWidth()/thumb.width,y*image.getHeight()/thumb.height);
                 thumb.pixels[y*thumb.width+x]=(c&0xff00ff00)|((c&255)<<16)|((c>>>16)&255);
             }
-            return new PackCover(data,thumb);
+            return new PackCover(data.clone(),thumb);
         } catch (RuntimeException malformed) {
             throw new IOException("Invalid PNG cover",malformed);
         } finally { reader.dispose(); }

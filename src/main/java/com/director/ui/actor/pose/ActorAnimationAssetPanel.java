@@ -77,6 +77,8 @@ public final class ActorAnimationAssetPanel {
     private static final imgui.type.ImInt conflictChoice=new imgui.type.ImInt(),packScope=new imgui.type.ImInt();
     private static final ImString packQuery=new ImString(192),pendingQuery=new ImString(192);
     private static PendingPack pendingPack;
+    private static PublicationDraft pendingDraft;
+    private static java.nio.file.Path draftOrigin,sourcePack;
     private static PackPublishing publishing=new PackPublishing(),actionPublishing=new PackPublishing();
     private static GlobalAnimationPackStore.Slot pendingToggle;
     private static final ImString packVersion=new ImString("1.0.0",48);
@@ -991,6 +993,8 @@ public final class ActorAnimationAssetPanel {
             PerformancePackPanel.clear();
             TemplateBrowser.clear();
             needsCastTarget=crowdCamera=false;
+            pendingDraft=null;
+            draftOrigin=sourcePack=null;
             publishing=new PackPublishing();
             actionPublishing=new PackPublishing();
             duetSection=crowdSection=0;
@@ -1548,24 +1552,38 @@ public final class ActorAnimationAssetPanel {
                 ImGui.endDisabled();
             }
         }
+        draftControls(exporting);
         PerformancePackPanel.draw();
         publishing.draw();
-        ImGui.textUnformatted(label("pack_summary_export")+" "+(PerformancePackPanel.assetScope.get()==2 ? 0 :
-                PerformancePackPanel.assetScope.get()==1 ? (selected==null?0:1) : library.size())
-                +" · "+label("template_count")+" "+PerformancePackPanel.selection().size());
         int scope=PerformancePackPanel.assetScope.get();
         List<AnimationAsset> projectAssets=switch(scope) {
             case 1 -> selected==null ? List.of() : List.of(selected);
             case 2 -> List.of();
+            case 3 -> publishing.choose(library.all());
             default -> library.all();
         };
         var templates=PerformancePackPanel.selection();
+        ImGui.textWrapped(label("pack_summary_export")+" "+projectAssets.size()
+                +" · "+label("template_count")+" "+templates.size());
+        ImGui.beginDisabled(exporting);
+        if (ImGui.button(label("draft_save"),-1,btnH)) {
+            try {
+                var file=chooseDraft(true);
+                if (file!=null) {
+                    publishing.snapshot(projectAssets,scope==3).save(file);
+                    setStatus(com.director.ui.feedback.InlineNotice.Level.INFO,label("draft_saved")+" · "+file);
+                }
+            } catch (java.io.IOException | RuntimeException ex) {
+                setStatus(com.director.ui.feedback.InlineNotice.Level.ERROR,ex.getMessage());
+            }
+        }
+        ImGui.endDisabled();
         ImGui.beginDisabled(exporting || projectAssets.isEmpty() && (templates.isEmpty() || scope==1));
         try {
             if (ImGui.button(label("publish_check"),-1,btnH)) {
                 try {
                     String title=publishing.title("animations");
-                    long bytes=AnimationPackIO.checkExport(GlobalAnimationPackStore.packIdForName(title),title,
+                    long bytes=AnimationPackIO.checkExport(publishing.packId(title),title,
                             publishing.author(),version(PerformancePackPanel.version.get()),publishing.category(),
                             publishing.description(),publishing.tags(),projectAssets,templates,publishing.cover());
                     setStatus(com.director.ui.feedback.InlineNotice.Level.INFO,
@@ -1586,7 +1604,10 @@ public final class ActorAnimationAssetPanel {
                         }
                         String packName = path.getFileName().toString().replaceAll("(?i)\\.dirpack$", "");
                         packName=publishing.title(packName);
-                        String packId = GlobalAnimationPackStore.packIdForName(packName);
+                        if (sourcePack!=null && java.nio.file.Files.exists(sourcePack) && java.nio.file.Files.exists(path)
+                                && java.nio.file.Files.isSameFile(sourcePack,path))
+                            throw new java.io.IOException(label("draft_save_as"));
+                        String packId=publishing.packId(packName);
                         var manifest = com.director.actor.animation.pack.AnimationPackIO.exportPack(
                                 path,packId,packName,publishing.author(),bundleVersion,publishing.category(),
                                 publishing.description(),publishing.tags(),projectAssets,templates,publishing.cover());
@@ -2108,6 +2129,53 @@ public final class ActorAnimationAssetPanel {
                     : org.lwjgl.util.tinyfd.TinyFileDialogs.tinyfd_openFileDialog(
                             "导入 Director 动画", "", filters, "Director animation JSON", false);
         }
+    }
+
+    private static java.nio.file.Path chooseDraft(boolean save) {
+        try (var stack=org.lwjgl.system.MemoryStack.stackPush()) {
+            var filters=stack.mallocPointer(save?1:2);
+            filters.put(stack.UTF8("*.dirdraft"));
+            if (!save) filters.put(stack.UTF8("*.dirpack"));
+            filters.flip();
+            String file=save?org.lwjgl.util.tinyfd.TinyFileDialogs.tinyfd_saveFileDialog(
+                    label("draft_save"),"animations.dirdraft",filters,"Director (*.dirdraft)"):
+                    org.lwjgl.util.tinyfd.TinyFileDialogs.tinyfd_openFileDialog(
+                            label("draft_open"),"",filters,"Director (*.dirdraft, *.dirpack)",false);
+            if (file==null) return null;
+            if (save && !file.toLowerCase(java.util.Locale.ROOT).endsWith(".dirdraft")) file+=".dirdraft";
+            return java.nio.file.Path.of(file);
+        }
+    }
+
+    private static void draftControls(boolean exporting) {
+        ImGui.beginDisabled(exporting);
+        try {
+            if (ImGui.button(label("draft_open"),-1,0)) {
+                var file=chooseDraft(false);
+                if (file!=null) {
+                    boolean pack=file.toString().toLowerCase(java.util.Locale.ROOT).endsWith(".dirpack");
+                    pendingDraft=pack?PublicationDraft.from(AnimationPackIO.inspectPack(file)):PublicationDraft.read(file);
+                    draftOrigin=file;
+                }
+            }
+            if (pendingDraft!=null) {
+                ImGui.textWrapped(draftOrigin.getFileName()+" · "+pendingDraft.title()+" · "+pendingDraft.version());
+                ImGui.textWrapped(label("draft_replace_hint"));
+                if (ImGui.button(label("draft_replace"),-1,0)) {
+                    var next=new PackPublishing();
+                    next.restore(pendingDraft);
+                    publishing=next;
+                    sourcePack=draftOrigin.toString().toLowerCase(java.util.Locale.ROOT).endsWith(".dirpack")?draftOrigin:null;
+                    pendingDraft=null;
+                    pendingPack=null;
+                }
+                if (ImGui.smallButton(I18n.translate("gui.director.properties.adapter.actor.common.cancel")+"##draft"))
+                    pendingDraft=null;
+            }
+        } catch (java.io.IOException | RuntimeException ex) {
+            pendingDraft=null;
+            setStatus(com.director.ui.feedback.InlineNotice.Level.ERROR,ex.getMessage());
+        } finally { ImGui.endDisabled(); }
     }
 
     private static String choosePackFile(boolean save) {

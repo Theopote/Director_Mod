@@ -26,6 +26,64 @@ class PerformancePackTest {
         return AnimationPackIO.exportPack(file,"test:show","Show","Creator",version,"","",List.of(),assets,presets);
     }
 
+    @Test void draftRestoresChoicesAndCanUpgradeWithoutTouchingOriginal() throws Exception {
+        var dirpack=root.resolve("v1.dirpack");
+        var png=root.resolve("cover.png");
+        javax.imageio.ImageIO.write(new java.awt.image.BufferedImage(16,9,2),"png",png.toFile());
+        var a=ActorPerformance.GREETING.bake("test:greet","File greeting",HumanoidRig.DEFINITION,1,1);
+        var b=ActorPerformance.GREETING.bake("test:other","Other",HumanoidRig.DEFINITION,1,1);
+        var manifest=AnimationPackIO.exportPack(dirpack,"community:festival","彩排","Alex","1.2.9","Show","简介",
+                List.of("stage show","庆典"),List.of(a,b),templates,PackCover.read(png));
+        var source=PublicationDraft.from(AnimationPackIO.inspectPack(dirpack));
+        var draft=new PublicationDraft(source.packId(),"正式版",source.author(),source.category(),source.description(),
+                source.tags(),PublicationDraft.increment(source.version()),source.cover(),source.motions(),templates,
+                java.util.Set.of(b.id()),java.util.Set.of(templates.getFirst().name()),source.originalTags());
+        var file=root.resolve("festival.dirdraft");
+        draft.save(file);
+        var restored=PublicationDraft.read(file);
+        var panel=new PackPublishing();
+        try {
+            panel.restore(restored);
+            assertEquals("1.2.10",PerformancePackPanel.version.get());
+            assertEquals("community:festival",panel.packId("正式版"));
+            assertEquals(manifest.tags(),panel.tags());
+            assertArrayEquals(source.cover().bytes(),panel.cover().bytes());
+            assertEquals(2,panel.snapshot(List.of(),false).motions().size());
+            assertEquals(2,panel.snapshot(List.of(),false).excluded().size());
+            assertEquals(List.of(restored.motions().getFirst()),panel.selectedMotions());
+            assertEquals(templates.subList(1,3),PerformancePackPanel.selection());
+            var override=ActorPerformance.GREETING.bake(a.id(),"Project",HumanoidRig.DEFINITION,1,2);
+            panel.switchSource(override);
+            assertSame(override,panel.selectedMotions().getFirst());
+            panel.switchSource(override);
+            assertEquals("File greeting",panel.selectedMotions().getFirst().name());
+            panel.snapshot(panel.selectedMotions(),true).save(file);
+            assertEquals(restored.unchecked(),PublicationDraft.read(file).unchecked());
+            assertEquals(restored.excluded(),PublicationDraft.read(file).excluded());
+            var store=GlobalAnimationPackStore.forDirectory(root.resolve("installed"));
+            var library=new AnimationAssetLibrary();
+            store.install(dirpack,manifest,null,library,RENAME);
+            var next=root.resolve("v2.dirpack");
+            var upgraded=AnimationPackIO.exportPack(next,panel.packId("正式版"),panel.title(""),panel.author(),
+                    restored.version(),panel.category(),panel.description(),panel.tags(),panel.selectedMotions(),
+                    PerformancePackPanel.selection(),panel.cover());
+            store.install(next,upgraded,store.active(source.packId()),library,RENAME);
+            assertEquals(upgraded,store.active(source.packId()).manifest());
+            assertEquals(manifest,AnimationPackIO.inspectPack(dirpack).manifest());
+            assertEquals(1,upgraded.entries().size());
+            assertEquals(2,upgraded.templates().size());
+        } finally { PerformancePackPanel.clear(); }
+    }
+
+    @Test void malformedDraftAndInvalidVersionsAreRejected() throws Exception {
+        var file=root.resolve("broken.dirdraft");
+        Files.writeString(file,"{}");
+        assertThrows(java.io.IOException.class,()->PublicationDraft.read(file));
+        assertNull(PublicationDraft.increment("release"));
+        assertNull(PublicationDraft.increment("999999999"));
+        assertEquals("2.0",PublicationDraft.increment("1.999999999"));
+    }
+
     @Test void publishingRoundTripKeepsCoverAndChecksBeforeReplacement() throws Exception {
         var png=root.resolve("image.png");
         var image=new java.awt.image.BufferedImage(16,9,java.awt.image.BufferedImage.TYPE_INT_ARGB);

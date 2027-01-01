@@ -2070,6 +2070,41 @@ public class TimelinePanel extends AbstractPanel
         if (!cameraController.isAddKeyframeTargetValid(track)) {
             return true;
         }
+
+        // Phase 2.12-B: 支持从轨道头「添加关键帧」按钮直接向当前时间点的正交相机片段添加关键帧（含 Undo/Redo）
+        com.director.timeline.model.camera.path.OrthoPathClip orthoClip = findOrthoPathClipAt(track, time);
+        if (orthoClip != null) {
+            float maxTime = Math.max(orthoClip.getStartTime(), orthoClip.getEndTime() - 0.001f);
+            float kfTime = Math.clamp(time, orthoClip.getStartTime(), maxTime);
+            var before = orthoClip.copy();
+            var cur = orthoClip.sampleState(kfTime);
+            orthoClip.upsertKeyframeFromState(
+                    kfTime,
+                    cur.targetCenter(),
+                    cur.yaw(),
+                    cur.pitch(),
+                    cur.orthoHalfHeight(),
+                    orthoClip.isManualClippingPlanes(),
+                    cur.nearPlane(),
+                    cur.farPlane()
+            );
+            var after = orthoClip.copy();
+            commandHistory.executeCommand(new com.director.ui.timeline.commands.StateChangeCommand(
+                    model,
+                    "Add Ortho Camera Keyframe",
+                    () -> {
+                        orthoClip.setKeyframes(before.getKeyframes());
+                        cameraController.previewAt(kfTime);
+                    },
+                    () -> {
+                        orthoClip.setKeyframes(after.getKeyframes());
+                        cameraController.previewAt(kfTime);
+                    }
+            ));
+            markDataChanged();
+            return true;
+        }
+
         if (!CameraRuntime.getInstance().isPlayerOwner()) {
             LOGGER.warn("[TimelinePanel] 当前非玩家模式，跳过摄像机关键帧捕捉");
             return true;
@@ -2093,6 +2128,19 @@ public class TimelinePanel extends AbstractPanel
         commandHistory.executeCommand(new AddCameraPathKeyframeCommand(model, customPathClip, keyframe));
         markDataChanged();
         return true;
+    }
+
+    private static com.director.timeline.model.camera.path.OrthoPathClip findOrthoPathClipAt(TimelineTrack track, float time) {
+        if (track == null) return null;
+        for (var clip : track.getCameraPathClips()) {
+            if (clip instanceof com.director.timeline.model.camera.path.OrthoPathClip ortho
+                    && ortho.isEnabled()
+                    && time >= ortho.getStartTime()
+                    && time <= ortho.getEndTime()) {
+                return ortho;
+            }
+        }
+        return null;
     }
 
     private boolean tryAddWeatherKeyframe(TimelineTrack track, float time, String timeLabel) {

@@ -8,6 +8,7 @@ import java.util.*;
 
 /** Explicit export selection, scoped to the open editor model. */
 final class PerformancePackPanel {
+    private static final Set<String> unchecked=new HashSet<>();
     private static final List<PerformanceTemplate> draft=new ArrayList<>();
     private static List<PerformanceTemplate> opened=List.of();
     private static List<com.director.actor.animation.pack.AnimationPackManifest> session=List.of();
@@ -18,6 +19,7 @@ final class PerformancePackPanel {
     private static String tr(String key) { return I18n.translate("gui.director.actor.assets."+key); }
     static void clear() {
         draft.clear();
+        unchecked.clear();
         opened=List.of();
         session=List.of();
         PersonalTemplatePanel.reset();
@@ -26,7 +28,17 @@ final class PerformancePackPanel {
         reveal=null;
     }
     static int draftSize() { return draft.size(); }
-    static List<PerformanceTemplate> selection() { return List.copyOf(draft); }
+    static List<PerformanceTemplate> selection() { return draft.stream().filter(t->!unchecked.contains(t.name())).toList(); }
+    static List<PerformanceTemplate> candidates() { return List.copyOf(draft); }
+    static Set<String> unchecked() { return Set.copyOf(unchecked); }
+    static void restore(PublicationDraft value) {
+        draft.clear();
+        draft.addAll(value.templates());
+        unchecked.clear();
+        unchecked.addAll(value.unchecked());
+        version.set(value.version());
+        assetScope.set(3);
+    }
     static List<com.director.actor.animation.pack.AnimationPackManifest> session() { return session; }
     static void open(com.director.actor.animation.pack.AnimationPackManifest pack) {
         opened=pack.templates();
@@ -51,7 +63,7 @@ final class PerformancePackPanel {
                 String suffix=" ("+n+")";
                 unique=name.substring(0,Math.min(name.length(),128-suffix.length()))+suffix;
             }
-            if (draft.isEmpty()) assetScope.set(2);
+            if (draft.isEmpty() && assetScope.get()!=3) assetScope.set(2);
             draft.add(new PerformanceTemplate(unique,code));
         }
         ImGui.endDisabled();
@@ -90,13 +102,20 @@ final class PerformancePackPanel {
             var t=templates.get(i);
             ImGui.pushID(i);
             try {
-                ImGui.textUnformatted(tr("template_"+t.kind().name().toLowerCase(Locale.ROOT))+" · "+t.name());
+                if (editing) {
+                    var checked=new ImBoolean(!unchecked.contains(t.name()));
+                    if (ImGui.checkbox("##include",checked)) {
+                        if (checked.get()) unchecked.remove(t.name()); else unchecked.add(t.name());
+                    }
+                    ImGui.sameLine();
+                }
+                ImGui.textWrapped(tr("template_"+t.kind().name().toLowerCase(Locale.ROOT))+" · "+t.name());
                 if (ImGui.smallButton(tr("template_load"))) load(t);
                 if (editing) {
                     ImGui.sameLine();
                     if (ImGui.smallButton(tr("template_remove"))) {
+                        unchecked.remove(t.name());
                         draft.remove(i);
-                        if (draft.isEmpty() && assetScope.get()==2) assetScope.set(0);
                         break;
                     }
                 } else addButton(t.name(),t.code());
@@ -109,12 +128,20 @@ final class PerformancePackPanel {
             try { list(opened,false); } finally { ImGui.treePop(); }
         }
         if (!draft.isEmpty()) {
-            ImGui.textUnformatted(tr("template_draft")+" · "+draft.size());
+            ImGui.textUnformatted(tr("template_draft")+" · "+(draft.size()-unchecked.size())+" / "+draft.size());
             ImGui.pushID("templateDraft");
-            try { list(draft,true); } finally { ImGui.popID(); }
+            try {
+                if (ImGui.smallButton(tr("draft_all"))) unchecked.clear();
+                ImGui.sameLine();
+                if (ImGui.smallButton(tr("draft_none"))) for (var t:draft) unchecked.add(t.name());
+                ImGui.beginChild("##templateChecklist",0,ImGui.getTextLineHeightWithSpacing()*Math.min(9,3*draft.size())+8,true);
+                try { list(draft,true); } finally { ImGui.endChild(); }
+            } finally { ImGui.popID(); }
         }
         ImGui.setNextItemWidth(-1);
-        ImGui.combo("##exportScope",assetScope,new String[]{tr("pack_all"),tr("pack_selected"),tr("pack_none")});
+        ImGui.combo("##exportScope",assetScope,new String[]{tr("pack_all"),tr("pack_selected"),tr("pack_none"),tr("draft_custom")});
         ImGui.inputText(tr("template_version")+"##bundle",version);
+        String next=PublicationDraft.increment(version.get().strip());
+        if (next!=null && ImGui.smallButton(tr("draft_increment")+" · "+next)) version.set(next);
     }
 }
