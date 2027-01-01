@@ -145,9 +145,16 @@ public final class BlueprintOverlayLayout {
         );
         int pad = Math.max(10, Math.round(Math.min(w, h) * 0.016f));
 
-        // 标题栏（右下角内侧，紧凑建筑图签）——先计算标题栏以便比例尺绝不与标题栏重叠
-        int titleW = Math.max(136, Math.min(inner.width() / 4, Math.round(w * 0.175f)));
-        int titleH = Math.max(38, Math.round(h * 0.058f));
+        // 标题栏（右下角内侧，紧凑建筑图签）——先计算标题栏以便比例尺绝不与标题栏重叠；
+        // Phase 2.12-R (R-P2-01): 极端小画布/极窄画幅不足以容纳标题栏时安全隐藏，防止向左溢出内图框。
+        boolean titleFits = inner.width() >= 96 && inner.height() >= 48;
+        boolean effectiveShowTitleBlock = cfg.isShowTitleBlock() && titleFits;
+        int titleW = titleFits
+                ? Math.min(inner.width(), Math.max(136, Math.min(inner.width() / 4, Math.round(w * 0.175f))))
+                : 0;
+        int titleH = titleFits
+                ? Math.min(inner.height(), Math.max(38, Math.round(h * 0.058f)))
+                : 0;
         Rect titleRect = new Rect(
                 inner.right() - titleW,
                 inner.bottom() - titleH,
@@ -156,11 +163,14 @@ public final class BlueprintOverlayLayout {
         );
 
         // 比例尺换算：严格按实际世界画面高度 worldH / (2 * orthoHalfHeight) 计算；
-        // 若连最小标准档位（1 格）都无法完整放入可用宽度，则自动隐藏比例尺，绝不截断后保留错误长度标注。
+        // 若连最小标准档位（1 格）都无法完整放入可用宽度，或可用宽度不足 24px，则自动隐藏比例尺，绝不截断或与标题栏重叠。
         double pixelsPerBlock = worldH / (2.0 * safeHalfH);
-        int maxBarPx = Math.max(24, Math.min(inner.width() / 4, titleRect.x() - inner.x() - pad * 3));
-        double targetBarPx = Math.min(w * 0.13, maxBarPx);
-        int chosenBlocks = pickFittingScaleBlocks(targetBarPx, maxBarPx, pixelsPerBlock);
+        int availableScalePx = effectiveShowTitleBlock
+                ? (titleRect.x() - inner.x() - pad * 3)
+                : (inner.width() - pad * 2);
+        int maxBarPx = Math.min(inner.width() / 4, availableScalePx);
+        double targetBarPx = Math.min(w * 0.13, Math.max(0, maxBarPx));
+        int chosenBlocks = maxBarPx >= 24 ? pickFittingScaleBlocks(targetBarPx, maxBarPx, pixelsPerBlock) : 0;
         boolean effectiveShowScaleBar = cfg.isShowScaleBar() && isTrueOrtho && chosenBlocks > 0;
         int barWidthPx = chosenBlocks > 0
                 ? Math.max(1, (int) Math.round(chosenBlocks * pixelsPerBlock))
@@ -189,8 +199,12 @@ public final class BlueprintOverlayLayout {
         double nx = Math.sin(yawRad);
         double ny = -Math.cos(yawRad) * Math.sin(pitchRad);
         double northProjLen = Math.hypot(nx, ny);
+        int northBottomLimit = effectiveShowTitleBlock ? (titleRect.y() - pad) : inner.bottom();
+        boolean northFits = (northCx - northRadius >= inner.x())
+                && (northCy - northRadius >= inner.y())
+                && (northCy + northRadius <= northBottomLimit);
         boolean northValid = Math.abs(safePitch) >= MIN_NORTH_PITCH_DEGREES && northProjLen >= MIN_NORTH_PROJECTION_LENGTH;
-        boolean effectiveShowNorthArrow = cfg.isShowNorthArrow() && northValid;
+        boolean effectiveShowNorthArrow = cfg.isShowNorthArrow() && northValid && northFits;
         float northAngleDeg = northValid
                 ? normalizeDegrees((float) Math.toDegrees(Math.atan2(nx, ny)))
                 : normalizeDegrees(180.0f - safeYaw);
@@ -211,7 +225,7 @@ public final class BlueprintOverlayLayout {
                 cfg.isShowBorder(),
                 effectiveShowScaleBar,
                 effectiveShowNorthArrow,
-                cfg.isShowTitleBlock(),
+                effectiveShowTitleBlock,
                 outer,
                 inner,
                 scaleRect,
