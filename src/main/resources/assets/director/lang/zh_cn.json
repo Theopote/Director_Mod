@@ -5442,5 +5442,8 @@
   "gui.director.camera.ortho.dir.ne": "东北",
   "gui.director.camera.ortho.dir.nw": "西北",
   "gui.director.camera.ortho.unit.blocks": "格",
-  "gui.director.camera.ortho.warn.above_world": "正交相机高度超出世界顶部较多，远处地面区块可能被剔除；可减小拉远距离或降低目标中心高度。"
+  "gui.director.camera.ortho.warn.above_world": "正交相机高度超出世界顶部较多，远处地面区块可能被剔除；可减小拉远距离或降低目标中心高度。",
+  "gui.director.camera.ortho.undo.move_keyframe_target": "移动正交关键帧目标",
+  "gui.director.camera.ortho.undo.move_path": "整体移动正交路径",
+  "gui.director.camera.ortho.undo.reset_param": "重置正交相机参数"
 }

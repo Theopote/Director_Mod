@@ -155,6 +155,10 @@ final class CameraInspectorSupport {
         }
         if (clip instanceof CustomPathClip custom) {
             custom.offsetTime(delta);
+        } else if (clip instanceof com.director.timeline.model.camera.path.OrthoPathClip ortho) {
+            ortho.offsetKeyframes(delta);
+            ortho.setStartTime(clampedStart);
+            ortho.setEndTime(candidateEnd);
         } else {
             clip.setStartTime(clampedStart);
             clip.setEndTime(candidateEnd);
@@ -183,6 +187,8 @@ final class CameraInspectorSupport {
         clip.setEndTime(newEnd);
         if (clip instanceof CustomPathClip custom) {
             custom.remapKeyframes(oldStart, oldEnd, oldStart, newEnd);
+        } else if (clip instanceof com.director.timeline.model.camera.path.OrthoPathClip ortho) {
+            ortho.remapKeyframes(oldStart, oldEnd, oldStart, newEnd);
         }
         return true;
     }

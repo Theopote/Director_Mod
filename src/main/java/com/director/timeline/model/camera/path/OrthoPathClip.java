@@ -105,6 +105,11 @@ public class OrthoPathClip extends CameraPathClip {
                     manualClippingPlanes, nearPlane, farPlane, interpolation);
         }
 
+        public OrthoKeyframe copyWithNewId() {
+            return new OrthoKeyframe(UUID.randomUUID(), time, targetCenter, yaw, pitch, orthoHalfHeight,
+                    manualClippingPlanes, nearPlane, farPlane, interpolation);
+        }
+
         @Override
         public boolean equals(Object o) {
             return this == o || (o instanceof OrthoKeyframe other && id.equals(other.id));
@@ -221,6 +226,7 @@ public class OrthoPathClip extends CameraPathClip {
      * 无关键帧时沿用静态参数及可选首尾视口半高缓动。
      */
     public SampledState sampleState(float timeSeconds) {
+        float safeTime = Float.isFinite(timeSeconds) ? timeSeconds : getStartTime();
         Vec3d center;
         float sampledYaw;
         float sampledPitch;
@@ -233,11 +239,11 @@ public class OrthoPathClip extends CameraPathClip {
             center = getTargetCenter();
             sampledYaw = this.yaw;
             sampledPitch = this.pitch;
-            halfH = sampleStaticHalfHeight(timeSeconds);
+            halfH = sampleStaticHalfHeight(safeTime);
             manualClip = this.manualClippingPlanes;
             manualNear = this.nearPlane;
             manualFar = this.farPlane;
-        } else if (keyframes.size() == 1 || timeSeconds <= keyframes.get(0).getTime()) {
+        } else if (keyframes.size() == 1 || safeTime <= keyframes.get(0).getTime()) {
             OrthoKeyframe k = keyframes.get(0);
             center = k.getTargetCenter();
             sampledYaw = k.getYaw();
@@ -248,7 +254,7 @@ public class OrthoPathClip extends CameraPathClip {
             manualFar = k.getFarPlane();
         } else {
             OrthoKeyframe last = keyframes.get(keyframes.size() - 1);
-            if (timeSeconds >= last.getTime()) {
+            if (safeTime >= last.getTime()) {
                 center = last.getTargetCenter();
                 sampledYaw = last.getYaw();
                 sampledPitch = last.getPitch();
@@ -262,14 +268,14 @@ public class OrthoPathClip extends CameraPathClip {
                 for (int i = 0; i < keyframes.size() - 1; i++) {
                     OrthoKeyframe a = keyframes.get(i);
                     OrthoKeyframe b = keyframes.get(i + 1);
-                    if (timeSeconds >= a.getTime() && timeSeconds <= b.getTime()) {
+                    if (safeTime >= a.getTime() && safeTime <= b.getTime()) {
                         k0 = a;
                         k1 = b;
                         break;
                     }
                 }
                 float span = k1.getTime() - k0.getTime();
-                float u = span > 1e-6f ? Math.clamp((timeSeconds - k0.getTime()) / span, 0.0f, 1.0f) : 0.0f;
+                float u = span > 1e-6f ? Math.clamp((safeTime - k0.getTime()) / span, 0.0f, 1.0f) : 0.0f;
                 TimelineInterpolation interp = k0.getInterpolation();
                 if (interp == TimelineInterpolation.STEP) {
                     u = 0.0f;
@@ -375,7 +381,7 @@ public class OrthoPathClip extends CameraPathClip {
         Vec3d up = OrthoViewPreset.upFromYawPitch(yaw, pitch);
         double r = Float.isFinite(rightBlocks) ? rightBlocks : 0.0;
         double u = Float.isFinite(upBlocks) ? upBlocks : 0.0;
-        this.targetCenter = getTargetCenter().add(right.multiply(r)).add(up.multiply(u));
+        this.targetCenter = sanitizeTargetCenter(getTargetCenter().add(right.multiply(r)).add(up.multiply(u)));
     }
 
     /** 整体平移所有正交关键帧的时间（拖动片段位置时调用）。 */
@@ -436,13 +442,31 @@ public class OrthoPathClip extends CameraPathClip {
     }
 
     public boolean containsKeyframe(OrthoKeyframe kf) {
-        if (kf == null) return false;
+        return kf != null && findKeyframeById(kf.getId()) != null;
+    }
+
+    /** 按 ID 返回当前片段内存活的 OrthoKeyframe 实例（避免 Undo/Redo 后持有过期对象引用）。 */
+    public OrthoKeyframe findKeyframeById(UUID id) {
+        if (id == null) return null;
         for (OrthoKeyframe existing : keyframes) {
-            if (existing == kf || (existing != null && existing.getId().equals(kf.getId()))) {
-                return true;
+            if (existing != null && id.equals(existing.getId())) {
+                return existing;
             }
         }
-        return false;
+        return null;
+    }
+
+    /** 为粘贴副本重新生成全部关键帧 UUID，确保副本与源片段完全独立。 */
+    public void regenerateKeyframeIds() {
+        if (keyframes.isEmpty()) return;
+        List<OrthoKeyframe> fresh = new ArrayList<>(keyframes.size());
+        for (OrthoKeyframe kf : keyframes) {
+            if (kf != null) {
+                fresh.add(kf.copyWithNewId());
+            }
+        }
+        keyframes.clear();
+        keyframes.addAll(fresh);
     }
 
     /** 计算当前投影模式下的近裁剪面距离。 */
@@ -501,7 +525,7 @@ public class OrthoPathClip extends CameraPathClip {
 
         double pad = 1.0 + Math.clamp(framingPadding, 0.0f, 0.45f);
         double requiredHalfH = Math.max(maxU, maxR / aspect) * pad;
-        this.targetCenter = center;
+        this.targetCenter = sanitizeTargetCenter(center);
         this.orthoHalfHeight = clampHalfHeight((float) Math.max(MIN_ORTHO_HALF_HEIGHT, requiredHalfH));
         this.endOrthoHalfHeight = Float.NaN;
         this.pullbackDistance = (float) Math.max(32.0, maxF + 32.0);

@@ -184,7 +184,7 @@ public final class OrthoPathClipPropertyAdapter implements IPropertyAdapter<Orth
                     if (NumericFieldReset.apply(fov, OrthoPathClip.DEFAULT_TELEPHOTO_FOV)) {
                         OrthoPathClip before = clip.copy();
                         clip.setTelephotoFov(fov[0]);
-                        commitSnapshot(model, clip, before, "Reset telephoto FOV");
+                        commitSnapshot(model, clip, before, tr("gui.director.camera.ortho.undo.reset_param"));
                         modified = true;
                     }
                     NumericFieldReset.tip("2.0°");
@@ -297,7 +297,7 @@ public final class OrthoPathClipPropertyAdapter implements IPropertyAdapter<Orth
                     OrthoPathClip before = clip.copy();
                     applyLiveChange(clip, playhead, live.targetCenter(), live.yaw(), live.pitch(),
                             halfH[0], clip.isManualClippingPlanes(), live.nearPlane(), live.farPlane());
-                    commitSnapshot(model, clip, before, "Reset ortho half height");
+                    commitSnapshot(model, clip, before, tr("gui.director.camera.ortho.undo.reset_param"));
                     modified = true;
                 }
                 NumericFieldReset.tip("16.0");
@@ -374,7 +374,7 @@ public final class OrthoPathClipPropertyAdapter implements IPropertyAdapter<Orth
                 if (NumericFieldReset.apply(pullbackArr, 64.0f)) {
                     OrthoPathClip before = clip.copy();
                     clip.setPullbackDistance(pullbackArr[0]);
-                    commitSnapshot(model, clip, before, "Reset ortho pullback");
+                    commitSnapshot(model, clip, before, tr("gui.director.camera.ortho.undo.reset_param"));
                     modified = true;
                 }
                 NumericFieldReset.tip("64");
@@ -411,7 +411,7 @@ public final class OrthoPathClipPropertyAdapter implements IPropertyAdapter<Orth
                 if (NumericFieldReset.apply(padPct, OrthoPathClip.DEFAULT_FRAMING_PADDING * 100.0f)) {
                     OrthoPathClip before = clip.copy();
                     clip.setFramingPadding(padPct[0] / 100.0f);
-                    commitSnapshot(model, clip, before, "Reset ortho padding");
+                    commitSnapshot(model, clip, before, tr("gui.director.camera.ortho.undo.reset_param"));
                     modified = true;
                 }
                 NumericFieldReset.tip("15%");
@@ -442,7 +442,7 @@ public final class OrthoPathClipPropertyAdapter implements IPropertyAdapter<Orth
                     OrthoPathClip before = clip.copy();
                     applyLiveChange(clip, playhead, live.targetCenter(), yawArr[0], live.pitch(),
                             live.orthoHalfHeight(), clip.isManualClippingPlanes(), live.nearPlane(), live.farPlane());
-                    commitSnapshot(model, clip, before, "Reset ortho yaw");
+                    commitSnapshot(model, clip, before, tr("gui.director.camera.ortho.undo.reset_param"));
                     modified = true;
                 }
                 NumericFieldReset.tip(String.format(java.util.Locale.ROOT, "%.1f°", defaultYaw));
@@ -460,7 +460,7 @@ public final class OrthoPathClipPropertyAdapter implements IPropertyAdapter<Orth
                     OrthoPathClip before = clip.copy();
                     applyLiveChange(clip, playhead, live.targetCenter(), live.yaw(), pitchArr[0],
                             live.orthoHalfHeight(), clip.isManualClippingPlanes(), live.nearPlane(), live.farPlane());
-                    commitSnapshot(model, clip, before, "Reset ortho pitch");
+                    commitSnapshot(model, clip, before, tr("gui.director.camera.ortho.undo.reset_param"));
                     modified = true;
                 }
                 NumericFieldReset.tip(String.format(java.util.Locale.ROOT, "%.1f°", defaultPitch));
@@ -496,7 +496,7 @@ public final class OrthoPathClipPropertyAdapter implements IPropertyAdapter<Orth
                         OrthoPathClip before = clip.copy();
                         applyLiveChange(clip, playhead, live.targetCenter(), live.yaw(), live.pitch(),
                                 live.orthoHalfHeight(), true, nearArr[0], live.farPlane());
-                        commitSnapshot(model, clip, before, "Reset ortho near plane");
+                        commitSnapshot(model, clip, before, tr("gui.director.camera.ortho.undo.reset_param"));
                         modified = true;
                     }
                     NumericFieldReset.tip("0.10");
@@ -513,7 +513,7 @@ public final class OrthoPathClipPropertyAdapter implements IPropertyAdapter<Orth
                         OrthoPathClip before = clip.copy();
                         applyLiveChange(clip, playhead, live.targetCenter(), live.yaw(), live.pitch(),
                                 live.orthoHalfHeight(), true, live.nearPlane(), farArr[0]);
-                        commitSnapshot(model, clip, before, "Reset ortho far plane");
+                        commitSnapshot(model, clip, before, tr("gui.director.camera.ortho.undo.reset_param"));
                         modified = true;
                     }
                     NumericFieldReset.tip("1000.0");
@@ -529,7 +529,7 @@ public final class OrthoPathClipPropertyAdapter implements IPropertyAdapter<Orth
                     if (NumericFieldReset.apply(secOffset, 0.0f)) {
                         OrthoPathClip before = clip.copy();
                         clip.setSectionNearOffset(secOffset[0]);
-                        commitSnapshot(model, clip, before, "Reset section offset");
+                        commitSnapshot(model, clip, before, tr("gui.director.camera.ortho.undo.reset_param"));
                         modified = true;
                     }
                     NumericFieldReset.tip("0.0");
@@ -553,7 +553,7 @@ public final class OrthoPathClipPropertyAdapter implements IPropertyAdapter<Orth
                     if (NumericFieldReset.apply(opacityPct, 42.0f)) {
                         OrthoPathClip before = clip.copy();
                         clip.setWaterSectionFillOpacity(opacityPct[0] / 100.0f);
-                        commitSnapshot(model, clip, before, "Reset water fill opacity");
+                        commitSnapshot(model, clip, before, tr("gui.director.camera.ortho.undo.reset_param"));
                         modified = true;
                     }
                     NumericFieldReset.tip("42%");

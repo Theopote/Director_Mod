@@ -240,6 +240,9 @@ public final class ClipboardManager {
             }
             if (copy instanceof com.director.timeline.model.camera.path.CustomPathClip custom) {
                 custom.offsetKeyframes(newStart - copy.getStartTime());
+            } else if (copy instanceof com.director.timeline.model.camera.path.OrthoPathClip ortho) {
+                ortho.regenerateKeyframeIds();
+                ortho.offsetKeyframes(newStart - copy.getStartTime());
             }
             copy.setStartTime(newStart);
             copy.setEndTime(newEnd);

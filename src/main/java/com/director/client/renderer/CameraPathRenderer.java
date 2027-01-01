@@ -300,6 +300,14 @@ public final class CameraPathRenderer {
                     }
                 }
             }
+            if (selectedItem instanceof com.director.timeline.model.camera.path.OrthoPathClip.OrthoKeyframe orthoKf) {
+                for (TimelineTrack t : model.getTracks()) {
+                    if (t != null && t.getType() == com.director.timeline.model.TrackType.CAMERA
+                            && t.findOrthoPathClipForKeyframe(orthoKf) != null) {
+                        return t;
+                    }
+                }
+            }
             if (selectedItem instanceof CameraKeyframe kf) {
                 for (TimelineTrack t : model.getTracks()) {
                     if (t != null && t.getType() == com.director.timeline.model.TrackType.CAMERA

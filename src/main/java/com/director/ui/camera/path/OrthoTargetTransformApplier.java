@@ -30,9 +30,13 @@ final class OrthoTargetTransformApplier extends TransformApplier {
             return Vec3d.ZERO;
         }
         if (kf != null) {
-            Vec3d oldCenter = kf.getTargetCenter();
+            OrthoPathClip.OrthoKeyframe liveKf = clip.findKeyframeById(kf.getId());
+            if (liveKf == null) {
+                return Vec3d.ZERO;
+            }
+            Vec3d oldCenter = liveKf.getTargetCenter();
             Vec3d nextCenter = clampCenter(oldCenter.add(delta), worldBottomY, worldTopY);
-            kf.setTargetCenter(nextCenter);
+            liveKf.setTargetCenter(nextCenter);
             return nextCenter.subtract(oldCenter);
         }
 
