@@ -161,9 +161,11 @@ public final class CameraHudOverlayRenderer {
         com.director.timeline.model.camera.path.OrthoPathClip.SampledState state = activeOrtho.sampleState(t);
         com.director.client.camera.BlueprintOverlayLayout.Layout layout =
                 com.director.client.camera.BlueprintOverlayLayout.compute(
-                        vpW, vpH,
+                        vpW, vpH, vpH,
                         state.orthoHalfHeight(),
                         state.yaw(),
+                        state.pitch(),
+                        activeOrtho.getProjectionMode(),
                         activeOrtho.getViewPreset(),
                         activeOrtho.getBlueprintConfig(),
                         activeOrtho.getName(),

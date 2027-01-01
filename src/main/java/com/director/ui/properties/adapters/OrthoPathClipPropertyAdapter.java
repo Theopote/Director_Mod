@@ -1020,16 +1020,36 @@ public final class OrthoPathClipPropertyAdapter implements IPropertyAdapter<Orth
         VideoExportSettings settings = new VideoExportSettings();
         settings.format = VideoExportSettings.FORMAT_PNG_STILL;
         settings.skipBlockParticleDiagnostics = true;
+        settings.nativeResolution = true;
+        settings.enableAudio = false;
         settings.width = width;
         settings.height = height;
         settings.stillTime = time;
         settings.cameraMode = VideoExportSettings.CAMERA_TRACK;
+        if (model != null) {
+            TimelineTrack ownerTrack = findOwnerTrack(model, clip);
+            if (ownerTrack != null) {
+                int camIdx = 0;
+                for (TimelineTrack t : model.getAllTracks()) {
+                    if (t != null && t.getType() == com.director.timeline.model.TrackType.CAMERA) {
+                        if (t == ownerTrack) {
+                            settings.cameraTrackIndex = camIdx;
+                            settings.cameraTrackName = ownerTrack.getName() != null ? ownerTrack.getName() : "";
+                            break;
+                        }
+                        camIdx++;
+                    }
+                }
+            }
+        }
         settings.outputPath = finalOutput.toString();
         if (clip.getBlueprintConfig().isEnabled()) {
             settings.blueprintOverlayLayout = BlueprintOverlayLayout.compute(
-                    settings.width, settings.height,
+                    settings.width, settings.height, settings.height,
                     state.orthoHalfHeight(),
                     state.yaw(),
+                    state.pitch(),
+                    clip.getProjectionMode(),
                     clip.getViewPreset(),
                     clip.getBlueprintConfig(),
                     clip.getName(),

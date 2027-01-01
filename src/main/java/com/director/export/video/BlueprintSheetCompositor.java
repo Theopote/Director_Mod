@@ -77,11 +77,14 @@ public final class BlueprintSheetCompositor {
 
                 int fontSize = Math.max(11, Math.round(layout.canvasHeight() * 0.013f));
                 g.setFont(new Font(Font.SANS_SERIF, Font.BOLD, fontSize));
+                java.awt.FontMetrics fm = g.getFontMetrics();
                 g.drawString("0", sb.x(), sb.y() - 4);
-                String midLabel = (layout.scaleBlocks() / 2) + "m";
-                g.drawString(midLabel, sb.x() + sb.width() / 2 - fontSize / 2, sb.y() - 4);
-                String endLabel = layout.scaleBlocks() + "m";
-                g.drawString(endLabel, sb.right() - fontSize * 2, sb.y() - 4);
+                String midLabel = (layout.scaleBlocks() / 2) + " blk";
+                if (layout.scaleBlocks() >= 2 && sb.width() >= fm.stringWidth(midLabel) * 2 + 12) {
+                    g.drawString(midLabel, sb.x() + (sb.width() - fm.stringWidth(midLabel)) / 2, sb.y() - 4);
+                }
+                String endLabel = layout.scaleBlocks() + " blk";
+                g.drawString(endLabel, sb.right() - fm.stringWidth(endLabel), sb.y() - 4);
             }
 
             // 3. 指北针（随相机 Yaw 旋转）
@@ -119,7 +122,8 @@ public final class BlueprintSheetCompositor {
                 int nFont = Math.max(10, Math.round(r * 0.55f));
                 g.setFont(new Font(Font.SANS_SERIF, Font.BOLD, nFont));
                 g.setColor(primaryLine);
-                g.drawString("N", cx - nFont / 3, cy - r - 4);
+                int nW = g.getFontMetrics().stringWidth("N");
+                g.drawString("N", cx - nW / 2, cy - r - 4);
             }
 
             // 4. 右下角标题栏
@@ -132,12 +136,13 @@ public final class BlueprintSheetCompositor {
                 g.drawRect(tb.x(), tb.y(), tb.width(), tb.height());
 
                 int padX = Math.max(10, tb.width() / 22);
+                int maxTextW = Math.max(16, tb.width() - padX * 2);
                 int titleFont = Math.max(13, Math.round(tb.height() * 0.28f));
                 int subFont = Math.max(10, Math.round(tb.height() * 0.20f));
 
                 g.setFont(new Font(Font.SANS_SERIF, Font.BOLD, titleFont));
                 g.setColor(primaryLine);
-                g.drawString(layout.titleText(), tb.x() + padX, tb.y() + titleFont + 6);
+                g.drawString(ellipsize(g, layout.titleText(), maxTextW), tb.x() + padX, tb.y() + titleFont + 6);
 
                 int divY = tb.y() + titleFont + 12;
                 g.setColor(secondaryLine);
@@ -146,8 +151,10 @@ public final class BlueprintSheetCompositor {
 
                 g.setFont(new Font(Font.SANS_SERIF, Font.PLAIN, subFont));
                 g.setColor(secondaryLine);
-                g.drawString(layout.subtitleText(), tb.x() + padX, divY + subFont + 4);
-                g.drawString(layout.scaleCaption(), tb.x() + padX, tb.bottom() - 8);
+                g.drawString(ellipsize(g, layout.subtitleText(), maxTextW), tb.x() + padX, divY + subFont + 4);
+                if (layout.scaleCaption() != null && !layout.scaleCaption().isBlank()) {
+                    g.drawString(ellipsize(g, layout.scaleCaption(), maxTextW), tb.x() + padX, tb.bottom() - 8);
+                }
             }
         } finally {
             g.dispose();
@@ -174,6 +181,20 @@ public final class BlueprintSheetCompositor {
                 target.setColorArgb(x, y, blended);
             }
         }
+    }
+
+    static String ellipsize(Graphics2D g, String text, int maxWidthPx) {
+        if (text == null || text.isEmpty() || maxWidthPx <= 0) return "";
+        java.awt.FontMetrics fm = g.getFontMetrics();
+        if (fm.stringWidth(text) <= maxWidthPx) return text;
+        String ellipsis = "...";
+        int ellipsisW = fm.stringWidth(ellipsis);
+        if (ellipsisW >= maxWidthPx) return ellipsis;
+        int end = text.length();
+        while (end > 0 && fm.stringWidth(text.substring(0, end)) + ellipsisW > maxWidthPx) {
+            end--;
+        }
+        return end > 0 ? text.substring(0, end) + ellipsis : ellipsis;
     }
 
     static int alphaBlendArgb(int dstArgb, int srcArgb) {
