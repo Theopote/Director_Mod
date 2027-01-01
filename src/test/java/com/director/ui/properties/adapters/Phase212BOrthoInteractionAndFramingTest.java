@@ -233,6 +233,20 @@ class Phase212BOrthoInteractionAndFramingTest {
         assertNull(OrthoPathClipPropertyAdapter.normalizePngOutputPath("   "));
         assertEquals("C:/out/plan.png", OrthoPathClipPropertyAdapter.normalizePngOutputPath(" C:/out/plan "));
         assertEquals("C:/out/plan.PNG", OrthoPathClipPropertyAdapter.normalizePngOutputPath("C:/out/plan.PNG"));
+
+        // Camera path tool ray picking for OrthoPathClip trajectory & keyframes
+        orthoClip.setEnabled(true);
+        var kfHit = com.director.ui.camera.path.CameraPathEditController.pickNearestOrthoInTrack(
+                track, new Vec3d(10, 64, 0), new Vec3d(0, 0, 1));
+        assertNotNull(kfHit, "Ray aimed at OrthoKeyframe targetCenter must hit");
+        assertSame(orthoClip, kfHit.clip());
+        assertNotNull(kfHit.keyframe(), "Direct hit on OrthoKeyframe point should select that keyframe");
+
+        // Midpoint along target trajectory (between (10,64,20) and (40,74,50) -> ~(25,69,35))
+        var pathHit = com.director.ui.camera.path.CameraPathEditController.pickNearestOrthoInTrack(
+                track, new Vec3d(25, 69, 0), new Vec3d(0, 0, 1));
+        assertNotNull(pathHit, "Ray aimed at OrthoPathClip trajectory must hit the clip");
+        assertSame(orthoClip, pathHit.clip());
     }
 
     @Test
