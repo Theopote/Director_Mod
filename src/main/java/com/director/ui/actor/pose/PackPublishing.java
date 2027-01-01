@@ -1,6 +1,7 @@
 package com.director.ui.actor.pose;
 
 import com.director.actor.animation.pack.PackCover;
+import com.director.actor.animation.pack.AnimationPackManifest.Terms;
 import com.director.actor.animation.asset.AnimationAsset;
 import com.director.actor.animation.pack.GlobalAnimationPackStore;
 import imgui.ImGui;
@@ -12,6 +13,7 @@ import java.util.List;
 final class PackPublishing {
     private final ImString title=new ImString(512),author=new ImString(256),category=new ImString(160),
             tags=new ImString(512),description=new ImString(4096);
+    private final ImString license=new ImString(4096),dependencies=new ImString(4096);
     private PackCover cover;
     private String originalId;
     private final java.util.Map<String,AnimationAsset> pool=new java.util.LinkedHashMap<>();
@@ -28,6 +30,8 @@ final class PackPublishing {
         category.set(value.category());
         description.set(value.description());
         tags.set(value.tags());
+        license.set(value.terms().license());
+        dependencies.set(String.join("\n",value.terms().dependencies()));
         originalTags=value.originalTags();
         cover=value.cover();
         pool.clear();
@@ -49,7 +53,7 @@ final class PackPublishing {
         }
         return new PublicationDraft(originalId,title.get(),author.get(),category.get(),description.get(),tags.get(),
                 PerformancePackPanel.version.get(),cover,List.copyOf(motions.values()),
-                PerformancePackPanel.candidates(),omitted,PerformancePackPanel.unchecked(),originalTags);
+                PerformancePackPanel.candidates(),omitted,PerformancePackPanel.unchecked(),originalTags,terms());
     }
 
     void switchSource(AnimationAsset project) {
@@ -125,6 +129,7 @@ final class PackPublishing {
             field("pack_tags",tags);
             ImGui.textDisabled(tr("pack_desc"));
             ImGui.inputTextMultiline("##publishDescription",description,-1,ImGui.getTextLineHeightWithSpacing()*3);
+            termsControls();
             coverControls();
         } finally { ImGui.treePop(); }
     }
@@ -133,6 +138,20 @@ final class PackPublishing {
         ImGui.setNextItemWidth(-1);
         ImGui.inputTextWithHint("##publish_"+key,tr(key),value);
         if (ImGui.isItemHovered()) ImGui.setTooltip(tr(key));
+    }
+
+    Terms terms() {
+        return new Terms(license.get(),dependencies.get().lines().filter(s->!s.isBlank()).toList());
+    }
+
+    void termsControls() {
+        if (!ImGui.treeNode(tr("pack_terms")+"###packTerms")) return;
+        try {
+            ImGui.textWrapped(tr("pack_license"));
+            ImGui.inputTextMultiline("##license",license,-1,ImGui.getTextLineHeightWithSpacing()*3);
+            ImGui.textWrapped(tr("pack_dependencies"));
+            ImGui.inputTextMultiline("##dependencies",dependencies,-1,ImGui.getTextLineHeightWithSpacing()*3);
+        } finally { ImGui.treePop(); }
     }
 
     void coverControls() {

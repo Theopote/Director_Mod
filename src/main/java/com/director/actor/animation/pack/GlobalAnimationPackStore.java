@@ -46,6 +46,20 @@ public final class GlobalAnimationPackStore {
     public synchronized PackCover.Thumbnail cover(Slot slot) { return covers.get(slot.file()); }
     private String lastFingerprint;
     public synchronized List<Slot> slots() { return slots; }
+    public enum DependencyStatus { ACTIVE, DISABLED, MISSING, INVALID }
+
+    private java.util.Map<String,DependencyStatus> dependencyStates=java.util.Map.of();
+
+    public synchronized DependencyStatus dependencyStatus(String id) {
+        return dependencyStates.getOrDefault(id,DependencyStatus.MISSING);
+    }
+
+    public synchronized boolean hasUnavailableDependencies(AnimationPackManifest pack) {
+        for (String id:pack.terms().dependencies())
+            if (dependencyStatus(id)!=DependencyStatus.ACTIVE) return true;
+        return false;
+    }
+
     public synchronized Slot active(String id) {
         return slots.stream().filter(p->p.active() && p.manifest().packId().equals(id)).findFirst().orElse(null);
     }
@@ -281,6 +295,13 @@ public final class GlobalAnimationPackStore {
     public synchronized Path saveAssetAsGlobalPack(String packName,String category,String author,
             String description,List<String> tags,AnimationAsset asset,AnimationAssetLibrary activeLibrary,
             String version,PackCover cover) throws IOException {
+        return saveAssetAsGlobalPack(packName,category,author,description,tags,asset,activeLibrary,version,cover,
+                AnimationPackManifest.Terms.EMPTY);
+    }
+
+    public synchronized Path saveAssetAsGlobalPack(String packName,String category,String author,
+            String description,List<String> tags,AnimationAsset asset,AnimationAssetLibrary activeLibrary,
+            String version,PackCover cover,AnimationPackManifest.Terms terms) throws IOException {
         Objects.requireNonNull(asset, "asset");
         Path dir=getPacksDirectory().toAbsolutePath().normalize();
         Files.createDirectories(dir);
@@ -303,7 +324,7 @@ public final class GlobalAnimationPackStore {
                 category == null ? "" : category.trim(),
                 description == null ? "" : description.trim(),
                 tags == null ? List.of() : tags,
-                List.of(asset),List.of(),cover);
+                List.of(asset),List.of(),cover,terms);
         invalidateCache();
         if (activeLibrary != null) {
             syncInto(activeLibrary);
@@ -320,6 +341,7 @@ public final class GlobalAnimationPackStore {
             cachedPackCount = 0;
             manifests=List.of();
             slots=List.of();
+            dependencyStates=java.util.Map.of();
             covers.clear();
             lastFingerprint = null;
             return;
@@ -371,6 +393,14 @@ public final class GlobalAnimationPackStore {
             }
         }
         slots=List.copyOf(scanned);
+        var states=new java.util.HashMap<String,DependencyStatus>();
+        for (var slot:slots) {
+            String id=slot.manifest().packId();
+            if (!slot.active()) states.putIfAbsent(id,DependencyStatus.DISABLED);
+            else if (slot.warnings().isEmpty()) states.put(id,DependencyStatus.ACTIVE);
+            else if (states.get(id)!=DependencyStatus.ACTIVE) states.put(id,DependencyStatus.INVALID);
+        }
+        dependencyStates=java.util.Map.copyOf(states);
         cachedAssets = List.copyOf(loaded);
         cachedPackCount = validPacks;
         manifests=List.copyOf(summaries);

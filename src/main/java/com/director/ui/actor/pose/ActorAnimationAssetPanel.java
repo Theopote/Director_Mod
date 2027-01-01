@@ -1621,7 +1621,7 @@ public final class ActorAnimationAssetPanel {
                     String title=publishing.title("animations");
                     long bytes=AnimationPackIO.checkExport(publishing.packId(title),title,
                             publishing.author(),version(PerformancePackPanel.version.get()),publishing.category(),
-                            publishing.description(),publishing.tags(),projectAssets,templates,publishing.cover());
+                            publishing.description(),publishing.tags(),projectAssets,templates,publishing.cover(),publishing.terms());
                     setStatus(com.director.ui.feedback.InlineNotice.Level.INFO,
                             I18n.translate("gui.director.actor.assets.publish_ready",projectAssets.size(),templates.size(),(bytes+1023)/1024));
                 } catch (java.io.IOException | RuntimeException failure) {
@@ -1646,7 +1646,7 @@ public final class ActorAnimationAssetPanel {
                         String packId=publishing.packId(packName);
                         var manifest = com.director.actor.animation.pack.AnimationPackIO.exportPack(
                                 path,packId,packName,publishing.author(),bundleVersion,publishing.category(),
-                                publishing.description(),publishing.tags(),projectAssets,templates,publishing.cover());
+                                publishing.description(),publishing.tags(),projectAssets,templates,publishing.cover(),publishing.terms());
                         setStatus(com.director.ui.feedback.InlineNotice.Level.INFO, I18n.translate("gui.director.actor.assets.export_pack_done",
                                 manifest.entries().size(), path.toString())+" · "+label("template_count")+" "+templates.size());
                     }
@@ -1769,6 +1769,8 @@ public final class ActorAnimationAssetPanel {
         var fields=new java.util.ArrayList<>(List.of(pack.packId(),pack.name(),pack.author(),pack.version(),
                 pack.category(),pack.description()));
         fields.addAll(pack.tags());
+        fields.add(pack.terms().license());
+        fields.addAll(pack.terms().dependencies());
         for (var item:pack.entries()) {
             fields.add(item.assetId());
             fields.add(item.name());
@@ -1786,6 +1788,18 @@ public final class ActorAnimationAssetPanel {
         if (!pack.category().isBlank()) ImGui.textWrapped(pack.category());
         if (!pack.tags().isEmpty()) ImGui.textWrapped(String.join(" · ",pack.tags()));
         if (!pack.description().isBlank()) ImGui.textWrapped(pack.description());
+        var terms=pack.terms();
+        ImGui.textWrapped(terms.license().isBlank()?label("pack_unspecified"):label("pack_license")+" · "+terms.license());
+        var store=GlobalAnimationPackStore.getInstance();
+        for (String id:terms.dependencies()) {
+            String status=switch (store.dependencyStatus(id)) {
+                case ACTIVE -> "dependency_active";
+                case DISABLED -> "dependency_disabled";
+                case MISSING -> "dependency_missing";
+                case INVALID -> "dependency_invalid";
+            };
+            ImGui.textWrapped(label(status)+" · "+id);
+        }
         ImGui.textDisabled(label("template_count")+" "+pack.templates().size());
     }
 
@@ -1806,7 +1820,7 @@ public final class ActorAnimationAssetPanel {
         for (var slot:store.slots()) {
             var pack=slot.manifest();
             if (packScope.get()==1 && !slot.active() || packScope.get()==2 && slot.active()
-                    || packScope.get()==3 && slot.warnings().isEmpty() || !matchesPack(pack,packQuery.get())) continue;
+                    || packScope.get()==3 && slot.warnings().isEmpty() && !store.hasUnavailableDependencies(pack) || !matchesPack(pack,packQuery.get())) continue;
             matches++;
             ImGui.pushID(slot.file().toString());
             try {
@@ -2038,6 +2052,7 @@ public final class ActorAnimationAssetPanel {
             ImGui.inputText("##savePackDesc", packDescDraft);
             com.director.ui.properties.PropertyRow.field(I18n.translate("gui.director.actor.assets.pack_tags"));
             ImGui.inputText("##savePackTags", packTagsDraft);
+            actionPublishing.termsControls();
             actionPublishing.coverControls();
             ImGui.separator();
 
@@ -2051,7 +2066,7 @@ public final class ActorAnimationAssetPanel {
                             model, library, actorId, packNameDraft.get(), category, packAuthorDraft.get(), tags);
                     var savedPath = com.director.actor.animation.pack.GlobalAnimationPackStore.getInstance()
                             .saveAssetAsGlobalPack(packNameDraft.get(), category, packAuthorDraft.get(),
-                                    packDescDraft.get(), tags, extracted.asset(), library,version(),actionPublishing.cover());
+                                    packDescDraft.get(), tags, extracted.asset(), library,version(),actionPublishing.cover(),actionPublishing.terms());
                     selectAsset(extracted.asset(), library);
                     savePackError = "";
                     setStatus(com.director.ui.feedback.InlineNotice.Level.INFO, I18n.translate("gui.director.actor.assets.save_global_done",
@@ -2077,7 +2092,7 @@ public final class ActorAnimationAssetPanel {
                         String packId = GlobalAnimationPackStore.packIdForName(packTitle);
                         com.director.actor.animation.pack.AnimationPackIO.exportPack(
                                 path, packId, packTitle, packAuthorDraft.get().trim(), version(),
-                                category, packDescDraft.get().trim(), tags, List.of(extracted.asset()),List.of(),actionPublishing.cover());
+                                category, packDescDraft.get().trim(), tags, List.of(extracted.asset()),List.of(),actionPublishing.cover(),actionPublishing.terms());
                         savePackError = "";
                         setStatus(com.director.ui.feedback.InlineNotice.Level.INFO, I18n.translate("gui.director.actor.assets.export_pack_done", 1, path.toString()));
                         ImGui.closeCurrentPopup();

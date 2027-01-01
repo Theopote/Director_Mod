@@ -4,6 +4,7 @@ import com.director.actor.animation.asset.AnimationAsset;
 import com.director.actor.animation.asset.AnimationAssetPersistence;
 import com.director.actor.animation.pack.AnimationPackIO;
 import com.director.actor.animation.pack.PackCover;
+import com.director.actor.animation.pack.AnimationPackManifest.Terms;
 import com.director.actor.animation.pack.PerformanceTemplate;
 import com.google.gson.Gson;
 import com.google.gson.JsonObject;
@@ -15,14 +16,15 @@ import java.util.*;
 /** A self-contained editing snapshot. Never resolves stored IDs against the current project. */
 record PublicationDraft(String packId,String title,String author,String category,String description,
                         String tags,String version,PackCover cover,List<AnimationAsset> motions,
-                        List<PerformanceTemplate> templates,Set<String> excluded,Set<String> unchecked,List<String> originalTags) {
+                        List<PerformanceTemplate> templates,Set<String> excluded,Set<String> unchecked,List<String> originalTags,Terms terms) {
     private static final int LIMIT=48*1024*1024;
     private static final Gson JSON=new Gson();
     private record FileData(String format,String packId,String title,String author,String category,String description,
                             String tags,String version,String png,List<JsonObject> motions,List<PerformanceTemplate> templates,
-                            Set<String> excluded,Set<String> unchecked,List<String> originalTags) {}
+                            Set<String> excluded,Set<String> unchecked,List<String> originalTags,Terms terms) {}
 
     PublicationDraft {
+        if (terms==null) terms=Terms.EMPTY;
         if (originalTags!=null) originalTags=List.copyOf(originalTags);
         motions=List.copyOf(motions);
         templates=List.copyOf(templates);
@@ -56,7 +58,7 @@ record PublicationDraft(String packId,String title,String author,String category
                 throw new IllegalArgumentException("Manifest mismatch");
         }
         return new PublicationDraft(m.packId(),m.name(),m.author(),m.category(),m.description(),
-                String.join(", ",m.tags()),m.version(),pack.cover(),pack.assets(),m.templates(),Set.of(),Set.of(),m.tags());
+                String.join(", ",m.tags()),m.version(),pack.cover(),pack.assets(),m.templates(),Set.of(),Set.of(),m.tags(),m.terms());
     }
 
     static String increment(String version) {
@@ -76,7 +78,7 @@ record PublicationDraft(String packId,String title,String author,String category
     void save(Path file) throws IOException {
         var data=new FileData("director:draft:1",packId,title,author,category,description,tags,version,
                 cover==null?null:Base64.getEncoder().encodeToString(cover.bytes()),
-                motions.stream().map(AnimationAssetPersistence::toJsonObject).toList(),templates,excluded,unchecked,originalTags);
+                motions.stream().map(AnimationAssetPersistence::toJsonObject).toList(),templates,excluded,unchecked,originalTags,terms);
         byte[] bytes=JSON.toJson(data).getBytes(StandardCharsets.UTF_8);
         if (bytes.length>LIMIT) throw new IOException("Draft exceeds 48 MiB");
         var tmp=Files.createTempFile(file.toAbsolutePath().getParent(),"director-draft-",".tmp");
@@ -100,7 +102,7 @@ record PublicationDraft(String packId,String title,String author,String category
             return new PublicationDraft(data.packId,data.title,data.author,data.category,data.description,data.tags,
                     data.version,data.png==null?null:PackCover.decode(Base64.getDecoder().decode(data.png)),
                     data.motions.stream().map(AnimationAssetPersistence::fromJsonObject).toList(),
-                    data.templates,data.excluded,data.unchecked,data.originalTags);
+                    data.templates,data.excluded,data.unchecked,data.originalTags,data.terms);
         } catch (RuntimeException malformed) { throw new IOException("Invalid publication draft",malformed); }
     }
 }

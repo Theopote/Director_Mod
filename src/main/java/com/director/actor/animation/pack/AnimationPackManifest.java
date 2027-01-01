@@ -21,8 +21,33 @@ public record AnimationPackManifest(
         String description,
         List<String> tags,
         List<Entry> entries,
-        List<PerformanceTemplate> templates
+        List<PerformanceTemplate> templates,
+        Terms terms
 ) {
+    public record Terms(String license,List<String> dependencies) {
+        public static final Terms EMPTY=new Terms("",List.of());
+        public Terms {
+            license=license==null?"":license.strip();
+            if (license.indexOf(0)>=0 || license.getBytes(java.nio.charset.StandardCharsets.UTF_8).length>=4096)
+                throw new IllegalArgumentException("Invalid license text (max 4095 UTF-8 bytes)");
+            var ids=new java.util.LinkedHashSet<String>();
+            if (dependencies!=null) for (String raw:dependencies) {
+                String id=Objects.requireNonNull(raw).strip();
+                if (id.isEmpty() || id.length()>256 || id.chars().anyMatch(Character::isISOControl))
+                    throw new IllegalArgumentException("Invalid dependency ID");
+                ids.add(id);
+            }
+            dependencies=List.copyOf(ids);
+            if (ids.size()>64 || String.join("\n",ids).getBytes(java.nio.charset.StandardCharsets.UTF_8).length>=4096)
+                throw new IllegalArgumentException("Too many dependencies (max 64 IDs, 4095 UTF-8 bytes)");
+        }
+    }
+
+    public AnimationPackManifest(String format,int schemaVersion,String packId,String name,String author,
+            String version,String category,String description,List<String> tags,List<Entry> entries,
+            List<PerformanceTemplate> templates) {
+        this(format,schemaVersion,packId,name,author,version,category,description,tags,entries,templates,Terms.EMPTY);
+    }
     public static final String FORMAT_ID = "director:animation_pack";
     public static final int CURRENT_SCHEMA_VERSION = 2;
 
@@ -37,6 +62,8 @@ public record AnimationPackManifest(
             throw new IllegalArgumentException("packId must not be blank");
         }
         packId = packId.trim();
+        terms=Objects.requireNonNullElse(terms,Terms.EMPTY);
+        if (terms.dependencies().contains(packId)) throw new IllegalArgumentException("Pack cannot depend on itself: "+packId);
         name = (name == null || name.isBlank()) ? packId : name.trim();
         author = author == null ? "" : author.trim();
         version = (version == null || version.isBlank()) ? "1.0.0" : version.trim();

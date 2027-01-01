@@ -26,18 +26,57 @@ class PerformancePackTest {
         return AnimationPackIO.exportPack(file,"test:show","Show","Creator",version,"","",List.of(),assets,presets);
     }
 
+    @Test void brokenPackWithMissingMotionCannotSatisfyDependency() throws Exception {
+        var dir=Files.createDirectory(root.resolve("packs"));
+        try (var zip=new java.util.zip.ZipOutputStream(Files.newOutputStream(dir.resolve("bad.dirpack")))) {
+            zip.putNextEntry(new java.util.zip.ZipEntry("manifest.json"));
+            zip.write("""
+                    {"format":"director:animation_pack","schemaVersion":1,"packId":"broken",
+                     "entries":[{"assetId":"a","file":"missing.json","rigId":"humanoid"}]}
+                    """.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        }
+        var store=GlobalAnimationPackStore.forDirectory(dir);
+        store.syncInto(new AnimationAssetLibrary());
+        assertEquals(GlobalAnimationPackStore.DependencyStatus.INVALID,store.dependencyStatus("broken"));
+    }
+
+    @Test void dependencyStatusTracksInstallDisableAndRestore() throws Exception {
+        var store=GlobalAnimationPackStore.forDirectory(root.resolve("store"));
+        var library=new AnimationAssetLibrary();
+        var file=root.resolve("base.dirpack");
+        var base=write(file,"1",List.of(),templates);
+        assertEquals(AnimationPackManifest.Terms.EMPTY,AnimationPackIO.inspectPack(file).manifest().terms());
+        var declared=new AnimationPackManifest.Terms("Credit Alex",List.of(base.packId()));
+        var pack=AnimationPackIO.exportPack(root.resolve("main.dirpack"),"test:main","Main","Alex","1","","",
+                List.of(),List.of(),templates,null,declared);
+        assertTrue(store.hasUnavailableDependencies(pack));
+        assertEquals(GlobalAnimationPackStore.DependencyStatus.MISSING,store.dependencyStatus(base.packId()));
+        store.install(file,base,null,library,RENAME);
+        assertFalse(store.hasUnavailableDependencies(pack));
+        store.setActive(store.active(base.packId()),false);
+        assertEquals(GlobalAnimationPackStore.DependencyStatus.DISABLED,store.dependencyStatus(base.packId()));
+        assertTrue(store.hasUnavailableDependencies(pack));
+        store.setActive(store.slots().getFirst(),true);
+        assertFalse(store.hasUnavailableDependencies(pack));
+        assertThrows(IllegalArgumentException.class,()->AnimationPackIO.checkExport(base.packId(),"Base","Alex","1",
+                "","",List.of(),List.of(),templates,null,declared));
+        assertThrows(IllegalArgumentException.class,()->new AnimationPackManifest.Terms("界".repeat(1400),List.of()));
+        assertThrows(IllegalArgumentException.class,()->new AnimationPackManifest.Terms("",List.of("a\nb")));
+    }
+
     @Test void draftRestoresChoicesAndCanUpgradeWithoutTouchingOriginal() throws Exception {
         var dirpack=root.resolve("v1.dirpack");
         var png=root.resolve("cover.png");
         javax.imageio.ImageIO.write(new java.awt.image.BufferedImage(16,9,2),"png",png.toFile());
         var a=ActorPerformance.GREETING.bake("test:greet","File greeting",HumanoidRig.DEFINITION,1,1);
         var b=ActorPerformance.GREETING.bake("test:other","Other",HumanoidRig.DEFINITION,1,1);
+        var terms=new AnimationPackManifest.Terms("署名 Alex\n仅限演示",List.of("other:scene","other:scene"));
         var manifest=AnimationPackIO.exportPack(dirpack,"community:festival","彩排","Alex","1.2.9","Show","简介",
-                List.of("stage show","庆典"),List.of(a,b),templates,PackCover.read(png));
+                List.of("stage show","庆典"),List.of(a,b),templates,PackCover.read(png),terms);
         var source=PublicationDraft.from(AnimationPackIO.inspectPack(dirpack));
         var draft=new PublicationDraft(source.packId(),"正式版",source.author(),source.category(),source.description(),
                 source.tags(),PublicationDraft.increment(source.version()),source.cover(),source.motions(),templates,
-                java.util.Set.of(b.id()),java.util.Set.of(templates.getFirst().name()),source.originalTags());
+                java.util.Set.of(b.id()),java.util.Set.of(templates.getFirst().name()),source.originalTags(),source.terms());
         var file=root.resolve("festival.dirdraft");
         draft.save(file);
         var restored=PublicationDraft.read(file);
@@ -66,7 +105,10 @@ class PerformancePackTest {
             var next=root.resolve("v2.dirpack");
             var upgraded=AnimationPackIO.exportPack(next,panel.packId("正式版"),panel.title(""),panel.author(),
                     restored.version(),panel.category(),panel.description(),panel.tags(),panel.selectedMotions(),
-                    PerformancePackPanel.selection(),panel.cover());
+                    PerformancePackPanel.selection(),panel.cover(),panel.terms());
+            assertEquals(terms,upgraded.terms());
+            assertEquals(List.of("other:scene"),upgraded.terms().dependencies());
+            assertTrue(ActorAnimationAssetPanel.matchesPack(upgraded,"署名 other:scene"));
             store.install(next,upgraded,store.active(source.packId()),library,RENAME);
             assertEquals(upgraded,store.active(source.packId()).manifest());
             assertEquals(manifest,AnimationPackIO.inspectPack(dirpack).manifest());

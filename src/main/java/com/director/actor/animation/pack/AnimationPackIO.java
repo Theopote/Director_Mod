@@ -93,8 +93,14 @@ public final class AnimationPackIO {
     public static AnimationPackManifest exportPack(Path outputFile,String packId,String name,String author,
             String version,String category,String description,List<String> tags,List<AnimationAsset> assets,
             List<PerformanceTemplate> templates,PackCover cover) throws IOException {
+        return exportPack(outputFile,packId,name,author,version,category,description,tags,assets,templates,cover,AnimationPackManifest.Terms.EMPTY);
+    }
+
+    public static AnimationPackManifest exportPack(Path outputFile,String packId,String name,String author,
+            String version,String category,String description,List<String> tags,List<AnimationAsset> assets,
+            List<PerformanceTemplate> templates,PackCover cover,AnimationPackManifest.Terms terms) throws IOException {
         Objects.requireNonNull(outputFile, "outputFile");
-        var payload=prepare(packId,name,author,version,category,description,tags,assets,templates,cover);
+        var payload=prepare(packId,name,author,version,category,description,tags,assets,templates,cover,terms);
         var filePayloads=payload.files();
         var manifestJson=payload.json();
         var manifest=payload.manifest();
@@ -134,12 +140,18 @@ public final class AnimationPackIO {
     public static long checkExport(String packId,String name,String author,String version,String category,
             String description,List<String> tags,List<AnimationAsset> assets,List<PerformanceTemplate> templates,
             PackCover cover) throws IOException {
-        return prepare(packId,name,author,version,category,description,tags,assets,templates,cover).bytes();
+        return checkExport(packId,name,author,version,category,description,tags,assets,templates,cover,AnimationPackManifest.Terms.EMPTY);
+    }
+
+    public static long checkExport(String packId,String name,String author,String version,String category,
+            String description,List<String> tags,List<AnimationAsset> assets,List<PerformanceTemplate> templates,
+            PackCover cover,AnimationPackManifest.Terms terms) throws IOException {
+        return prepare(packId,name,author,version,category,description,tags,assets,templates,cover,terms).bytes();
     }
 
     private static Payload prepare(String packId,String name,String author,String version,String category,
             String description,List<String> tags,List<AnimationAsset> assets,List<PerformanceTemplate> templates,
-            PackCover cover) throws IOException {
+            PackCover cover,AnimationPackManifest.Terms terms) throws IOException {
         if (assets == null || assets.isEmpty() && templates.isEmpty()) {
             throw new IllegalArgumentException("动作包至少需要包含 1 个动画资产");
         }
@@ -167,7 +179,7 @@ public final class AnimationPackIO {
         }
         AnimationPackManifest manifest = new AnimationPackManifest(AnimationPackManifest.FORMAT_ID,
                 templates.isEmpty()?1:AnimationPackManifest.CURRENT_SCHEMA_VERSION,
-                packId,name,author,version,category,description,tags,entries,templates);
+                packId,name,author,version,category,description,tags,entries,templates,terms);
 
         String manifestJson=GSON.toJson(writeManifest(manifest));
         long bytes=manifestJson.getBytes(StandardCharsets.UTF_8).length;
@@ -352,6 +364,9 @@ public final class AnimationPackIO {
         root.addProperty("version", manifest.version());
         root.addProperty("category", manifest.category());
         root.addProperty("description", manifest.description());
+        if (!manifest.terms().license().isEmpty()) root.addProperty("license",manifest.terms().license());
+        if (!manifest.terms().dependencies().isEmpty())
+            root.add("dependencies",GSON.toJsonTree(manifest.terms().dependencies()));
         JsonArray tags = new JsonArray();
         manifest.tags().forEach(tags::add);
         root.add("tags", tags);
@@ -407,8 +422,21 @@ public final class AnimationPackIO {
                 templates.add(new PerformanceTemplate(reqString(obj,"name"),reqString(obj,"code")));
             }
         }
+        var dependencies=new ArrayList<String>();
+        if (root.has("dependencies")) {
+            var list=root.getAsJsonArray("dependencies");
+            if (list.size()>64) throw new IllegalArgumentException("Too many dependencies");
+            for (var item:list) {
+                if (!item.isJsonPrimitive() || !item.getAsJsonPrimitive().isString())
+                    throw new IllegalArgumentException("Invalid dependency ID");
+                dependencies.add(item.getAsString());
+            }
+        }
+        if (root.has("license") && (!root.get("license").isJsonPrimitive() || !root.getAsJsonPrimitive("license").isString()))
+            throw new IllegalArgumentException("Invalid license text");
+        var terms=new AnimationPackManifest.Terms(optString(root,"license"),dependencies);
         return new AnimationPackManifest(
-                format,schemaVersion,packId,name,author,version,category,description,tags,entries,templates);
+                format,schemaVersion,packId,name,author,version,category,description,tags,entries,templates,terms);
     }
 
     private static List<String> readStringList(JsonElement element) {
