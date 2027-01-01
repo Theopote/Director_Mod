@@ -57,6 +57,9 @@ public final class ParticleEmitterClipPropertyAdapter implements IPropertyAdapte
 
     private ParticleEmitterConfig dragBeforeConfig;
     private String dragDescription;
+    private ParticleClipKeyframe dragTargetKey;
+    private Float dragBeforeKeyIntensity;
+    private boolean dragAutoCreatedKey;
 
     @Override
     public Class<ParticleEmitterClip> getTargetType() {
@@ -88,6 +91,9 @@ public final class ParticleEmitterClipPropertyAdapter implements IPropertyAdapte
             activeClip = clip;
             dragBeforeConfig = null;
             dragDescription = null;
+            dragTargetKey = null;
+            dragBeforeKeyIntensity = null;
+            dragAutoCreatedKey = false;
         }
         syncBuffers(clip, cfg);
 
@@ -180,30 +186,53 @@ public final class ParticleEmitterClipPropertyAdapter implements IPropertyAdapte
                 PropertyRow.field("粒子强度");
                 ImGui.setNextItemWidth(-1);
                 float curTime = model != null ? model.getCurrentTime() : clip.getStartTime();
-                boolean hasKeyframes = !clip.getClipKeyframes().isEmpty();
+                var allKeys = clip.getClipKeyframes();
+                boolean hasKeyframes = !allKeys.isEmpty();
                 if (!ImGui.isAnyItemActive() && hasKeyframes) {
                     intensityBuf[0] = clip.sampleIntensity(curTime);
                 }
                 if (ImGui.sliderFloat("##emitter_intensity", intensityBuf,
                         ParticleClipKeyframe.MIN_INTENSITY, ParticleClipKeyframe.MAX_INTENSITY, "%.2fx")) {
-                    if (hasKeyframes && clip.containsTime(curTime)) {
-                        var existing = clip.findKeyframeAt(curTime, 0.02f);
-                        if (existing instanceof ParticleClipKeyframe pk) {
-                            pk.setIntensity(intensityBuf[0]);
-                            modified = true;
-                        } else {
-                            beginDragIfNeeded(cfg, "调整粒子强度");
-                            clip.setConfig(cfg.withIntensity(intensityBuf[0]));
-                            cfg = clip.getConfig();
-                            modified = true;
-                        }
-                    } else {
+                    if (!hasKeyframes) {
+                        // 0 个关键帧：直接调整整体固定强度
                         beginDragIfNeeded(cfg, "调整粒子强度");
                         clip.setConfig(cfg.withIntensity(intensityBuf[0]));
                         cfg = clip.getConfig();
                         modified = true;
+                    } else {
+                        // 已有关键帧时的智能联动
+                        if (dragTargetKey == null) {
+                            var existing = clip.containsTime(curTime) ? clip.findKeyframeAt(curTime, 0.02f) : null;
+                            if (existing instanceof ParticleClipKeyframe pk) {
+                                dragTargetKey = pk;
+                                dragBeforeKeyIntensity = pk.getIntensity();
+                                dragAutoCreatedKey = false;
+                            } else if (allKeys.size() == 1 && allKeys.getFirst() instanceof ParticleClipKeyframe onlyKey) {
+                                // 只有 1 个关键帧时直接联动该唯一帧，避免拖动滑块画面无变化
+                                dragTargetKey = onlyKey;
+                                dragBeforeKeyIntensity = onlyKey.getIntensity();
+                                dragAutoCreatedKey = false;
+                            } else if (clip.containsTime(curTime)) {
+                                // >=2 个关键帧且播放头在片段内：自动在播放头插入新关键帧并实时预览
+                                ParticleClipKeyframe created = new ParticleClipKeyframe(
+                                        curTime, TimelineInterpolation.SMOOTH, intensityBuf[0]);
+                                clip.addKeyframe(created);
+                                dragTargetKey = created;
+                                dragBeforeKeyIntensity = null;
+                                dragAutoCreatedKey = true;
+                            } else {
+                                beginDragIfNeeded(cfg, "调整粒子强度");
+                                clip.setConfig(cfg.withIntensity(intensityBuf[0]));
+                                cfg = clip.getConfig();
+                            }
+                        }
+                        if (dragTargetKey != null) {
+                            dragTargetKey.setIntensity(intensityBuf[0]);
+                        }
+                        modified = true;
                     }
                 }
+                commitKeyIntensityDragOnDeactivate(model, clip);
                 commitDragOnDeactivate(model, clip);
 
                 if (cfg.preset() == ParticleEmitterPreset.FIREWORK) {
@@ -371,15 +400,21 @@ public final class ParticleEmitterClipPropertyAdapter implements IPropertyAdapte
             }
             ImGui.sameLine(0, 4f);
 
-            // 直接在本行微调强度滑块
+            // 直接在本行微调强度滑块（带单步 Undo/Redo）
             float[] rowVal = { pk.getIntensity() };
             float sliderW = Math.max(60f, ImGui.getContentRegionAvailX() - 32f);
             ImGui.setNextItemWidth(sliderW);
             if (ImGui.sliderFloat("##row_int", rowVal,
                     ParticleClipKeyframe.MIN_INTENSITY, ParticleClipKeyframe.MAX_INTENSITY, "%.2fx")) {
+                if (dragTargetKey == null) {
+                    dragTargetKey = pk;
+                    dragBeforeKeyIntensity = pk.getIntensity();
+                    dragAutoCreatedKey = false;
+                }
                 pk.setIntensity(rowVal[0]);
                 modified = true;
             }
+            commitKeyIntensityDragOnDeactivate(model, clip);
             ImGui.sameLine(0, 4f);
 
             // 删除按钮
@@ -450,6 +485,37 @@ public final class ParticleEmitterClipPropertyAdapter implements IPropertyAdapte
         if (dragBeforeConfig == null) {
             dragBeforeConfig = before;
             dragDescription = desc;
+        }
+    }
+
+    private void commitKeyIntensityDragOnDeactivate(TimelineModel model, ParticleEmitterClip clip) {
+        if (!ImGui.isItemDeactivatedAfterEdit() || dragTargetKey == null) {
+            return;
+        }
+        ParticleClipKeyframe target = dragTargetKey;
+        Float before = dragBeforeKeyIntensity;
+        boolean autoCreated = dragAutoCreatedKey;
+        dragTargetKey = null;
+        dragBeforeKeyIntensity = null;
+        dragAutoCreatedKey = false;
+
+        if (autoCreated) {
+            if (model != null) {
+                TimelineCommandBridge.execute(new StateChangeCommand(
+                        model,
+                        "添加粒子强度关键帧",
+                        () -> clip.removeKeyframe(target.getId()),
+                        () -> clip.addKeyframe(target)));
+            }
+        } else if (before != null) {
+            float after = target.getIntensity();
+            if (Math.abs(before - after) > 1e-5f && model != null) {
+                TimelineCommandBridge.execute(new StateChangeCommand(
+                        model,
+                        "调整粒子关键帧强度",
+                        () -> target.setIntensity(before),
+                        () -> target.setIntensity(after)));
+            }
         }
     }
 
