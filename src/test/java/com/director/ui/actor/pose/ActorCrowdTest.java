@@ -11,7 +11,13 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class ActorCrowdTest {
     final ActorRegistry actors=new ActorRegistry();
-    final TimelineModel model=new TimelineModel(new TimelineViewportState());
+    int trackReads;
+    final TimelineModel model=new TimelineModel(new TimelineViewportState()) {
+        @Override public List<TimelineTrack> getTracks() {
+            trackReads++;
+            return super.getTracks();
+        }
+    };
     final AnimationAssetLibrary library=new AnimationAssetLibrary();
     final TimelineCommandHistory history=new TimelineCommandHistory();
     final ActorGroup group=actors.createGroup("Extras");
@@ -351,6 +357,34 @@ class ActorCrowdTest {
         placement.setFromPos(10,64,10);
         placement.setToPos(10,64,10);
         assertThrows(IllegalArgumentException.class,()->batch().check(model,parts,null));
+    }
+
+    @Test void presentActorsNeedOnePassAndAbsentActorsStillGetFallbackTracks() {
+        var counted=new AbstractList<TimelineTrack>() {
+            int reads;
+            public int size() { return tracks.size(); }
+            public TimelineTrack get(int index) { reads++; return tracks.get(index); }
+        };
+        for (float time:new float[]{1,65}) {
+            counted.reads=0;
+            var owners=com.director.timeline.actor.ActorTrackOwnership.resolveOwnersAt(counted,time);
+            assertEquals(tracks.size()*(time==1?1:2),counted.reads);
+            for (var track:tracks) assertSame(track,owners.get(track.getActorTrackPayload().getActorId()));
+        }
+    }
+
+    @Test void simultaneousCrowdResolvesOwnersOncePerFrameEvenAfterSeeking() {
+        var parts=ActorCrowd.plan(tracks,0,new ActorCrowd.Settings(ActorCrowd.Scene.PARTY,12,0,0,1,2,true));
+        var session=new EnsembleRehearsal(model,new EnsembleRehearsal.Crowd(parts,null),()->0);
+        float start=parts.stream().map(ActorCrowd.Part::start).max(Float::compare).orElseThrow();
+        for (float offset:new float[]{.1f,.2f,.05f}) {
+            session.seek(start+offset,true);
+            trackReads=0;
+            var frame=session.sample(model);
+            assertNotNull(frame);
+            assertEquals(1,trackReads);
+            for (var track:tracks) assertNotNull(frame.pose(track));
+        }
     }
 
     @Test void movingFormationRehearsesBeforeAndAfterTheOriginalCues() {

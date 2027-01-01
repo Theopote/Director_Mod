@@ -47,6 +47,7 @@ public final class ActorTrackOwnership {
         if (tracks == null || tracks.isEmpty()) {
             return owners;
         }
+        boolean needsFallback = false;
         // Pass 1: active/present unmuted tracks claim ownership first (in deterministic track order).
         for (TimelineTrack track : tracks) {
             UUID actorId = unmutedActorId(track);
@@ -55,8 +56,11 @@ public final class ActorTrackOwnership {
             }
             if (track.getActorTrackPayload().isPresentAt(time)) {
                 owners.put(actorId, track);
+            } else {
+                needsFallback = true;
             }
         }
+        if (!needsFallback) return owners;
         // Pass 2: fallback to earliest unmuted track for actors with no currently present track.
         for (TimelineTrack track : tracks) {
             UUID actorId = unmutedActorId(track);

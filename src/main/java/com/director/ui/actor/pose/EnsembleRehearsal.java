@@ -45,13 +45,14 @@ final class EnsembleRehearsal extends RehearsalSession {
         Layer at(float time) {
             if (motion==null) return layer;
             var pose=motion.sampleScaled(time-start,speed,AnimationLoopMode.ONCE);
-            var draft=new Draft(motion.rig(),pose);
+            Draft draft=null;
             for (var clip:layer.excluded()) {
                 if (clip instanceof com.director.timeline.model.entity.EntityAnimationClip original) {
                     var blend=original.getBlendSettings();
                     draft=new Draft(motion.rig(),pose,blend,blend.envelopeAt(time-start,end-start));
                 }
             }
+            if (draft==null) draft=new Draft(motion.rig(),pose);
             return new Layer(layer.routes(),layer.looks(),layer.stagedClips(),draft,layer.excluded());
         }
     }
@@ -156,6 +157,7 @@ final class EnsembleRehearsal extends RehearsalSession {
         if (!valid(source)) return null;
         float time=origin+seconds();
         var layers=new HashMap<TimelineTrack,Layer>();
+        Map<UUID,TimelineTrack> owners=null;
         for (var member:members) {
             var track=member.track();
             var payload=track.getActorTrackPayload();
@@ -173,8 +175,13 @@ final class EnsembleRehearsal extends RehearsalSession {
                     layers.put(track,new Layer(List.of(),List.of(),member.layer().stagedClips(),null,member.layer().excluded()));
                 continue;
             }
-            if (!(cast instanceof Duet pair && pair.batch()!=null && track==pair.batch().second() && track!=pair.second())
-                    && ActorTrackOwnership.resolveOwnerTrack(model.getTracks(),member.actor(),time)!=track) return null;
+            if (!(cast instanceof Duet pair && pair.batch()!=null && track==pair.batch().second() && track!=pair.second())) {
+                // Resolve once per sample, only when the first cue becomes active.
+                if (members.size()>2) {
+                    if (owners==null) owners=ActorTrackOwnership.resolveOwnersAt(model.getTracks(),time);
+                    if (owners.get(member.actor())!=track) return null;
+                } else if (ActorTrackOwnership.resolveOwnerTrack(model.getTracks(),member.actor(),time)!=track) return null;
+            }
             layers.put(track,member.at(time));
         }
         return new ActorRehearsalFrame(time,layers);
