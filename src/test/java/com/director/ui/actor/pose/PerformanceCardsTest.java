@@ -6,6 +6,16 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class PerformanceCardsTest {
+    @Test void shortCardLoopsShowDistinctPosesWhileNormalCardsReuseFrames() {
+        float length=.25f/3;
+        for (int i=0;i<4;i++) {
+            assertEquals(i*length/4,PerformanceCards.cardTime((100+(i+.5)/4)*length,length),1e-6f);
+        }
+        assertEquals(0f,PerformanceCards.cardTime(0,0));
+        assertEquals(PerformanceCards.cardTime(.01,2),PerformanceCards.cardTime(.07,2));
+        assertEquals(0f,PerformanceCards.cardTime(2,2));
+    }
+
     private void checkFrames(PerformanceCards.Demo demo) {
         var tile=new PerformanceCards.Tile();
         tile.demo=demo;

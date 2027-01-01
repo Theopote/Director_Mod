@@ -156,7 +156,13 @@ final class SequenceRoutes {
                 var before=previous.points.get(previous.points.size()-2);
                 yaw=(float)Math.toDegrees(Math.atan2(before.x-previous.to.x,previous.to.z-before.z));
             }
-            float turn=d.faceTravel()?Math.min(stop-start,d.turnSeconds()/plan.speed()):0;
+            // Entry turns are authored in the same local seconds as the move.
+            float turn=0;
+            if (d.faceTravel() && d.turnSeconds()>0) {
+                float local=Math.min(step.hold(),d.turnSeconds());
+                if (recipe.clock()!=null) local=recipe.mapped(time+local)-recipe.mapped(time);
+                turn=Math.min(stop-start,local/plan.speed());
+            }
             routes.add(new Segment(points.getFirst(),end,start,stop,d.faceTravel(),yaw,turn,points,length));
             position.set(end);
         });

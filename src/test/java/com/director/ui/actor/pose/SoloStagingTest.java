@@ -468,7 +468,7 @@ class SoloStagingTest {
 
     @Test void linkedWalkUsesSegmentClockAndRejectsMidMoveBreaks() {
         var recipe=new ActorPerformance.Recipe(ActorPerformance.GREETING,1,1,false,0,0,0,List.of(
-                new Step("nod"),Step.move(new Destination(true,2,0,0,true),1,.2f),new Step("wave")));
+                new Step("nod"),Step.move(new Destination(true,2,0,0,true,.4f),1,.2f),new Step("wave")));
         var leader=new EnsembleTemplate.Role("A",recipe,1,0,-1);
         var last=new EnsembleTemplate.Point(1,1,1,1,.5f);
         var link=new EnsembleTemplate.Link(0,0,0,0,0,0,new EnsembleTemplate.Point(1,0,1,0,0),List.of(last));
@@ -479,6 +479,7 @@ class SoloStagingTest {
         var route=SequenceRoutes.build(payload,plan,role.recipe()).getFirst();
         assertEquals(recipe.cueTime(1,0),route.start(),.001f);
         assertEquals(1.5f,route.end()-route.start(),.001f);
+        assertEquals(.6f,route.clip(1).getEntryTurnSeconds(),.001f);
         assertEquals(recipe.cueTime(1,1)+.5f,role.recipe().cueTime(1,1),.001f);
         var invalid=link.replacePoints(List.of(link.first(),new EnsembleTemplate.Point(1,.5f,1,.5f,0),last));
         assertThrows(IllegalArgumentException.class,()->new EnsembleTemplate(List.of(leader,target.linked(invalid))));
@@ -903,6 +904,25 @@ class SoloStagingTest {
 
     private static void heading(float expected,float actual) {
         assertEquals(0,Math.IEEEremainder(actual-expected,360),.001);
+    }
+
+    @Test void repeatedTurnsFollowTheirOwnClockSegmentAndGlobalSpeedOnSeek() {
+        var payload=first.getActorTrackPayload();
+        payload.findSpawnClipAt(0).setYawDeg(0);
+        var recipe=new ActorPerformance.Recipe(ActorPerformance.GREETING,1,2,false,0,.5f,0,List.of(
+                Step.move(new Destination(true,2,0,0,true,1),2,.2f),new Step("wave")))
+                .withClock(List.of(new ActorPerformance.RateChange(.5f,1.5f),
+                        new ActorPerformance.RateChange(2.5f,.5f)));
+        var asset=recipe.bake("project:linked_turn","Turn",motion.rig());
+        ActorMotionDrop.insertPerformance(model,first,1,library,asset,2);
+        var routes=payload.getClips().stream().filter(ActorRouteClip.class::isInstance)
+                .map(ActorRouteClip.class::cast).sorted(java.util.Comparator.comparing(ActorRouteClip::getStartTime)).toList();
+        assertEquals(2,routes.size());
+        assertEquals(.75f,routes.getFirst().getEntryTurnSeconds(),.0001f);
+        assertEquals(.25f,routes.getLast().getEntryTurnSeconds(),.0001f);
+        var sampler=new EntityClipSampler(payload);
+        heading(-90,sampler.sampleSnapshot(2).rotation.x);
+        heading(-45,sampler.sampleSnapshot(1.625f).rotation.x);
     }
 
     @Test void entryTurnUsesPreviousHeadingAndScaledLocalTimeOnSeek() {

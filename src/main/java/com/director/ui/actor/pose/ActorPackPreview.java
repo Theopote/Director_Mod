@@ -25,9 +25,12 @@ final class ActorPackPreview {
     }
 
     static float sampleTime(double elapsed,float speed,float offset,float length,boolean paused,float cursor) {
-        // Quantize the clock before looping so sub-frame steps do not freeze at their first pose.
-        double local=paused?cursor:(Math.floor(elapsed*12)/12d)%length;
-        return offset+(float)local*speed;
+        float local=paused?cursor:loopCursor(elapsed,length);
+        return offset+local*speed;
+    }
+
+    private static float loopCursor(double elapsed,float length) {
+        return Math.min(Math.nextDown(length),(float)(Math.max(0,elapsed)%length));
     }
 
     void draw() { draw(1,true); }
@@ -56,7 +59,7 @@ final class ActorPackPreview {
         float length=((range==null?motion.duration():range.end())-offset)/speed;
         if (!(length>0)) return;
         if (controls) {
-            if (!paused) cursor=(float)((now-start)%length);
+            if (!paused) cursor=loopCursor(now-start,length);
             String key=paused?"sequence_play":"sequence_pause";
             if (ImGui.smallButton(net.minecraft.client.resource.language.I18n.translate("gui.director.actor.assets."+key))) {
                 paused=!paused;

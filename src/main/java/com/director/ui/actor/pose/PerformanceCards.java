@@ -15,6 +15,14 @@ import java.util.function.IntFunction;
 final class PerformanceCards {
     private static final RigDefinition RIG=ArticulatedPlayerRig.DEFINITION;
     private static final int FPS=12;
+    // Keep the normal cache budget, but sample at least four phases of a short loop.
+    static float cardTime(double elapsed,float duration) {
+        if (!(duration>0)) return 0;
+        double rate=Math.max(FPS,4d/duration);
+        double local=Math.max(0,elapsed)%duration;
+        return Math.min(Math.nextDown(duration),(float)(Math.floor(local*rate)/rate));
+    }
+
     record Cue(int role,float start,float end,ActorPerformance.Recipe recipe,AnimationData builtin) {}
     record Demo(int roles,float speed,List<Cue> cues,float duration) {
         Demo { cues=List.copyOf(cues); }
@@ -73,7 +81,7 @@ final class PerformanceCards {
         Demo demo;
         ActorMotionThumbnail.Frame[] frames;
         final Map<ActorPerformance.Recipe,AnimationAsset> baked=new HashMap<>();
-        int tick=-2,seen=-2;
+        int seen=-2;
         double since;
         float time;
         boolean playing;
@@ -106,13 +114,12 @@ final class PerformanceCards {
                 demo=next;
                 playing=animate;
                 since=ImGui.getTime();
-                tick=-2;
+                time=Float.NaN;
             }
             seen=frame;
-            int current=animate?(int)((ImGui.getTime()-since)*FPS):-1;
-            if (current==tick) return;
-            tick=current;
-            time=animate?(current/(float)FPS)%demo.duration:demo.cover();
+            float current=animate?cardTime(ImGui.getTime()-since,demo.duration):demo.cover();
+            if (current==time) return;
+            time=current;
             frames=new ActorMotionThumbnail.Frame[demo.roles];
             for (int i=0;i<frames.length;i++) frames[i]=ActorMotionThumbnail.project(sample(i,time));
         }

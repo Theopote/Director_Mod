@@ -69,6 +69,16 @@ class SequenceStripTest {
         assertEquals(end,history.restore(before,false));
     }
 
+    @Test void fastLoopMatchesScrubbingAndPausingBetweenThumbnailTicks() {
+        float speed=3, length=.25f/speed, offset=2;
+        for (int cycle=0;cycle<100;cycle++) {
+            double elapsed=(cycle+.5)*length;
+            float playing=ActorPackPreview.sampleTime(elapsed,speed,offset,length,false,0);
+            assertEquals(offset+.125f,playing,1e-6f);
+            assertEquals(playing,ActorPackPreview.sampleTime(elapsed,speed,offset,length,true,length/2));
+        }
+    }
+
     @Test void shortStepPlaybackLoopsInsideTheOriginalBakedRange() {
         float offset=2.65f, speed=4, length=.05f;
         assertTrue(ActorPackPreview.sampleTime(.1,speed,offset,length,false,0)>offset);
