@@ -72,6 +72,19 @@ public final class OrthoPathClipPropertyAdapter implements IPropertyAdapter<Orth
         return DirectorI18n.translate(key);
     }
 
+    /**
+     * 构造 ImGui 数值控件的 C printf 格式串（如 "%.1f 格"）。
+     * 不能把 "%.1f" 放进 Minecraft lang JSON：Language.load() 会将 %.1f 重写为 %s，
+     * 传给 ImGui.dragFloat 后会触发原生 msvcrt.dll %s 解引用崩溃。
+     */
+    static String blocksFormat(String numberFormat) {
+        String unit = tr("gui.director.camera.ortho.unit.blocks");
+        if (unit == null || unit.isEmpty() || unit.equals("gui.director.camera.ortho.unit.blocks")) {
+            unit = "blocks";
+        }
+        return numberFormat + " " + unit.replace("%", "%%");
+    }
+
     @Override
     public Class<OrthoPathClip> getTargetType() {
         return OrthoPathClip.class;
@@ -132,8 +145,10 @@ public final class OrthoPathClipPropertyAdapter implements IPropertyAdapter<Orth
         }
         ImGui.spacing();
 
-        // ==================== 1. 投影模式与提示 ====================
-        if (Card.begin("ortho.projection", tr("gui.director.camera.ortho.section.projection"))) {
+        float btnH = UITheme.Spacing.BUTTON_HEIGHT;
+
+        // ==================== 1. 投影与视图预设（默认展开） ====================
+        if (Card.begin("ortho.projection", tr("gui.director.camera.ortho.section.projection_presets"), true)) {
             ImGui.beginDisabled(locked);
             try {
                 modeIdx.set(clip.getProjectionMode() == CameraProjectionMode.SHADER_COMPAT_TELEPHOTO ? 1 : 0);
@@ -166,65 +181,56 @@ public final class OrthoPathClipPropertyAdapter implements IPropertyAdapter<Orth
                     }
                     InlineNotice.draw(InlineNotice.Level.INFO, tr("gui.director.camera.ortho.hint.telephoto"));
                 }
-            } finally {
-                ImGui.endDisabled();
-            }
-        }
-        Card.end();
 
-        // ==================== 2. 标准四视图预设与一键对齐 ====================
-        if (Card.begin("ortho.views", tr("gui.director.camera.ortho.section.views"))) {
-            ImGui.beginDisabled(locked);
-            try {
+                ImGui.separator();
                 float avail = ImGui.getContentRegionAvailX();
                 float spacingX = ImGui.getStyle().getItemSpacingX();
-                float btnW = Math.max(40f, (avail - spacingX * 3) / 4.0f);
-                if (ImGui.button(tr("gui.director.camera.ortho.preset.plan"), btnW, 0)) {
+                float btnW = Math.max(UITheme.scaled(40f), (avail - spacingX * 3f) / 4.0f);
+                if (ImGui.button(tr("gui.director.camera.ortho.preset.plan") + "##presetPlan", btnW, btnH)) {
                     applyPresetWithUndo(model, clip, OrthoViewPreset.PLAN_TOP);
                     modified = true;
                 }
                 ImGui.sameLine();
-                if (ImGui.button(tr("gui.director.camera.ortho.preset.elevation_south"), btnW, 0)) {
+                if (ImGui.button(tr("gui.director.camera.ortho.preset.elevation_south") + "##presetElev", btnW, btnH)) {
                     applyPresetWithUndo(model, clip, OrthoViewPreset.ELEVATION_SOUTH);
                     modified = true;
                 }
                 ImGui.sameLine();
-                if (ImGui.button(tr("gui.director.camera.ortho.preset.axonometric_sw"), btnW, 0)) {
+                if (ImGui.button(tr("gui.director.camera.ortho.preset.axonometric_sw") + "##presetAxon", btnW, btnH)) {
                     applyPresetWithUndo(model, clip, OrthoViewPreset.AXONOMETRIC_SW);
                     modified = true;
                 }
                 ImGui.sameLine();
-                if (ImGui.button(tr("gui.director.camera.ortho.preset.section"), btnW, 0)) {
+                if (ImGui.button(tr("gui.director.camera.ortho.preset.section") + "##presetSec", btnW, btnH)) {
                     applyPresetWithUndo(model, clip, OrthoViewPreset.SECTION_FRONT);
                     modified = true;
                 }
 
-                // 立面四向 / 轴测四象限子行
+                // 立面四向 / 轴测四象限子行（中文化方向标签）
                 if (clip.getViewPreset().isElevation()) {
-                    if (ImGui.button("N", btnW, 0)) { applyPresetWithUndo(model, clip, OrthoViewPreset.ELEVATION_NORTH); modified = true; }
+                    if (ImGui.button(tr("gui.director.camera.ortho.dir.n") + "##dirN", btnW, btnH)) { applyPresetWithUndo(model, clip, OrthoViewPreset.ELEVATION_NORTH); modified = true; }
                     ImGui.sameLine();
-                    if (ImGui.button("S", btnW, 0)) { applyPresetWithUndo(model, clip, OrthoViewPreset.ELEVATION_SOUTH); modified = true; }
+                    if (ImGui.button(tr("gui.director.camera.ortho.dir.s") + "##dirS", btnW, btnH)) { applyPresetWithUndo(model, clip, OrthoViewPreset.ELEVATION_SOUTH); modified = true; }
                     ImGui.sameLine();
-                    if (ImGui.button("E", btnW, 0)) { applyPresetWithUndo(model, clip, OrthoViewPreset.ELEVATION_EAST); modified = true; }
+                    if (ImGui.button(tr("gui.director.camera.ortho.dir.e") + "##dirE", btnW, btnH)) { applyPresetWithUndo(model, clip, OrthoViewPreset.ELEVATION_EAST); modified = true; }
                     ImGui.sameLine();
-                    if (ImGui.button("W", btnW, 0)) { applyPresetWithUndo(model, clip, OrthoViewPreset.ELEVATION_WEST); modified = true; }
+                    if (ImGui.button(tr("gui.director.camera.ortho.dir.w") + "##dirW", btnW, btnH)) { applyPresetWithUndo(model, clip, OrthoViewPreset.ELEVATION_WEST); modified = true; }
                 } else if (clip.getViewPreset().isAxonometric()) {
-                    if (ImGui.button("SW", btnW, 0)) { applyPresetWithUndo(model, clip, OrthoViewPreset.AXONOMETRIC_SW); modified = true; }
+                    if (ImGui.button(tr("gui.director.camera.ortho.dir.sw") + "##dirSW", btnW, btnH)) { applyPresetWithUndo(model, clip, OrthoViewPreset.AXONOMETRIC_SW); modified = true; }
                     ImGui.sameLine();
-                    if (ImGui.button("SE", btnW, 0)) { applyPresetWithUndo(model, clip, OrthoViewPreset.AXONOMETRIC_SE); modified = true; }
+                    if (ImGui.button(tr("gui.director.camera.ortho.dir.se") + "##dirSE", btnW, btnH)) { applyPresetWithUndo(model, clip, OrthoViewPreset.AXONOMETRIC_SE); modified = true; }
                     ImGui.sameLine();
-                    if (ImGui.button("NE", btnW, 0)) { applyPresetWithUndo(model, clip, OrthoViewPreset.AXONOMETRIC_NE); modified = true; }
+                    if (ImGui.button(tr("gui.director.camera.ortho.dir.ne") + "##dirNE", btnW, btnH)) { applyPresetWithUndo(model, clip, OrthoViewPreset.AXONOMETRIC_NE); modified = true; }
                     ImGui.sameLine();
-                    if (ImGui.button("NW", btnW, 0)) { applyPresetWithUndo(model, clip, OrthoViewPreset.AXONOMETRIC_NW); modified = true; }
+                    if (ImGui.button(tr("gui.director.camera.ortho.dir.nw") + "##dirNW", btnW, btnH)) { applyPresetWithUndo(model, clip, OrthoViewPreset.AXONOMETRIC_NW); modified = true; }
                 }
 
-                ImGui.separator();
-                float halfW = Math.max(60f, (avail - spacingX) * 0.5f);
+                float halfW = Math.max(UITheme.scaled(60f), (avail - spacingX) * 0.5f);
                 Container selectedContainer = DirectorServices.get().containers().getSelectedContainer();
                 boolean hasContainerBlocks = selectedContainer != null && selectedContainer.getTotalBlockCount() > 0;
                 ImGui.beginDisabled(!hasContainerBlocks);
                 try {
-                    if (ImGui.button(tr("gui.director.camera.ortho.align_container"), halfW, 0) && hasContainerBlocks) {
+                    if (ImGui.button(tr("gui.director.camera.ortho.align_container") + "##alignContainer", halfW, btnH) && hasContainerBlocks) {
                         Box bounds = computeContainerBounds(selectedContainer);
                         if (bounds != null) {
                             OrthoPathClip before = clip.copy();
@@ -243,7 +249,7 @@ public final class OrthoPathClipPropertyAdapter implements IPropertyAdapter<Orth
                 boolean hasSelectionBlocks = selectionBlocks != null && !selectionBlocks.isEmpty();
                 ImGui.beginDisabled(!hasSelectionBlocks);
                 try {
-                    if (ImGui.button(tr("gui.director.camera.ortho.align_selection"), halfW, 0) && hasSelectionBlocks) {
+                    if (ImGui.button(tr("gui.director.camera.ortho.align_selection") + "##alignSelection", halfW, btnH) && hasSelectionBlocks) {
                         Box bounds = computeBlockBounds(selectionBlocks);
                         if (bounds != null) {
                             OrthoPathClip before = clip.copy();
@@ -256,12 +262,23 @@ public final class OrthoPathClipPropertyAdapter implements IPropertyAdapter<Orth
                 } finally {
                     ImGui.endDisabled();
                 }
+            } finally {
+                ImGui.endDisabled();
+            }
+        }
+        Card.end();
+
+        // ==================== 2. 构图与微调（默认展开） ====================
+        if (Card.begin("ortho.framing", tr("gui.director.camera.ortho.section.framing"), true)) {
+            ImGui.beginDisabled(locked);
+            try {
+                float spacingX = ImGui.getStyle().getItemSpacingX();
 
                 float[] halfH = { live.orthoHalfHeight() };
                 float dragSpeed = Math.max(0.25f, live.orthoHalfHeight() * 0.02f);
                 PropertyRow.field(tr("gui.director.camera.ortho.half_height"));
                 if (ImGui.dragFloat("##orthoHalfH", halfH, dragSpeed, OrthoPathClip.MIN_ORTHO_HALF_HEIGHT,
-                        OrthoPathClip.MAX_ORTHO_HALF_HEIGHT, "%.1f m")) {
+                        OrthoPathClip.MAX_ORTHO_HALF_HEIGHT, blocksFormat("%.1f"))) {
                     applyLiveChange(clip, playhead, live.targetCenter(), live.yaw(), live.pitch(),
                             halfH[0], clip.isManualClippingPlanes(), live.nearPlane(), live.farPlane());
                     refreshPreview(model, playhead);
@@ -271,8 +288,8 @@ public final class OrthoPathClipPropertyAdapter implements IPropertyAdapter<Orth
                 // 快捷视野缩放（0.5x 放大细节 / 2x 扩大范围）
                 PropertyRow.field(tr("gui.director.camera.ortho.quick_zoom"));
                 float zoomAvail = ImGui.getContentRegionAvailX();
-                float zoomBtnW = Math.max(36f, (zoomAvail - spacingX) * 0.5f);
-                if (ImGui.button("0.5x (-)", zoomBtnW, 0)) {
+                float zoomBtnW = Math.max(UITheme.scaled(36f), (zoomAvail - spacingX) * 0.5f);
+                if (ImGui.button("0.5x (-)##orthoZoomIn", zoomBtnW, btnH)) {
                     OrthoPathClip before = clip.copy();
                     applyLiveChange(clip, playhead, live.targetCenter(), live.yaw(), live.pitch(),
                             live.orthoHalfHeight() * 0.5f, clip.isManualClippingPlanes(), live.nearPlane(), live.farPlane());
@@ -280,7 +297,7 @@ public final class OrthoPathClipPropertyAdapter implements IPropertyAdapter<Orth
                     modified = true;
                 }
                 ImGui.sameLine();
-                if (ImGui.button("2.0x (+)", zoomBtnW, 0)) {
+                if (ImGui.button("2.0x (+)##orthoZoomOut", zoomBtnW, btnH)) {
                     OrthoPathClip before = clip.copy();
                     applyLiveChange(clip, playhead, live.targetCenter(), live.yaw(), live.pitch(),
                             live.orthoHalfHeight() * 2.0f, clip.isManualClippingPlanes(), live.nearPlane(), live.farPlane());
@@ -291,9 +308,9 @@ public final class OrthoPathClipPropertyAdapter implements IPropertyAdapter<Orth
                 // 屏幕方向平移（按当前视口半高的 25% 平移）
                 PropertyRow.field(tr("gui.director.camera.ortho.screen_pan"));
                 float panAvail = ImGui.getContentRegionAvailX();
-                float panBtnW = Math.max(28f, (panAvail - spacingX * 3f) * 0.25f);
+                float panBtnW = Math.max(UITheme.scaled(28f), (panAvail - spacingX * 3f) * 0.25f);
                 float panStep = Math.max(1.0f, live.orthoHalfHeight() * 0.25f);
-                if (ImGui.button("<##panL", panBtnW, 0)) {
+                if (ImGui.button("←##panL", panBtnW, btnH)) {
                     OrthoPathClip before = clip.copy();
                     Vec3d nextCenter = live.targetCenter().add(OrthoViewPreset.rightFromYawPitch(live.yaw(), live.pitch()).multiply(-panStep));
                     applyLiveChange(clip, playhead, nextCenter, live.yaw(), live.pitch(),
@@ -302,7 +319,7 @@ public final class OrthoPathClipPropertyAdapter implements IPropertyAdapter<Orth
                     modified = true;
                 }
                 ImGui.sameLine();
-                if (ImGui.button("^##panU", panBtnW, 0)) {
+                if (ImGui.button("↑##panU", panBtnW, btnH)) {
                     OrthoPathClip before = clip.copy();
                     Vec3d nextCenter = live.targetCenter().add(OrthoViewPreset.upFromYawPitch(live.yaw(), live.pitch()).multiply(panStep));
                     applyLiveChange(clip, playhead, nextCenter, live.yaw(), live.pitch(),
@@ -311,7 +328,7 @@ public final class OrthoPathClipPropertyAdapter implements IPropertyAdapter<Orth
                     modified = true;
                 }
                 ImGui.sameLine();
-                if (ImGui.button("v##panD", panBtnW, 0)) {
+                if (ImGui.button("↓##panD", panBtnW, btnH)) {
                     OrthoPathClip before = clip.copy();
                     Vec3d nextCenter = live.targetCenter().add(OrthoViewPreset.upFromYawPitch(live.yaw(), live.pitch()).multiply(-panStep));
                     applyLiveChange(clip, playhead, nextCenter, live.yaw(), live.pitch(),
@@ -320,7 +337,7 @@ public final class OrthoPathClipPropertyAdapter implements IPropertyAdapter<Orth
                     modified = true;
                 }
                 ImGui.sameLine();
-                if (ImGui.button(">##panR", panBtnW, 0)) {
+                if (ImGui.button("→##panR", panBtnW, btnH)) {
                     OrthoPathClip before = clip.copy();
                     Vec3d nextCenter = live.targetCenter().add(OrthoViewPreset.rightFromYawPitch(live.yaw(), live.pitch()).multiply(panStep));
                     applyLiveChange(clip, playhead, nextCenter, live.yaw(), live.pitch(),
@@ -332,17 +349,16 @@ public final class OrthoPathClipPropertyAdapter implements IPropertyAdapter<Orth
                 float[] pullbackArr = { clip.getPullbackDistance() };
                 PropertyRow.field(tr("gui.director.camera.ortho.pullback_distance"));
                 if (ImGui.dragFloat("##orthoPullback", pullbackArr, Math.max(1.0f, clip.getPullbackDistance() * 0.02f),
-                        16.0f, 4096.0f, "%.0f m")) {
+                        16.0f, 4096.0f, blocksFormat("%.0f"))) {
                     clip.setPullbackDistance(pullbackArr[0]);
                     refreshPreview(model, playhead);
                     modified = true;
                 }
 
-                // 实时显示正交相机世界坐标，并在落入虚空/实心方块或近裁切面越过目标时给出警告
+                // 实时显示正交摄像机世界坐标，并在落入虚空/实心方块或近裁切面越过目标时给出警告
                 Vec3d camPos = live.cameraPosition();
-                PropertyRow.field(tr("gui.director.camera.ortho.camera_world_pos"));
-                UITheme.label(String.format("%.1f, %.1f, %.1f", camPos.x, camPos.y, camPos.z),
-                        UITheme.DarkTheme.TEXT_DISABLED);
+                PropertyRow.value(tr("gui.director.camera.ortho.camera_world_pos"),
+                        String.format(java.util.Locale.ROOT, "%.1f, %.1f, %.1f", camPos.x, camPos.y, camPos.z));
                 MinecraftClient mcCheck = MinecraftClient.getInstance();
                 if (mcCheck != null && mcCheck.world != null) {
                     if (camPos.y < mcCheck.world.getBottomY()) {
@@ -394,8 +410,16 @@ public final class OrthoPathClipPropertyAdapter implements IPropertyAdapter<Orth
                     refreshPreview(model, playhead);
                     modified = true;
                 }
+            } finally {
+                ImGui.endDisabled();
+            }
+        }
+        Card.end();
 
-                ImGui.separator();
+        // ==================== 3. 裁切与渲染增强（默认折叠） ====================
+        if (Card.begin("ortho.clipping_render", tr("gui.director.camera.ortho.section.clipping_render"), false)) {
+            ImGui.beginDisabled(locked);
+            try {
                 manualClipping.set(clip.isManualClippingPlanes());
                 if (ImGui.checkbox(tr("gui.director.camera.ortho.manual_clipping"), manualClipping)) {
                     OrthoPathClip before = clip.copy();
@@ -408,7 +432,7 @@ public final class OrthoPathClipPropertyAdapter implements IPropertyAdapter<Orth
                     float[] nearArr = { live.nearPlane() };
                     PropertyRow.field(tr("gui.director.camera.ortho.near_plane"));
                     if (ImGui.dragFloat("##orthoNear", nearArr, 0.5f, OrthoPathClip.MIN_NEAR_PLANE,
-                            OrthoPathClip.MAX_NEAR_PLANE, "%.2f m")) {
+                            OrthoPathClip.MAX_NEAR_PLANE, blocksFormat("%.2f"))) {
                         applyLiveChange(clip, playhead, live.targetCenter(), live.yaw(), live.pitch(),
                                 live.orthoHalfHeight(), true, nearArr[0], live.farPlane());
                         refreshPreview(model, playhead);
@@ -417,7 +441,7 @@ public final class OrthoPathClipPropertyAdapter implements IPropertyAdapter<Orth
                     float[] farArr = { live.farPlane() };
                     PropertyRow.field(tr("gui.director.camera.ortho.far_plane"));
                     if (ImGui.dragFloat("##orthoFar", farArr, 2.0f, Math.max(OrthoPathClip.MIN_FAR_PLANE, live.nearPlane() + 0.5f),
-                            OrthoPathClip.MAX_FAR_PLANE, "%.1f m")) {
+                            OrthoPathClip.MAX_FAR_PLANE, blocksFormat("%.1f"))) {
                         applyLiveChange(clip, playhead, live.targetCenter(), live.yaw(), live.pitch(),
                                 live.orthoHalfHeight(), true, live.nearPlane(), farArr[0]);
                         refreshPreview(model, playhead);
@@ -426,7 +450,8 @@ public final class OrthoPathClipPropertyAdapter implements IPropertyAdapter<Orth
                 } else if (clip.getViewPreset().isSection()) {
                     float[] secOffset = { clip.getSectionNearOffset() };
                     PropertyRow.field(tr("gui.director.camera.ortho.section_offset"));
-                    if (ImGui.dragFloat("##orthoSecOffset", secOffset, 0.5f, 0.0f, 256.0f, "%.1f m")) {
+                    if (ImGui.dragFloat("##orthoSecOffset", secOffset, 0.5f, 0.0f, 256.0f,
+                            blocksFormat("%.1f"))) {
                         clip.setSectionNearOffset(secOffset[0]);
                         refreshPreview(model, playhead);
                         modified = true;
@@ -463,20 +488,20 @@ public final class OrthoPathClipPropertyAdapter implements IPropertyAdapter<Orth
         }
         Card.end();
 
-        // ==================== 2.5 关键帧动画（可移动镜头与视野/裁切面动画） ====================
-        if (Card.begin("ortho.keyframes", tr("gui.director.camera.ortho.section.keyframes"))) {
+        // ==================== 4. 关键帧动画（有关键帧时默认展开） ====================
+        if (Card.begin("ortho.keyframes", tr("gui.director.camera.ortho.section.keyframes"), clip.hasKeyframes())) {
             ImGui.beginDisabled(locked);
             try {
                 float avail = ImGui.getContentRegionAvailX();
                 float spacingX = ImGui.getStyle().getItemSpacingX();
-                float halfW = Math.max(60f, (avail - spacingX) * 0.5f);
+                float halfW = Math.max(UITheme.scaled(60f), (avail - spacingX) * 0.5f);
 
-                if (ImGui.button(tr("gui.director.camera.ortho.kf.capture_view") + "##orthoCardCaptureKf", halfW, UITheme.Spacing.BUTTON_HEIGHT)) {
+                if (ImGui.button(tr("gui.director.camera.ortho.kf.capture_view") + "##orthoCardCaptureKf", halfW, btnH)) {
                     captureViewKeyframe(model, clip, playhead, clip.sampleState(playhead));
                     modified = true;
                 }
                 ImGui.sameLine();
-                if (ImGui.button(tr("gui.director.camera.ortho.kf.add_current") + "##orthoCardAddKf", halfW, UITheme.Spacing.BUTTON_HEIGHT)) {
+                if (ImGui.button(tr("gui.director.camera.ortho.kf.add_current") + "##orthoCardAddKf", halfW, btnH)) {
                     addKeyframeAtPlayhead(model, clip, playhead, clip.sampleState(playhead));
                     modified = true;
                 }
@@ -494,13 +519,13 @@ public final class OrthoPathClipPropertyAdapter implements IPropertyAdapter<Orth
                         ImGui.pushID(kf.getId().toString());
                         try {
                             String prefix = isSelected ? "* " : "";
-                            String label = String.format("%s#%d  %.2fs  |  H=%.1fm  Y=%.0f° P=%.0f°",
+                            String label = String.format(java.util.Locale.ROOT, "%s#%d  %.2fs  |  H=%.1f  Y=%.0f° P=%.0f°",
                                     prefix, i + 1, kf.getTime(), kf.getOrthoHalfHeight(), kf.getYaw(), kf.getPitch());
                             float rowAvail = ImGui.getContentRegionAvailX();
-                            float interpW = 64f;
-                            float delW = 24f;
-                            float selectW = Math.max(80f, rowAvail - interpW - delW - spacingX * 2f);
-                            if (ImGui.button(label, selectW, 0)) {
+                            float interpW = UITheme.scaled(64f);
+                            float delW = UITheme.scaled(28f);
+                            float selectW = Math.max(UITheme.scaled(80f), rowAvail - interpW - delW - spacingX * 2f);
+                            if (ImGui.button(label, selectW, btnH)) {
                                 seekTime = kf.getTime();
                                 if (model != null) {
                                     model.selectItem(kf, false);
@@ -512,11 +537,11 @@ public final class OrthoPathClipPropertyAdapter implements IPropertyAdapter<Orth
                                 case STEP -> tr("gui.director.camera.ortho.kf.interp.step");
                                 default -> tr("gui.director.camera.ortho.kf.interp.smooth");
                             };
-                            if (ImGui.button(interpLabel, interpW, 0)) {
+                            if (ImGui.button(interpLabel, interpW, btnH)) {
                                 cycleInterpId = kf.getId();
                             }
                             ImGui.sameLine();
-                            if (ImGui.button("X", delW, 0)) {
+                            if (ImGui.button(Icons.DELETE + "##delKf", delW, btnH)) {
                                 deleteId = kf.getId();
                             }
                         } finally {
@@ -550,7 +575,7 @@ public final class OrthoPathClipPropertyAdapter implements IPropertyAdapter<Orth
                             modified = true;
                         }
                     }
-                    if (ImGui.button(tr("gui.director.camera.ortho.kf.clear_all") + "##orthoClearKfs", -1f, UITheme.Spacing.BUTTON_HEIGHT)) {
+                    if (ImGui.button(tr("gui.director.camera.ortho.kf.clear_all") + "##orthoClearKfs", -1f, btnH)) {
                         OrthoPathClip before = clip.copy();
                         clip.clearKeyframes();
                         commitSnapshot(model, clip, before, tr("gui.director.camera.ortho.undo.kf_clear"));
@@ -563,8 +588,8 @@ public final class OrthoPathClipPropertyAdapter implements IPropertyAdapter<Orth
         }
         Card.end();
 
-        // ==================== 3. 图纸叠加层与 PNG 导出 ====================
-        if (Card.begin("ortho.blueprint", tr("gui.director.camera.ortho.section.blueprint"))) {
+        // ==================== 5. 图纸叠加层与 PNG 导出（默认折叠） ====================
+        if (Card.begin("ortho.blueprint", tr("gui.director.camera.ortho.section.blueprint"), false)) {
             ImGui.beginDisabled(locked);
             try {
                 BlueprintOverlayConfig bp = clip.getBlueprintConfig();

@@ -5441,7 +5441,5 @@
   "gui.director.camera.ortho.dir.se": "东南",
   "gui.director.camera.ortho.dir.ne": "东北",
   "gui.director.camera.ortho.dir.nw": "西北",
-  "gui.director.camera.ortho.unit.blocks_1f": "%.1f 格",
-  "gui.director.camera.ortho.unit.blocks_0f": "%.0f 格",
-  "gui.director.camera.ortho.unit.blocks_2f": "%.2f 格"
+  "gui.director.camera.ortho.unit.blocks": "格"
 }

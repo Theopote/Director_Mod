@@ -5441,7 +5441,5 @@
   "gui.director.camera.ortho.dir.se": "SE",
   "gui.director.camera.ortho.dir.ne": "NE",
   "gui.director.camera.ortho.dir.nw": "NW",
-  "gui.director.camera.ortho.unit.blocks_1f": "%.1f blocks",
-  "gui.director.camera.ortho.unit.blocks_0f": "%.0f blocks",
-  "gui.director.camera.ortho.unit.blocks_2f": "%.2f blocks"
+  "gui.director.camera.ortho.unit.blocks": "blocks"
 }
