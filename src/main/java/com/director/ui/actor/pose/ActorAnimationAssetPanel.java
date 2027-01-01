@@ -90,6 +90,7 @@ public final class ActorAnimationAssetPanel {
     private static int soloSection;
     private static ActorPerformance.Recipe loadedTiming;
     private static String eventSourceId;
+    private static final CastEventReview castReview=new CastEventReview();
     private static final EventReviewPanel eventReview=new EventReviewPanel();
     private static ActorPerformance performanceChoice=ActorPerformance.GREETING;
     private static final ImString performanceSearch=new ImString(128);
@@ -540,6 +541,7 @@ public final class ActorAnimationAssetPanel {
         var selected=ActorCrowdBatch.selected(model);
         if (editingCrowd!=null && (selected==null || !selected.id().equals(editingCrowd))) {
             editingCrowd=null;
+            castReview.clear();
             CrowdFormationPanel.reset();
             crowdSection=0;
             SoloRehearsal.stop();
@@ -558,6 +560,7 @@ public final class ActorAnimationAssetPanel {
                 crowdCamera=selected.gaze()!=null && crowdTarget==null;
                 if (selected.gaze()!=null) crowdStrength[0]=selected.gaze().strength();
                 CrowdFormationPanel.load(selected.setup().formation());
+                castReview.clear();
                 editingCrowd=selected.id();
                 SoloRehearsal.stop();
             });
@@ -568,6 +571,7 @@ public final class ActorAnimationAssetPanel {
             ImGui.textWrapped(label("crowd_edit_hint")+" · "+batch.members().size());
             if (ImGui.button(label("duet_cancel")+"##crowd",-1,0)) {
                 editingCrowd=null;
+                castReview.clear();
                 CrowdFormationPanel.reset();
                 SoloRehearsal.stop();
                 return;
@@ -676,7 +680,8 @@ public final class ActorAnimationAssetPanel {
         PerformancePackPanel.addButton(label("template_cast")+" · "+sceneName,code);
         if (ImGui.button(label("cast_copy"),-1,0)) ImGui.setClipboardText(code);
         ImGui.beginDisabled(readOnly || library.isReadOnlySnapshot());
-        boolean insert=ImGui.button(label(batch==null?"crowd_add":"crowd_apply"),-1,0);
+        var choices=castReview.crowd(batch,parts,library);
+        boolean insert=choices!=null && ImGui.button(label(batch==null?"crowd_add":"crowd_apply"),-1,0);
         ImGui.endDisabled();
         if (insert) run(()->{
             SoloRehearsal.stop();
@@ -685,7 +690,8 @@ public final class ActorAnimationAssetPanel {
                 ActorCrowd.insert(model,library,parts,ActorAnimationAssetPanel::performanceName,gaze,formation);
                 CrowdFormationPanel.reset();
             } else {
-                batch.apply(model,library,parts,gaze,ActorAnimationAssetPanel::performanceName,formation);
+                batch.apply(model,library,parts,gaze,ActorAnimationAssetPanel::performanceName,formation,choices);
+                castReview.clear();
                 CrowdFormationPanel.reset();
                 editingCrowd=null;
             }
@@ -794,6 +800,7 @@ public final class ActorAnimationAssetPanel {
         packScope.set(0);
         conflictChoice.set(0);
         catalogCache=new ActorAnimationCatalog.Cache();
+        castReview.clear();
         eventEditor.reset();
         eventReview.clear();
         CrowdStagePanel.resetProject();
@@ -1063,6 +1070,7 @@ public final class ActorAnimationAssetPanel {
             sourcePack=null;
             publishing=new PackPublishing();
             duetSection=crowdSection=0;
+            castReview.clear();
             editingCrowd=crowdTarget=crowdGroup=partnerTrack=editingDuet=editingLead=null;
             thumbnails.clear();
             dragging=null;

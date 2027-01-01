@@ -261,7 +261,17 @@ class ActorCrowdTest {
         track.getActorTrackPayload().addClip(external);
         track.addClip(new EntityTimelineClip(external,0));
         var plan=ActorCrowd.plan(tracks,2,settings(9));
-        batch.apply(model,library,plan,null,Enum::name);
+        var choices=new java.util.LinkedHashMap<EntityAnimationClip,PerformanceEventEdits.Selection>();
+        for (var part:plan) {
+            var clip=batch.members().get(part.track()).clip();
+            var source=library.find(clip.getAnimationId()).orElseThrow();
+            var review=PerformanceEventEdits.review(source,part.recipe());
+            choices.put(clip,new PerformanceEventEdits.Selection(review,java.util.Set.of()));
+        }
+        var incomplete=new PerformanceEventEdits.Batch(java.util.Map.of(m,choices.get(m)));
+        assertThrows(IllegalArgumentException.class,()->batch.apply(model,library,plan,null,Enum::name,null,incomplete));
+        assertSame(original,library.find(m.getAnimationId()).orElseThrow());
+        batch.apply(model,library,plan,null,Enum::name,null,new PerformanceEventEdits.Batch(choices));
         assertNotEquals(external.getAnimationId(),m.getAnimationId());
         assertSame(original,library.find(external.getAnimationId()).orElseThrow());
         var regenerated=library.find(m.getAnimationId()).orElseThrow();

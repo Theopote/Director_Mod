@@ -22,6 +22,7 @@ final class EnsemblePanel {
     private final ImInt section=new ImInt(), editingRole=new ImInt();
     private final Map<Integer,RoutePointEditor> routeEditors=new HashMap<>();
     void cancelRouting() { scenePreview.reset(); }
+    private final CastEventReview eventReview=new CastEventReview();
     private final EnsemblePreview scenePreview=new EnsemblePreview();
     private final EnsembleLayoutEditor layoutEditor=new EnsembleLayoutEditor();
     private EnsembleTemplate.Formation lastFormation;
@@ -50,6 +51,7 @@ final class EnsemblePanel {
         roles.addAll(template.roles());
         Arrays.fill(bindings,null);
         title=name;
+        eventReview.clear();
         scenePreview.reset();
         routeEditors.clear();
         layoutEditor.load(template.formation());
@@ -329,7 +331,7 @@ final class EnsemblePanel {
         if (source!=null) {
             boolean sameSize=source.tracks().size()==roles.size();
             ImGui.beginDisabled(!sameSize);
-            ImGui.checkbox(tr("ensemble_edit"),editOriginal);
+            if (ImGui.checkbox(tr("ensemble_edit"),editOriginal)) eventReview.clear();
             ImGui.endDisabled();
             ImGui.textWrapped(tr(!sameSize?"ensemble_fixed":editOriginal.get()?"ensemble_edit_hint":"ensemble_copy"));
         }
@@ -456,6 +458,7 @@ final class EnsemblePanel {
             try { code=template.encode(); }
             catch (IllegalArgumentException tooLarge) { code=""; }
         }
+        if (!editOriginal.get()) eventReview.clear();
         var update=editOriginal.get()?new EnsembleUpdate(source,library):null;
         if (selected.size()==roles.size() && (!editOriginal.get() || selected.equals(source.tracks())))
             SoloRehearsal.ensemble(model,new EnsembleRehearsal.Custom(template,selected,update),readOnly);
@@ -479,12 +482,17 @@ final class EnsemblePanel {
             return;
         }
         if (editOriginal.get()) {
-            ImGui.beginDisabled(readOnly || template.equals(source.template()));
+            ImGui.beginDisabled(readOnly || library.isReadOnlySnapshot());
+            var choices=eventReview.ensemble(source,template,library);
+            ImGui.endDisabled();
+            if (choices==null) return;
+            ImGui.beginDisabled(readOnly || library.isReadOnlySnapshot() || template.equals(source.template()) && !choices.restoring());
             boolean apply=ImGui.button(tr("ensemble_apply"),-1,0);
             ImGui.endDisabled();
             if (apply) ActorAnimationAssetPanel.run(()->{
                 SoloRehearsal.stop();
-                update.apply(model,template,selected);
+                new EnsembleUpdate(source,library,choices).apply(model,template,selected);
+                eventReview.clear();
                 source=EnsembleDraft.resolve(model,library,source.batch());
                 roles.clear();
                 roles.addAll(source.template().roles());

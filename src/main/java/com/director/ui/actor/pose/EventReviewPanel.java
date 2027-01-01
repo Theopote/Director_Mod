@@ -15,7 +15,7 @@ final class EventReviewPanel {
     private PerformanceEventEdits.Review review;
     private final Set<Integer> restore=new HashSet<>();
     private boolean conflictsOnly;
-    private int page;
+    private int page,restorableCount;
     private static final int PAGE=10;
 
     void clear() {
@@ -23,6 +23,7 @@ final class EventReviewPanel {
         review=null;
         restore.clear();
         page=0;
+        restorableCount=0;
         conflictsOnly=false;
     }
 
@@ -43,17 +44,35 @@ final class EventReviewPanel {
         if (action!=null) ImGui.textWrapped(action.params().toString());
     }
 
-    Selection draw(EntityAnimationClip clip,AnimationAsset source,Recipe recipe) {
+    void prepare(EntityAnimationClip clip,AnimationAsset source,Recipe recipe) {
         if (target!=clip || review==null || !review.matches(source,recipe)) {
             clear();
             conflictsOnly=clip==null;
             target=clip;
             review=PerformanceEventEdits.review(source,recipe);
+            for (var row:review.rows()) if (row.restorable()) restorableCount++;
         }
+    }
+
+    Selection selection() { return new Selection(review,restore); }
+    int size() { return review.rows().size(); }
+    int conflicts() { return restorableCount; }
+    int selected() { return restore.size(); }
+    void selectAll(boolean selected) {
+        restore.clear();
+        if (selected) for (int i=0;i<size();i++) if (review.rows().get(i).restorable()) restore.add(i);
+    }
+
+    Selection draw(EntityAnimationClip clip,AnimationAsset source,Recipe recipe) {
+        prepare(clip,source,recipe);
+        return drawPrepared();
+    }
+
+    Selection drawPrepared() {
+        var clip=target;
         var rows=review.rows();
         if (rows.isEmpty()) return new Selection(review,restore);
-        int conflicts=0;
-        for (var row:rows) if (row.restorable()) conflicts++;
+        int conflicts=conflicts();
         if (clip==null && conflicts==0) return new Selection(review,restore);
         String title=tr("title")+"  "+rows.size()+" · "+tr("restore")+" "+restore.size()+"/"+conflicts;
         if (ImGui.treeNode(title+"###performanceEventReview")) {
@@ -63,7 +82,7 @@ final class EventReviewPanel {
                 if (ImGui.checkbox(tr("filter"),filter)) { conflictsOnly=filter.get(); page=0; }
                 if (conflicts>0) {
                     if (ImGui.smallButton(tr("all"))) {
-                        for (int i=0;i<rows.size();i++) if (rows.get(i).restorable()) restore.add(i);
+                        selectAll(true);
                     }
                     ImGui.sameLine();
                     if (ImGui.smallButton(tr("reset"))) restore.clear();

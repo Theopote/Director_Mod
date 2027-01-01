@@ -191,6 +191,48 @@ class SoloStagingTest {
         assertEquals(1.23f,EnsemblePanel.draggedDelay(1,.234f));
     }
 
+    @Test void batchRestoresOnlySelectedRoleAndRejectsStaleCastBeforeChangingEitherAsset() {
+        var input=new AnimationAsset("project:input","Input",motion.rig(),1,AnimationLoopMode.ONCE);
+        input.addMarker(new AnimationMarker(.25f,"Cue",new AnimationMarker.Sound("minecraft:entity.player.levelup",.6f,1)));
+        var step=new Step(com.director.actor.animation.SequenceMotion.capture(input)).independentCopy();
+        var recipe=new ActorPerformance.Recipe(ActorPerformance.GREETING,1,1,false,0,0,0,List.of(step));
+        var original=new EnsembleTemplate(List.of(new EnsembleTemplate.Role("A",recipe,1,0,-1),
+                new EnsembleTemplate.Role("B",recipe,1,0,-1)));
+        var tracks=List.of(first,second);
+        EnsemblePanel.insert(model,library,original,tracks,1);
+        model.selectItem(inserted().getTimelineClip(),false);
+        var draft=EnsembleDraft.selected(model,library);
+        var lead=draft.motions().get(first);
+        var partner=draft.motions().get(second);
+        var a=library.find(lead.getAnimationId()).orElseThrow();
+        var b=library.find(partner.getAnimationId()).orElseThrow();
+        a.setMarkers(List.of());
+        b.setMarkers(List.of());
+        var left=new EventReviewPanel();
+        var right=new EventReviewPanel();
+        left.prepare(lead,a,recipe);
+        right.prepare(partner,b,recipe);
+        left.selectAll(true);
+        right.selectAll(true);
+        right.selectAll(false);
+        var stale=new PerformanceEventEdits.Batch(Map.of(lead,left.selection(),partner,right.selection()));
+        b.setMarkers(List.of());
+        assertThrows(IllegalArgumentException.class,()->new EnsembleUpdate(draft,library,stale).apply(model,original,tracks));
+        assertSame(a,library.find(a.id()).orElseThrow());
+        assertTrue(a.markers().isEmpty());
+        right.prepare(partner,b,recipe);
+        var choices=new PerformanceEventEdits.Batch(Map.of(lead,left.selection(),partner,right.selection()));
+        assertTrue(choices.restoring());
+        new EnsembleUpdate(draft,library,choices).apply(model,original,tracks);
+        assertEquals(1,library.find(a.id()).orElseThrow().markers().size());
+        assertSame(b,library.find(b.id()).orElseThrow());
+        assertTrue(b.markers().isEmpty());
+        assertTrue(history.undo());
+        assertSame(a,library.find(a.id()).orElseThrow());
+        assertTrue(history.redo());
+        assertEquals(1,library.find(a.id()).orElseThrow().markers().size());
+    }
+
     @Test void updateRehearsesAtOriginalStartAndRestoresAssetsAndGazeOnUndo() {
         var original=EnsemblePanel.example(k->k);
         var tracks=List.of(first,second);

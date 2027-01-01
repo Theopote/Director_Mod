@@ -115,11 +115,24 @@ record ActorCrowdBatch(UUID id,EntityAnimationClip.CrowdSetup setup,ActorCrowd.G
 
     void apply(TimelineModel model,AnimationAssetLibrary library,List<ActorCrowd.Part> parts,ActorCrowd.Gaze next,
                java.util.function.Function<com.director.actor.animation.ActorPerformance,String> label,CrowdFormation formation) {
+        apply(model,library,parts,next,label,formation,PerformanceEventEdits.Batch.EMPTY);
+    }
+
+    void apply(TimelineModel model,AnimationAssetLibrary library,List<ActorCrowd.Part> parts,ActorCrowd.Gaze next,
+               java.util.function.Function<com.director.actor.animation.ActorPerformance,String> label,CrowdFormation formation,
+               PerformanceEventEdits.Batch events) {
         Runnable validate=()->{
             ActorMotionDrop.requireEditable(model);
+            events.requireCast(members.values().stream().map(Member::clip).toList());
             if (library.isReadOnlySnapshot()) throw new IllegalArgumentException("动画库只读");
             check(model,parts,next);
             verifyAssets(library,parts);
+            if (!events.choices().isEmpty()) for (var part:parts) {
+                var clip=members.get(part.track()).clip();
+                var old=library.find(clip.getAnimationId()).orElseThrow();
+                if (!events.choices().get(clip).review().matches(old,part.recipe()))
+                    throw new IllegalArgumentException("群演事件已变化，请重新检查");
+            }
             if (formation!=null) formation.validate(this,parts);
         };
         validate.run();
@@ -148,7 +161,7 @@ record ActorCrowdBatch(UUID id,EntityAnimationClip.CrowdSetup setup,ActorCrowd.G
             boolean shared=ActorAnimationAssetEditing.referenceCount(model,old.id())>1;
             String key=shared?"project:crowd_"+UUID.randomUUID():old.id();
             var asset=p.recipe().bake(key,p.name()+" · "+label.apply(p.recipe().preset()),p.rig());
-            PerformanceEventEdits.preserve(old,asset);
+            events.apply(m,old,asset);
             if (shared) {
                 changes.add(new Change(()->{
                     if (library.find(key).orElse(null)==asset) ActorAnimationAssetEditing.removeOwned(model,library,asset);

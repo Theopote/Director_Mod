@@ -9,7 +9,10 @@ import com.director.ui.actor.pose.ActorAnimationAssetCommand.Change;
 import java.util.*;
 
 /** An edit keeps the original actor assignments, motion identities and time origin. */
-record EnsembleUpdate(EnsembleDraft source,AnimationAssetLibrary library) {
+record EnsembleUpdate(EnsembleDraft source,AnimationAssetLibrary library,PerformanceEventEdits.Batch events) {
+    EnsembleUpdate(EnsembleDraft source,AnimationAssetLibrary library) {
+        this(source,library,PerformanceEventEdits.Batch.EMPTY);
+    }
     record Cue(EnsemblePanel.Part part,SoloStaging.Plan plan,List<SequenceRoutes.Segment> paths,
                EntityLookAtClip look,Set<EntityClip> excluded,EntityTransformClip mark) {}
 
@@ -101,7 +104,7 @@ record EnsembleUpdate(EnsembleDraft source,AnimationAssetLibrary library) {
         expected.setEnsembleLink(asset.ensembleLink());
         if (!PerformanceEventEdits.matchesExceptMarkers(asset,expected))
             throw new IllegalArgumentException("动作资产已经单独编辑，请保留原片段");
-        PerformanceEventEdits.preserve(asset,part.asset());
+        events.apply(motion,asset,part.asset());
         if (replace(asset,part.asset()) && ActorAnimationAssetEditing.referenceCount(model,asset.id())!=1)
             throw new IllegalArgumentException("动作资产由其他片段共用，请改为插入副本");
         var plan=new SoloStaging.Plan(motion.getStartTime(),motion.getEndTime(),motion.getSpeed(),null,0,0);
@@ -129,11 +132,12 @@ record EnsembleUpdate(EnsembleDraft source,AnimationAssetLibrary library) {
     }
 
     private static boolean replace(AnimationAsset old,AnimationAsset next) {
-        return !Objects.equals(old.ensembleLink(),next.ensembleLink()) || !old.recipe().equals(next.recipe()) || !old.name().equals(next.name());
+        return !old.markers().equals(next.markers()) || !Objects.equals(old.ensembleLink(),next.ensembleLink()) || !old.recipe().equals(next.recipe()) || !old.name().equals(next.name());
     }
 
     void apply(TimelineModel model,EnsembleTemplate template,List<TimelineTrack> tracks) {
         ActorMotionDrop.requireEditable(model);
+        events.requireCast(source.motions().values());
         var cues=prepare(model,template,tracks,source.start(),this);
         var changes=new ArrayList<Change>();
         var originals=new ArrayList<AnimationAsset>();

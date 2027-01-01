@@ -29,6 +29,27 @@ final class PerformanceEventEdits {
         Selection { restore=Set.copyOf(restore); }
     }
 
+    record Batch(Map<com.director.timeline.model.entity.EntityAnimationClip,Selection> choices) {
+        static final Batch EMPTY=new Batch(Map.of());
+        Batch { choices=Map.copyOf(choices); }
+
+        boolean restoring() {
+            return choices.values().stream().anyMatch(choice->!choice.restore().isEmpty());
+        }
+
+        void requireCast(Collection<com.director.timeline.model.entity.EntityAnimationClip> clips) {
+            if (!choices.isEmpty() && (choices.size()!=clips.size() || !choices.keySet().containsAll(clips)))
+                throw new IllegalArgumentException("演员片段已变化，请重新检查事件");
+        }
+
+        void apply(com.director.timeline.model.entity.EntityAnimationClip clip,AnimationAsset old,AnimationAsset next) {
+            if (choices.isEmpty()) { preserve(old,next); return; }
+            var choice=choices.get(clip);
+            if (choice==null) throw new IllegalArgumentException("角色缺少事件预览");
+            choice.review().apply(old,next,choice.restore());
+        }
+    }
+
     enum Kind { KEEP, MOVE, ADD, REMOVE, REPLACE, OVERRIDE, SUPPRESSED }
     record Row(AnimationMarker before, AnimationMarker after, AnimationMarker original, Kind kind) {
         boolean restorable() { return kind==Kind.OVERRIDE || kind==Kind.SUPPRESSED; }
