@@ -197,12 +197,16 @@ public final class CameraPathEditController {
         return selectedOrbitClip;
     }
 
-    OrthoPathClip getSelectedOrthoClip() {
+    public OrthoPathClip getSelectedOrthoClip() {
         return selectedOrthoClip;
     }
 
-    OrthoPathClip.OrthoKeyframe getSelectedOrthoKeyframe() {
+    public OrthoPathClip.OrthoKeyframe getSelectedOrthoKeyframe() {
         return selectedOrthoKeyframe;
+    }
+
+    public OrthoGizmoAnchor getSelectedOrthoAnchor() {
+        return selectedOrthoAnchor;
     }
 
     CameraPathClip getSelectedLinearClip() {
@@ -498,33 +502,53 @@ public final class CameraPathEditController {
                 UUID kfId = kf.getId();
                 OrthoPathClip.OrthoKeyframe liveKf = ortho.findKeyframeById(kfId);
                 Vec3d beforeCenter = liveKf != null ? liveKf.getTargetCenter() : kf.getTargetCenter();
+                float beforeYaw = liveKf != null ? liveKf.getYaw() : kf.getYaw();
+                float beforePitch = liveKf != null ? liveKf.getPitch() : kf.getPitch();
                 pendingGizmoUndo = () -> {
                     OrthoPathClip.OrthoKeyframe cur = ortho.findKeyframeById(kfId);
-                    if (cur != null) cur.setTargetCenter(beforeCenter);
+                    if (cur != null) {
+                        cur.setTargetCenter(beforeCenter);
+                        cur.setYaw(beforeYaw);
+                        cur.setPitch(beforePitch);
+                    }
                     TimelineCameraController.getInstance().onKeyframeChanged();
                 };
                 pendingGizmoRedo = () -> {
                     OrthoPathClip.OrthoKeyframe cur = ortho.findKeyframeById(kfId);
                     Vec3d afterCenter = cur != null ? cur.getTargetCenter() : beforeCenter;
+                    float afterYaw = cur != null ? cur.getYaw() : beforeYaw;
+                    float afterPitch = cur != null ? cur.getPitch() : beforePitch;
                     return () -> {
                         OrthoPathClip.OrthoKeyframe target = ortho.findKeyframeById(kfId);
-                        if (target != null) target.setTargetCenter(afterCenter);
+                        if (target != null) {
+                            target.setTargetCenter(afterCenter);
+                            target.setYaw(afterYaw);
+                            target.setPitch(afterPitch);
+                        }
                         TimelineCameraController.getInstance().onKeyframeChanged();
                     };
                 };
                 pendingGizmoChanged = () -> {
                     OrthoPathClip.OrthoKeyframe cur = ortho.findKeyframeById(kfId);
-                    return cur != null && !java.util.Objects.equals(beforeCenter, cur.getTargetCenter());
+                    return cur != null && (!java.util.Objects.equals(beforeCenter, cur.getTargetCenter())
+                            || Float.compare(beforeYaw, cur.getYaw()) != 0
+                            || Float.compare(beforePitch, cur.getPitch()) != 0);
                 };
                 pendingGizmoDescription = DirectorI18n.translate("gui.director.camera.ortho.undo.move_keyframe_target");
             } else {
                 Vec3d beforeCenter = ortho.getTargetCenter();
+                float beforeYaw = ortho.getYaw();
+                float beforePitch = ortho.getPitch();
+                float beforePullback = ortho.getPullbackDistance();
                 java.util.Map<UUID, Vec3d> beforeKfCenters = new java.util.LinkedHashMap<>();
                 for (OrthoPathClip.OrthoKeyframe item : ortho.getKeyframes()) {
                     beforeKfCenters.put(item.getId(), item.getTargetCenter());
                 }
                 pendingGizmoUndo = () -> {
                     ortho.setTargetCenter(beforeCenter);
+                    ortho.setYaw(beforeYaw);
+                    ortho.setPitch(beforePitch);
+                    ortho.setPullbackDistance(beforePullback);
                     for (OrthoPathClip.OrthoKeyframe item : ortho.getKeyframes()) {
                         Vec3d prev = beforeKfCenters.get(item.getId());
                         if (prev != null) item.setTargetCenter(prev);
@@ -533,12 +557,18 @@ public final class CameraPathEditController {
                 };
                 pendingGizmoRedo = () -> {
                     Vec3d afterCenter = ortho.getTargetCenter();
+                    float afterYaw = ortho.getYaw();
+                    float afterPitch = ortho.getPitch();
+                    float afterPullback = ortho.getPullbackDistance();
                     java.util.Map<UUID, Vec3d> afterKfCenters = new java.util.LinkedHashMap<>();
                     for (OrthoPathClip.OrthoKeyframe item : ortho.getKeyframes()) {
                         afterKfCenters.put(item.getId(), item.getTargetCenter());
                     }
                     return () -> {
                         ortho.setTargetCenter(afterCenter);
+                        ortho.setYaw(afterYaw);
+                        ortho.setPitch(afterPitch);
+                        ortho.setPullbackDistance(afterPullback);
                         for (OrthoPathClip.OrthoKeyframe item : ortho.getKeyframes()) {
                             Vec3d next = afterKfCenters.get(item.getId());
                             if (next != null) item.setTargetCenter(next);
@@ -547,7 +577,12 @@ public final class CameraPathEditController {
                     };
                 };
                 pendingGizmoChanged = () -> {
-                    if (!java.util.Objects.equals(beforeCenter, ortho.getTargetCenter())) return true;
+                    if (!java.util.Objects.equals(beforeCenter, ortho.getTargetCenter())
+                            || Float.compare(beforeYaw, ortho.getYaw()) != 0
+                            || Float.compare(beforePitch, ortho.getPitch()) != 0
+                            || Float.compare(beforePullback, ortho.getPullbackDistance()) != 0) {
+                        return true;
+                    }
                     for (OrthoPathClip.OrthoKeyframe item : ortho.getKeyframes()) {
                         if (!java.util.Objects.equals(beforeKfCenters.get(item.getId()), item.getTargetCenter())) return true;
                     }

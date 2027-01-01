@@ -1243,10 +1243,28 @@ public final class CameraPathRenderer {
         OrthoPathPreview preview = sampleOrthoPath(clip);
         VertexConsumer consumer = consumers.getBuffer(RenderLayers.getGizmoLinesVisible());
 
-        Object curSel = com.director.core.DirectorServices.get().uiSelection().getCurrentSelection();
-        boolean clipSelected = curSel == clip;
-        OrthoPathClip.OrthoKeyframe selectedKf = (curSel instanceof OrthoPathClip.OrthoKeyframe okf
-                && clip.getKeyframes().contains(okf)) ? okf : null;
+        // 精确区分「整段选中」与「单关键帧选中」（避免 uiSelection 映射到父片段导致选中单关键帧时整条路径高亮）
+        var editCtrl = CameraPathEditController.getInstance();
+        OrthoPathClip.OrthoKeyframe selectedKf = null;
+        boolean clipSelected = false;
+        if (editCtrl.getSelectedOrthoClip() == clip) {
+            selectedKf = editCtrl.getSelectedOrthoKeyframe();
+            clipSelected = (selectedKf == null);
+        } else {
+            var timelineModel = TimelineCameraController.getInstance().getTimelineModel();
+            if (timelineModel != null) {
+                for (Object item : timelineModel.getSelectedItems()) {
+                    if (item instanceof OrthoPathClip.OrthoKeyframe okf && clip.containsKeyframe(okf)) {
+                        selectedKf = clip.findKeyframeById(okf.getId());
+                    } else if (item == clip) {
+                        clipSelected = true;
+                    }
+                }
+            }
+            if (selectedKf != null) {
+                clipSelected = false;
+            }
+        }
 
         float camR = clipSelected ? 1.0f : 0.24f;
         float camG = clipSelected ? 0.90f : 0.82f;
@@ -1284,11 +1302,23 @@ public final class CameraPathRenderer {
                     tgtR, tgtG, tgtB, 0.95f);
         }
 
-        // 3. 起点视线（相机 → 目标中心，淡青色）
-        if (preview.anchorCameraPos().squaredDistanceTo(preview.anchorTargetPos()) > 1e-4) {
+        // 3. 视线辅助线（对称绘制起点与终点，低不透明度，避免单侧实线与双轨拼成“U 型”误解）
+        float sightA = clipSelected ? 0.45f : 0.28f;
+        if (camPoints.size() >= 2 && targetPoints.size() >= 2) {
+            Vec3d c0 = camPoints.get(0);
+            Vec3d t0 = targetPoints.get(0);
+            Vec3d c1 = camPoints.get(camPoints.size() - 1);
+            Vec3d t1 = targetPoints.get(targetPoints.size() - 1);
+            if (c0.squaredDistanceTo(t0) > 1e-4) {
+                drawWorldLine(consumer, matrix, cameraPos, c0, t0, 0.55f, 0.90f, 1.0f, sightA);
+            }
+            if (c1.squaredDistanceTo(t1) > 1e-4) {
+                drawWorldLine(consumer, matrix, cameraPos, c1, t1, 0.55f, 0.90f, 1.0f, sightA);
+            }
+        } else if (preview.anchorCameraPos().squaredDistanceTo(preview.anchorTargetPos()) > 1e-4) {
             drawWorldLine(consumer, matrix, cameraPos, preview.anchorCameraPos(), preview.anchorTargetPos(),
                     clipSelected ? 1.0f : 0.55f, clipSelected ? 0.92f : 0.90f, clipSelected ? 0.45f : 1.0f,
-                    clipSelected ? 0.82f : 0.55f);
+                    clipSelected ? 0.72f : 0.45f);
         }
 
         // 4. 正交关键帧位置点（同时标记相机端与目标端；选中关键帧放大并白金高亮）
