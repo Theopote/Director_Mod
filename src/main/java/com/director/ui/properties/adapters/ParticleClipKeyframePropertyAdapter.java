@@ -79,6 +79,13 @@ public final class ParticleClipKeyframePropertyAdapter implements IPropertyAdapt
         }
 
         UITheme.title(Icons.ANIMATION + " 粒子强度关键帧");
+        if (owner != null) {
+            if (ImGui.button("← 返回粒子发生器##particle_kf_back", -1, 0)) {
+                DirectorServices.get().uiSelection().setSelection(
+                        com.director.ui.selection.SelectionType.CLIP, owner);
+            }
+            ImGui.spacing();
+        }
         boolean modified = false;
         if (readOnly) {
             ImGui.beginDisabled(true);

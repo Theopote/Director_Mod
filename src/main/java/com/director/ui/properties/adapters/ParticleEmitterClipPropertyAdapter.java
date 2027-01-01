@@ -206,48 +206,6 @@ public final class ParticleEmitterClipPropertyAdapter implements IPropertyAdapte
                 }
                 commitDragOnDeactivate(model, clip);
 
-                // 强度关键帧快捷操作（0.05x .. 2.00x，支持渐显/渐隐动画）
-                boolean inRange = clip.containsTime(curTime);
-                var existingAtPlayhead = inRange ? clip.findKeyframeAt(curTime, 0.02f) : null;
-                boolean hasKeyHere = existingAtPlayhead instanceof ParticleClipKeyframe;
-                float kfBtnW = hasKeyHere ? (ImGui.getContentRegionAvailX() - 6f) * 0.5f : ImGui.getContentRegionAvailX();
-                if (!inRange) ImGui.beginDisabled(true);
-                String kfLabel = hasKeyHere ? "更新当前关键帧##emitter_kf" : "在播放头打强度关键帧##emitter_kf";
-                if (ImGui.button(kfLabel, kfBtnW, 0)) {
-                    TimelineTrack parentTrack = clip.getParentTrack();
-                    if (model != null && parentTrack != null) {
-                        float val = Math.clamp(intensityBuf[0],
-                                ParticleClipKeyframe.MIN_INTENSITY, ParticleClipKeyframe.MAX_INTENSITY);
-                        TimelineInterpolation interp = existingAtPlayhead != null
-                                ? existingAtPlayhead.getInterpolation()
-                                : TimelineInterpolation.SMOOTH;
-                        ParticleClipKeyframe nextKf = new ParticleClipKeyframe(curTime, interp, val);
-                        TimelineCommandBridge.execute(new AddClipKeyframeCommand(model, parentTrack, clip, nextKf));
-                        modified = true;
-                    }
-                }
-                if (hasKeyHere) {
-                    ImGui.sameLine(0, 6f);
-                    if (ImGui.button("删除此处关键帧##emitter_kf_del", kfBtnW, 0)) {
-                        ParticleClipKeyframe toRemove = (ParticleClipKeyframe) existingAtPlayhead;
-                        if (model != null) {
-                            TimelineCommandBridge.execute(new StateChangeCommand(
-                                    model,
-                                    "删除粒子强度关键帧",
-                                    () -> clip.addKeyframe(toRemove),
-                                    () -> clip.removeKeyframe(toRemove.getId())));
-                        } else {
-                            clip.removeKeyframe(toRemove.getId());
-                        }
-                        modified = true;
-                    }
-                }
-                if (!inRange) ImGui.endDisabled();
-                if (hasKeyframes) {
-                    ImGui.textDisabled(String.format("已设 %d 个强度关键帧（当前 %.2fx，点击轨道菱形可单独编辑）",
-                            clip.getClipKeyframes().size(), clip.sampleIntensity(curTime)));
-                }
-
                 if (cfg.preset() == ParticleEmitterPreset.FIREWORK) {
                     PropertyRow.field("升空高度");
                     ImGui.setNextItemWidth(-1);
@@ -321,11 +279,153 @@ public final class ParticleEmitterClipPropertyAdapter implements IPropertyAdapte
             Card.end();
         }
 
+        boolean kfOpen = Card.begin("particle.emitter.keyframes", Icons.CLOCK + " 强度关键帧（0.05x ~ 2.00x）");
+        try {
+            if (kfOpen) {
+                modified |= renderIntensityKeyframesSection(model, clip);
+            }
+        } finally {
+            Card.end();
+        }
+
         if (readOnly) {
             ImGui.endDisabled();
             ImGui.textColored(ImGui.getColorU32(ImGuiCol.TextDisabled), "播放、导出或轨道锁定时不可编辑");
         }
         return modified;
+    }
+
+    private boolean renderIntensityKeyframesSection(TimelineModel model, ParticleEmitterClip clip) {
+        boolean modified = false;
+        float curTime = model != null ? model.getCurrentTime() : clip.getStartTime();
+        boolean inRange = clip.containsTime(curTime);
+        var existingAtPlayhead = inRange ? clip.findKeyframeAt(curTime, 0.02f) : null;
+        boolean hasKeyHere = existingAtPlayhead instanceof ParticleClipKeyframe;
+
+        // 顶部：在播放头打关键帧
+        if (!inRange) ImGui.beginDisabled(true);
+        String addLabel = hasKeyHere ? "更新当前播放头关键帧##pkf_add" : "+ 在播放头添加关键帧##pkf_add";
+        if (ImGui.button(addLabel, -1, 0)) {
+            TimelineTrack parentTrack = clip.getParentTrack();
+            if (model != null && parentTrack != null) {
+                float val = Math.clamp(intensityBuf[0],
+                        ParticleClipKeyframe.MIN_INTENSITY, ParticleClipKeyframe.MAX_INTENSITY);
+                TimelineInterpolation interp = existingAtPlayhead != null
+                        ? existingAtPlayhead.getInterpolation()
+                        : TimelineInterpolation.SMOOTH;
+                ParticleClipKeyframe nextKf = new ParticleClipKeyframe(curTime, interp, val);
+                TimelineCommandBridge.execute(new AddClipKeyframeCommand(model, parentTrack, clip, nextKf));
+                modified = true;
+            }
+        }
+        if (!inRange) ImGui.endDisabled();
+
+        // 一键渐显 / 渐隐 / 先强后弱快捷预设
+        float thirdW = (ImGui.getContentRegionAvailX() - 8f) / 3f;
+        if (ImGui.button("渐显##pkf_fadein", thirdW, 0)) {
+            applyIntensityPreset(model, clip, new float[][]{
+                    {0.0f, 0.05f}, {1.0f, 1.50f}
+            }, "应用粒子渐显关键帧");
+            modified = true;
+        }
+        ImGui.sameLine(0, 4f);
+        if (ImGui.button("渐隐##pkf_fadeout", thirdW, 0)) {
+            applyIntensityPreset(model, clip, new float[][]{
+                    {0.0f, 1.50f}, {1.0f, 0.05f}
+            }, "应用粒子渐隐关键帧");
+            modified = true;
+        }
+        ImGui.sameLine(0, 4f);
+        if (ImGui.button("先强后弱##pkf_arc", thirdW, 0)) {
+            applyIntensityPreset(model, clip, new float[][]{
+                    {0.0f, 0.15f}, {0.35f, 1.80f}, {1.0f, 0.05f}
+            }, "应用粒子先强后弱关键帧");
+            modified = true;
+        }
+
+        // 关键帧列表（类似正交相机，直接列出、可点选跳转与删除）
+        var keys = new java.util.ArrayList<>(clip.getClipKeyframes());
+        keys.sort(java.util.Comparator.comparingDouble(com.director.timeline.model.clip.ClipKeyframe::getTime));
+        if (keys.isEmpty()) {
+            ImGui.textDisabled("暂无关键帧（使用上方固定粒子强度）");
+            return modified;
+        }
+
+        ImGui.separator();
+        ImGui.textDisabled(String.format("共 %d 个关键帧（当前时刻 %.2fx）", keys.size(), clip.sampleIntensity(curTime)));
+
+        for (int i = 0; i < keys.size(); i++) {
+            var rawKey = keys.get(i);
+            if (!(rawKey instanceof ParticleClipKeyframe pk)) continue;
+            ImGui.pushID(pk.getId().toString());
+            boolean isNearPlayhead = Math.abs(pk.getTime() - curTime) <= 0.03f;
+
+            // 时间点跳转/选中按钮
+            String timeLabel = String.format("%s%.2fs", isNearPlayhead ? "● " : "", pk.getTime());
+            if (ImGui.button(timeLabel, 64f, 0)) {
+                if (model != null) {
+                    model.setCurrentTime(pk.getTime());
+                }
+                DirectorServices.get().uiSelection().setSelection(
+                        com.director.ui.selection.SelectionType.KEYFRAME, pk);
+            }
+            ImGui.sameLine(0, 4f);
+
+            // 直接在本行微调强度滑块
+            float[] rowVal = { pk.getIntensity() };
+            float sliderW = Math.max(60f, ImGui.getContentRegionAvailX() - 32f);
+            ImGui.setNextItemWidth(sliderW);
+            if (ImGui.sliderFloat("##row_int", rowVal,
+                    ParticleClipKeyframe.MIN_INTENSITY, ParticleClipKeyframe.MAX_INTENSITY, "%.2fx")) {
+                pk.setIntensity(rowVal[0]);
+                modified = true;
+            }
+            ImGui.sameLine(0, 4f);
+
+            // 删除按钮
+            if (ImGui.button("×##row_del", 24f, 0)) {
+                if (model != null) {
+                    TimelineCommandBridge.execute(new StateChangeCommand(
+                            model,
+                            "删除粒子强度关键帧",
+                            () -> clip.addKeyframe(pk),
+                            () -> clip.removeKeyframe(pk.getId())));
+                } else {
+                    clip.removeKeyframe(pk.getId());
+                }
+                modified = true;
+            }
+            ImGui.popID();
+        }
+        return modified;
+    }
+
+    private static void applyIntensityPreset(
+            TimelineModel model,
+            ParticleEmitterClip clip,
+            float[][] normPoints,
+            String desc) {
+        float start = clip.getStartTime();
+        float dur = Math.max(0.05f, clip.getEndTime() - start);
+        var before = new java.util.ArrayList<>(clip.getClipKeyframes());
+        var after = new java.util.ArrayList<ParticleClipKeyframe>();
+        for (float[] pt : normPoints) {
+            float t = start + dur * Math.clamp(pt[0], 0f, 1f);
+            after.add(new ParticleClipKeyframe(t, TimelineInterpolation.SMOOTH, pt[1]));
+        }
+        Runnable applyBefore = () -> {
+            for (var k : new java.util.ArrayList<>(clip.getClipKeyframes())) clip.removeKeyframe(k.getId());
+            for (var k : before) clip.addKeyframe(k);
+        };
+        Runnable applyAfter = () -> {
+            for (var k : new java.util.ArrayList<>(clip.getClipKeyframes())) clip.removeKeyframe(k.getId());
+            for (var k : after) clip.addKeyframe(k);
+        };
+        if (model != null) {
+            TimelineCommandBridge.execute(new StateChangeCommand(model, desc, applyBefore, applyAfter));
+        } else {
+            applyAfter.run();
+        }
     }
 
     private void syncBuffers(ParticleEmitterClip clip, ParticleEmitterConfig cfg) {

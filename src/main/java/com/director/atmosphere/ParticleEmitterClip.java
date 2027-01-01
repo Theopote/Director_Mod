@@ -46,6 +46,29 @@ public class ParticleEmitterClip extends TimelineClip {
         }
     }
 
+    @Override
+    public void addKeyframe(float time) {
+        if (containsTime(time) && findKeyframeAt(time, 0.0001f) == null) {
+            addKeyframe(new ParticleClipKeyframe(
+                    time,
+                    com.director.timeline.model.TimelineInterpolation.SMOOTH,
+                    sampleIntensity(time)));
+        }
+    }
+
+    @Override
+    public void addKeyframe(com.director.timeline.model.clip.ClipKeyframe keyframe) {
+        if (keyframe == null) return;
+        if (keyframe instanceof ParticleClipKeyframe) {
+            super.addKeyframe(keyframe);
+        } else {
+            super.addKeyframe(new ParticleClipKeyframe(
+                    keyframe.getTime(),
+                    keyframe.getInterpolation(),
+                    sampleIntensity(keyframe.getTime())));
+        }
+    }
+
     /**
      * 在给定全局时间采样粒子强度（0.05x .. 2.00x）。
      * 若片段无关键帧则返回静态 {@code config.intensity()}；

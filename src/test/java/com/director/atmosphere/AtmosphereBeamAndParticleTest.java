@@ -300,6 +300,11 @@ class AtmosphereBeamAndParticleTest {
 
         clip.addKeyframe(k0);
         clip.addKeyframe(k1);
+        // Generic TimelineClip.addKeyframe(float) must also create ParticleClipKeyframe, never raw ClipKeyframe
+        clip.addKeyframe(3.0f);
+        assertTrue(clip.getClipKeyframes().stream().allMatch(ParticleClipKeyframe.class::isInstance),
+                "All keyframes on ParticleEmitterClip must be ParticleClipKeyframe");
+        clip.removeKeyframe(clip.findKeyframeAt(3.0f, 0.01f).getId());
         track.addClip(clip);
         modelOut.addTrack(track);
 
