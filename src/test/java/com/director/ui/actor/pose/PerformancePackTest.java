@@ -120,6 +120,59 @@ class PerformancePackTest {
                 "test:show","Self","A","1","","",List.of(),List.of(),List.of(link)));
     }
 
+    @Test void stepLinksRoundTripAcrossPacksAndRetimingPreservesChoreography() throws Exception {
+        var dir=Files.createDirectory(root.resolve("sources"));
+        for (int i=1;i<=2;i++) {
+            var asset=new AnimationAsset("same:id","A"+i,HumanoidRig.DEFINITION,i,AnimationLoopMode.ONCE);
+            asset.getOrCreateBoneTrack("head").rotation().put(0,new org.joml.Quaternionf().rotateX(.3f*i),InterpolationMode.LINEAR);
+            AnimationPackIO.exportPack(dir.resolve(i+".dirpack"),"pack"+i,"Source","A","1","","",List.of(),List.of(asset));
+        }
+        var store=GlobalAnimationPackStore.forDirectory(dir);
+        store.syncInto(new AnimationAssetLibrary());
+        var wait=ActorPerformance.Step.pause(.5f,.2f);
+        var walk=ActorPerformance.Step.move(new ActorPerformance.Destination(true,2,0,0,true),1,.2f);
+        var recipe=new ActorPerformance.Recipe(ActorPerformance.GREETING,.8f,2,true,1,.1f,.2f,List.of(
+                new ActorPerformance.Step("wave",2,.5f,.75f,.35f),wait,walk,new ActorPerformance.Step("nod")));
+        var solo=new PerformanceTemplate("Solo",new SequenceTemplate(recipe,1.25f).encode());
+        var first=store.linkStep(solo,0,0,"pack1","same:id");
+        var both=store.linkStep(first,0,3,"pack2","same:id");
+        assertThrows(IllegalArgumentException.class,()->store.linkStep(both,0,1,"pack1","same:id"));
+        assertThrows(IllegalArgumentException.class,()->store.linkStep(both,0,2,"pack1","same:id"));
+        var actual=SequenceTemplate.decode(store.resolveTemplate(both).orElseThrow().code());
+        assertEquals(1.25f,actual.speed());
+        assertEquals(2,actual.recipe().repeats());
+        var steps=actual.recipe().sequence();
+        assertEquals("A1",steps.getFirst().embedded().name());
+        assertEquals("A2",steps.getLast().embedded().name());
+        assertEquals(.5f,steps.getFirst().amplitude());
+        assertEquals(2f,steps.getFirst().speed());
+        assertEquals(.75f,steps.getFirst().hold());
+        assertEquals(.35f,steps.getFirst().transition());
+        assertEquals(wait,steps.get(1));
+        assertEquals(walk,steps.get(2));
+        assertNotNull(actual.recipe().bake("test:bake","Baked",HumanoidRig.DEFINITION));
+        var leader=new EnsembleTemplate.Role("Lead",recipe,1,0,1);
+        var follower=new EnsembleTemplate.Role("Reply",recipe,1,0,0,new EnsembleTemplate.Link(0,0,1,0,0,.2f));
+        var group=new PerformanceTemplate("Group",new EnsembleTemplate(List.of(leader,follower)).encode());
+        var a=store.linkStep(group,0,0,"pack1","same:id");
+        var b=store.linkStep(a,1,3,"pack2","same:id");
+        var file=root.resolve("linked.dirpack");
+        var published=AnimationPackIO.exportPack(file,"show","Show","A","1","","",List.of(),List.of(),List.of(both,b));
+        assertEquals(List.of("pack1","pack2"),published.terms().dependencies());
+        assertEquals(published,AnimationPackIO.inspectPack(file).manifest());
+        var original=EnsembleTemplate.decode(store.resolveTemplate(b).orElseThrow().code());
+        assertEquals(.7f,original.roles().get(1).delay(),.0001f);
+        store.setActive(store.active("pack1"),false);
+        assertTrue(store.resolveTemplate(b).isEmpty());
+        var fixed=store.linkStep(b,0,0,"pack2","same:id");
+        var result=EnsembleTemplate.decode(store.resolveTemplate(fixed).orElseThrow().code());
+        assertEquals(1.2f,result.roles().get(1).delay(),.0001f);
+        assertEquals(follower.link(),result.roles().get(1).link());
+        assertEquals(0,result.roles().get(1).gaze());
+        assertEquals(walk,result.roles().get(0).recipe().sequence().get(2));
+        assertEquals("A2",result.roles().get(1).recipe().sequence().get(3).embedded().name());
+    }
+
     @Test void versionedDependenciesRejectInvalidDeclarations() {
         var terms=AnimationPackManifest.Terms.parse("","base>=1.2\nprops");
         assertEquals("base >= 1.2\nprops",terms.lines());

@@ -16,7 +16,15 @@ public record PerformanceTemplate(String name,String code) {
         else validateLegacy(code);
     }
 
-    public boolean linked() { return code.startsWith(MotionLink.PREFIX); }
+    // Sequence and ensemble JSON is canonical. Quoted text inside a string is escaped.
+    public boolean linked() { return code.startsWith(MotionLink.PREFIX) || code.contains("\"sourceLink\":"); }
+
+    public java.util.List<MotionLink> sources() {
+        if (code.startsWith(MotionLink.PREFIX)) return java.util.List.of(MotionLink.decode(code));
+        if (!linked()) return java.util.List.of();
+        return StepLinks.targets(this).stream().map(StepLinks.Target::source)
+                .filter(java.util.Objects::nonNull).distinct().toList();
+    }
 
     public String preferenceKey() {
         return linked() || code.startsWith(SequenceTemplate.PREFIX) || code.startsWith(EnsembleTemplate.PREFIX)

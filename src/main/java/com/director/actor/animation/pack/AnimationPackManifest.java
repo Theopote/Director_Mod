@@ -108,7 +108,7 @@ public record AnimationPackManifest(
         entries = entries == null ? List.of() : List.copyOf(entries);
         templates = templates == null ? List.of() : List.copyOf(templates);
         for (var t:templates) if (t.linked()) {
-            if (schemaVersion<3 || !terms.dependencies().contains(MotionLink.decode(t.code()).packId()))
+            if (schemaVersion<3 || !terms.dependencies().containsAll(t.sources().stream().map(MotionLink::packId).toList()))
                 throw new IllegalArgumentException("Motion link requires schema v3 and a declared dependency");
         }
         if (schemaVersion==1 && !templates.isEmpty()) throw new IllegalArgumentException("Templates require schema v2");

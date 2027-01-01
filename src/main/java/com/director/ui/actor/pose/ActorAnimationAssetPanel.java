@@ -1797,8 +1797,9 @@ public final class ActorAnimationAssetPanel {
         var store=GlobalAnimationPackStore.getInstance();
         for (var template:pack.templates()) {
             if (template.linked() && store.resolveTemplate(template).isEmpty()) {
-                var ref=com.director.actor.animation.pack.MotionLink.decode(template.code());
-                ImGui.textWrapped(label("motion_link_missing")+" · "+ref.packId()+" / "+ref.assetId());
+                ImGui.textWrapped(label("motion_link_missing")+" · "+template.name());
+                for (var ref:template.sources()) if (!store.available(ref))
+                    ImGui.textWrapped(ref.packId()+" / "+ref.assetId());
             }
         }
         var report=store.dependencies(pack);

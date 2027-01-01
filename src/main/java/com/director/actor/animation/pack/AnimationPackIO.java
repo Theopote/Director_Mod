@@ -181,7 +181,7 @@ public final class AnimationPackIO {
         var dependencies=new ArrayList<>(terms.dependencies());
         for (var t:templates) if (t.linked()) {
             schema=AnimationPackManifest.CURRENT_SCHEMA_VERSION;
-            dependencies.add(MotionLink.decode(t.code()).packId());
+            for (var source:t.sources()) dependencies.add(source.packId());
         }
         terms=new AnimationPackManifest.Terms(terms.license(),dependencies,terms.minimumVersions());
         AnimationPackManifest manifest = new AnimationPackManifest(AnimationPackManifest.FORMAT_ID,

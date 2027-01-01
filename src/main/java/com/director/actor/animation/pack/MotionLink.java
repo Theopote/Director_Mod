@@ -41,9 +41,9 @@ public record MotionLink(String packId,String assetId,String fingerprint) {
         String code=new SequenceTemplate(recipe,1).encode();
         try {
             byte[] digest=MessageDigest.getInstance("SHA-256").digest(code.getBytes(StandardCharsets.UTF_8));
-            return new Bound(new MotionLink(packId,asset.id(),HexFormat.of().formatHex(digest)),code);
+            return new Bound(new MotionLink(packId,asset.id(),HexFormat.of().formatHex(digest)),code,motion);
         } catch (NoSuchAlgorithmException impossible) { throw new AssertionError(impossible); }
     }
 
-    record Bound(MotionLink link,String code) {}
+    record Bound(MotionLink link,String code,SequenceMotion motion) {}
 }

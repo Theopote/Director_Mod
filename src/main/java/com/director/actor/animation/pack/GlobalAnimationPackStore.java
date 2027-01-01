@@ -97,12 +97,32 @@ public final class GlobalAnimationPackStore {
         return new PerformanceTemplate(title,binding(pack,id).link().encode());
     }
 
+    public synchronized PerformanceTemplate linkStep(PerformanceTemplate template,int role,int step,String pack,String id) {
+        var next=StepLinks.replace(template,role,step,binding(pack,id));
+        // Allow repairing several missing references one at a time.
+        if (next.sources().stream().allMatch(this::available) && resolveTemplate(next).isEmpty())
+            throw new IllegalArgumentException("引用动作超出序列限制或无法同步");
+        return next;
+    }
+
+    public synchronized boolean available(MotionLink ref) {
+        try { return binding(ref.packId(),ref.assetId()).link().equals(ref); }
+        catch (IllegalArgumentException unavailable) { return false; }
+    }
+
     public synchronized java.util.Optional<PerformanceTemplate> resolveTemplate(PerformanceTemplate template) {
         if (!template.linked()) return java.util.Optional.of(template);
         if (resolved.size()>1024) resolved.clear();
         return resolved.computeIfAbsent(template,t->{
-            var ref=MotionLink.decode(t.code());
             try {
+                if (!t.code().startsWith(MotionLink.PREFIX)) {
+                    return java.util.Optional.of(StepLinks.resolve(t,ref->{
+                        var source=binding(ref.packId(),ref.assetId());
+                        if (!source.link().equals(ref)) throw new IllegalArgumentException("Changed source");
+                        return source.motion();
+                    }));
+                }
+                var ref=MotionLink.decode(t.code());
                 var bound=binding(ref.packId(),ref.assetId());
                 if (bound.link().equals(ref))
                     return java.util.Optional.of(new PerformanceTemplate(t.name(),bound.code()));

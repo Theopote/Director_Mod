@@ -3,6 +3,9 @@ package com.director.ui.actor.pose;
 import com.director.actor.animation.pack.PerformanceTemplate;
 import com.director.actor.animation.pack.GlobalAnimationPackStore;
 import com.director.actor.animation.pack.MotionLink;
+import com.director.actor.animation.pack.StepLinks;
+import com.director.actor.animation.pack.SequenceTemplate;
+import com.director.actor.animation.pack.EnsembleTemplate;
 import imgui.ImGui;
 import imgui.type.*;
 import net.minecraft.client.resource.language.I18n;
@@ -101,7 +104,9 @@ final class PerformancePackPanel {
 
     private static String linkIssue="";
     private static final ImString linkSearch=new ImString(256);
-    private static void chooseSource(int replace) {
+    private static final Map<PerformanceTemplate,List<StepLinks.Target>> targetCache=new WeakHashMap<>();
+
+    private static void chooseSource(int replace,StepLinks.Target target) {
         if (ImGui.smallButton(tr(replace<0?"motion_link_add":"motion_link_replace"))) {
             linkIssue="";
             linkSearch.set("");
@@ -131,7 +136,8 @@ final class PerformancePackPanel {
                         String name=replace<0?entry.name():draft.get(replace).name();
                         if (name==null || name.isBlank()) name=entry.assetId();
                         if (name.length()>128) name=name.substring(0,128);
-                        var item=store.link(name,pack.packId(),entry.assetId());
+                        var item=target==null?store.link(name,pack.packId(),entry.assetId())
+                                :store.linkStep(draft.get(replace),target.role(),target.step(),pack.packId(),entry.assetId());
                         if (replace<0) {
                             String base=item.name();
                             var names=draft.stream().map(PerformanceTemplate::name).toList();
@@ -165,11 +171,30 @@ final class PerformancePackPanel {
                 }
                 ImGui.textWrapped(tr("template_"+t.kind().name().toLowerCase(Locale.ROOT))+" · "+t.name());
                 var resolved=GlobalAnimationPackStore.getInstance().resolveTemplate(t);
-                if (t.linked()) {
+                if (t.code().startsWith(MotionLink.PREFIX)) {
                     var ref=MotionLink.decode(t.code());
                     ImGui.textWrapped(tr(resolved.isPresent()?"motion_link_source":"motion_link_missing")
                             +" · "+ref.packId()+" / "+ref.assetId());
-                    if (editing) chooseSource(i);
+                    if (editing) chooseSource(i,null);
+                } else if ((editing || t.linked()) && (t.code().startsWith(SequenceTemplate.PREFIX)
+                        || t.code().startsWith(EnsembleTemplate.PREFIX))) {
+                    if (resolved.isEmpty()) ImGui.textWrapped(tr("motion_link_missing"));
+                    if (ImGui.treeNode(tr("motion_link_steps")+"###stepLinks")) {
+                        try {
+                            var targets=targetCache.computeIfAbsent(t,StepLinks::targets);
+                            for (var target:targets) {
+                                ImGui.pushID(target.role()+"_"+target.step());
+                                try {
+                                    String role=target.roleName().isEmpty()?"":(target.role()+1)+" · "+target.roleName()+" / ";
+                                    ImGui.textWrapped(role+"#"+(target.step()+1)+" · "+target.name());
+                                    var ref=target.source();
+                                    if (ref!=null) ImGui.textWrapped(tr(GlobalAnimationPackStore.getInstance().available(ref)
+                                            ?"motion_link_source":"motion_link_missing")+" · "+ref.packId()+" / "+ref.assetId());
+                                    if (editing) chooseSource(i,target);
+                                } finally { ImGui.popID(); }
+                            }
+                        } finally { ImGui.treePop(); }
+                    }
                 }
                 if (resolved.isPresent() && ImGui.smallButton(tr("template_load"))) load(resolved.get());
                 if (editing) {
@@ -179,13 +204,16 @@ final class PerformancePackPanel {
                         draft.remove(i);
                         break;
                     }
+                } else if (t.linked()) {
+                    resolved.ifPresent(snapshot->PersonalTemplatePanel.saveButton(snapshot.name(),snapshot.code()));
+                    exportButton(t.name(),t.code());
                 } else addButton(t.name(),t.code());
             } finally { ImGui.popID(); }
         }
     }
 
     static void draw() {
-        if (draft.size()<256) chooseSource(-1);
+        if (draft.size()<256) chooseSource(-1,null);
         if (!opened.isEmpty() && ImGui.treeNode(tr("template_recent")+"###recentTemplates")) {
             try { list(opened,false); } finally { ImGui.treePop(); }
         }

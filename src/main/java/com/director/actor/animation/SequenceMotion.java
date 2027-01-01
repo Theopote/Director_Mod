@@ -1,12 +1,16 @@
 package com.director.actor.animation;
 
 import com.director.actor.animation.asset.*;
+import com.director.actor.animation.pack.MotionLink;
 import com.director.actor.rig.skeleton.*;
 import org.joml.Quaternionf;
 import java.util.*;
 
-/** A flat copy of the authored channels, independent of the source library and recipe. */
-public record SequenceMotion(String name,float duration,Map<String,List<Key>> channels) {
+/** A flat snapshot, or an unresolved publication step carrying only its timing and source. */
+public record SequenceMotion(String name,float duration,Map<String,List<Key>> channels,MotionLink sourceLink) {
+    public SequenceMotion(String name,float duration,Map<String,List<Key>> channels) {
+        this(name,duration,channels,null);
+    }
     private static final Set<String> SUPPORTED=Set.of("head","body","left_arm","right_arm");
     public record Key(float time,float x,float y,float z,float w,InterpolationMode mode,BezierEase ease) {
         public Key {
@@ -19,7 +23,7 @@ public record SequenceMotion(String name,float duration,Map<String,List<Key>> ch
 
     public SequenceMotion {
         if (name==null || name.isBlank() || name.length()>256 || !(duration>0 && duration<=300)
-                || channels.isEmpty() || !SUPPORTED.containsAll(channels.keySet()))
+                || channels.isEmpty()!=(sourceLink!=null) || !SUPPORTED.containsAll(channels.keySet()))
             throw new IllegalArgumentException("仅支持 300 秒以内的人形上身旋转动作");
         var copy=new LinkedHashMap<String,List<Key>>();
         for (var entry:channels.entrySet()) {
@@ -57,6 +61,7 @@ public record SequenceMotion(String name,float duration,Map<String,List<Key>> ch
 
     void append(AnimationAsset target,Set<String> bones,float start,ActorPerformance.Step step,
                 float amplitude,boolean mirror) {
+        if (sourceLink!=null) throw new IllegalArgumentException("Unresolved motion reference");
         float end=start+step.duration();
         for (String bone:bones) {
             String dest=mirror?switch (bone) {

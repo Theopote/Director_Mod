@@ -5137,6 +5137,7 @@
   "gui.director.actor.assets.pack_desc": "简介",
   "gui.director.actor.assets.motion_link_search": "搜索来源包、动作名或 ID",
   "gui.director.actor.assets.motion_link_no_results": "没有匹配的动作",
+  "gui.director.actor.assets.motion_link_steps": "按角色和步骤绑定动作",
   "gui.director.actor.assets.motion_link_add": "引用已安装包中的动作",
   "gui.director.actor.assets.motion_link_replace": "重新绑定动作",
   "gui.director.actor.assets.motion_link_hint": "仅保存引用，自动声明来源包依赖。支持无事件的人形上身旋转动作。",

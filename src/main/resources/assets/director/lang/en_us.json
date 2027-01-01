@@ -5137,6 +5137,7 @@
   "gui.director.actor.assets.pack_desc": "Description",
   "gui.director.actor.assets.motion_link_search": "Search source pack, motion or ID",
   "gui.director.actor.assets.motion_link_no_results": "No matching motions",
+  "gui.director.actor.assets.motion_link_steps": "Motion links by role and step",
   "gui.director.actor.assets.motion_link_add": "Link installed motion",
   "gui.director.actor.assets.motion_link_replace": "Rebind motion",
   "gui.director.actor.assets.motion_link_hint": "Stores a reference and declares the source pack dependency. Supports upper-body humanoid rotations without events.",
