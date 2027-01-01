@@ -401,6 +401,12 @@ public final class OrthoPathClipPropertyAdapter implements IPropertyAdapter<Orth
                         && live.nearPlane() >= (float) camPos.distanceTo(live.targetCenter())) {
                     InlineNotice.draw(InlineNotice.Level.WARNING, tr("gui.director.camera.ortho.warn.near_past_target"));
                 }
+                if (mcCheck != null && mcCheck.options != null) {
+                    float renderDistBlocks = mcCheck.options.getClampedViewDistance() * 16.0f;
+                    if (live.orthoHalfHeight() > renderDistBlocks) {
+                        InlineNotice.draw(InlineNotice.Level.INFO, tr("gui.director.camera.ortho.warn.exceeds_render_distance"));
+                    }
+                }
 
                 float[] padPct = { clip.getFramingPadding() * 100.0f };
                 PropertyRow.field(tr("gui.director.camera.ortho.padding"));

@@ -423,7 +423,13 @@ public final class VideoRenderPipeline {
         head.lastPendingSections = pendingSections;
         boolean terrainPending = pointLightPending || seasonPending || pendingSections > 0;
         ExportCameraChunkStreamer chunkStreamer = ExportCameraChunkStreamer.getInstance();
-        Vec3d position = client.gameRenderer.getCamera().getPos();
+        Vec3d cameraPos = client.gameRenderer.getCamera().getPos();
+        Vec3d position = head.settings.cameraMode == VideoExportSettings.CAMERA_PLAYER
+                ? cameraPos
+                : resolveChunkStreamingAnchor(
+                        TimelineCameraController.getInstance().getActiveCameraTrack(),
+                        head.timeSeconds,
+                        cameraPos);
         ExportCameraChunkStreamer.ChunkCoord currentCamChunk = null;
         if (position != null && Double.isFinite(position.x) && Double.isFinite(position.z)) {
             currentCamChunk = new ExportCameraChunkStreamer.ChunkCoord(
@@ -556,11 +562,34 @@ public final class VideoRenderPipeline {
         // 这里让 CameraRuntime 进入 TIMELINE owner，由 CameraMixin 在 Camera.update(TAIL)
         // 直接覆盖相机位置/旋转/FOV。
         cameraController.applySampleForExport(timeSeconds);
-        // Singleplayer: stream distant chunks around the moving timeline camera without moving the player.
+        // Singleplayer: stream distant chunks around the moving timeline camera (or observed targetCenter
+        // for OrthoPathClip with large pullback) without moving the player.
         var runtime = com.director.timeline.playback.camera.CameraRuntime.getInstance();
         if (runtime.isTimelineOwner() && runtime.getCurrentSample() != null) {
-            ExportCameraChunkStreamer.getInstance().updateForCamera(runtime.getCurrentSample().position());
+            Vec3d chunkAnchor = resolveChunkStreamingAnchor(
+                    cameraController.getActiveCameraTrack(),
+                    timeSeconds,
+                    runtime.getCurrentSample().position());
+            ExportCameraChunkStreamer.getInstance().updateForCamera(chunkAnchor);
         }
+    }
+
+    /**
+     * Phase 2.12-D.1 (D.1.2): 解析导出区块流式加载与就绪检查的中心坐标。
+     * 对于 {@link com.director.timeline.model.camera.path.OrthoPathClip}，正交相机可能沿视线退距数百格，
+     * 区块加载中心应锚定在实际拍摄目标中心 {@code targetCenter}，避免目标建筑落在已加载半径之外。
+     */
+    static Vec3d resolveChunkStreamingAnchor(TimelineTrack track, float timeSeconds, Vec3d fallbackCameraPos) {
+        if (track != null) {
+            var activeClip = track.findActivePathClip(timeSeconds);
+            if (activeClip instanceof com.director.timeline.model.camera.path.OrthoPathClip orthoClip) {
+                Vec3d target = orthoClip.sampleState(timeSeconds).targetCenter();
+                if (target != null && Double.isFinite(target.x) && Double.isFinite(target.z)) {
+                    return target;
+                }
+            }
+        }
+        return fallbackCameraPos;
     }
 
     private static List<TimelineTrack> getCameraTracks(TimelineModel model) {

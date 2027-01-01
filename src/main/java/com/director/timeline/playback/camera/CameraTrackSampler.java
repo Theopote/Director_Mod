@@ -669,14 +669,16 @@ public final class CameraTrackSampler {
         if (clip == null || sample == null || !clip.isOrthographicProjection()) {
             return sample;
         }
+        float safeNear = com.director.client.camera.CameraProjectionMath.sanitizeNearPlane(sample.nearPlane());
+        float safeFar = com.director.client.camera.CameraProjectionMath.sanitizeFarPlane(sample.farPlane(), safeNear);
         return new CameraSample(
                 sample.position(),
                 sample.yaw(),
                 sample.pitch(),
                 sample.roll(),
                 sample.fov(),
-                sample.nearPlane(),
-                sample.farPlane(),
+                safeNear,
+                safeFar,
                 false,
                 sample.focusDistance(),
                 sample.aperture(),

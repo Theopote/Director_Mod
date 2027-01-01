@@ -5443,6 +5443,7 @@
   "gui.director.camera.ortho.dir.nw": "NW",
   "gui.director.camera.ortho.unit.blocks": "blocks",
   "gui.director.camera.ortho.warn.above_world": "Ortho camera is far above world top; distant terrain chunks may be culled. Reduce pullback distance or target Y.",
+  "gui.director.camera.ortho.warn.exceeds_render_distance": "Ortho extent exceeds current client render distance; unloaded chunks near frame edges may appear empty.",
   "gui.director.camera.ortho.undo.move_keyframe_target": "Move ortho keyframe target",
   "gui.director.camera.ortho.undo.move_path": "Move ortho path",
   "gui.director.camera.ortho.undo.reset_param": "Reset ortho camera parameter"
