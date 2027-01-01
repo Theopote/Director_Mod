@@ -117,7 +117,8 @@ public class BlockAnimationRenderer {
 
         var handoffSections = WholeContainerRenderSections.getInstance();
         Collection<BlockVisualStateManager.RenderEntry> activeEntries = filterActiveEntries(
-                entries, filter, entry -> isCompletedHandoffBridge(world, entry, handoffSections));
+                entries, filter, entry -> isCompletedHandoffBridge(world, entry, handoffSections)
+                        || !isEntryChunkLoaded(world, entry));
         if (activeEntries.isEmpty()) {
             return;
         }
@@ -209,6 +210,18 @@ public class BlockAnimationRenderer {
         } finally {
             matrices.pop();
         }
+    }
+
+    private static boolean isEntryChunkLoaded(ClientWorld world, BlockVisualStateManager.RenderEntry entry) {
+        if (world == null || entry == null || entry.pos() == null) {
+            return true;
+        }
+        var chunkManager = world.getChunkManager();
+        if (chunkManager == null) {
+            return true;
+        }
+        BlockPos pos = entry.pos();
+        return chunkManager.isChunkLoaded(pos.getX() >> 4, pos.getZ() >> 4);
     }
 
     /**

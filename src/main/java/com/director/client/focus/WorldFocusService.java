@@ -656,8 +656,14 @@ public final class WorldFocusService {
                 return false;
             }
             BlockPos pos = BlockPos.ofFloored(targetCenter);
-            return client.world.getWorldBorder().contains(pos)
-                    && client.world.getChunkManager().isChunkLoaded(pos.getX() >> 4, pos.getZ() >> 4);
+            if (!client.world.getWorldBorder().contains(pos)) {
+                return false;
+            }
+            if (client.world.getChunkManager().isChunkLoaded(pos.getX() >> 4, pos.getZ() >> 4)) {
+                return true;
+            }
+            // 单人模式且玩家可安全悬空（创造/旁观/飞行）时允许跨未加载区块远距离定位，传送后由集成服务端加载目标区块
+            return client.getServer() != null && canPlayerSafelyHover();
         }
 
         @Override
@@ -672,11 +678,11 @@ public final class WorldFocusService {
             if (!client.world.getWorldBorder().contains(feetBlock)) {
                 return false;
             }
-            if (!client.world.getChunkManager().isChunkLoaded(feetBlock.getX() >> 4, feetBlock.getZ() >> 4)) {
-                return false;
-            }
             if (feetPos.y < client.world.getBottomY() || pose.eyePosition().y > client.world.getTopYInclusive() + 64) {
                 return false;
+            }
+            if (!client.world.getChunkManager().isChunkLoaded(feetBlock.getX() >> 4, feetBlock.getZ() >> 4)) {
+                return client.getServer() != null && canPlayerSafelyHover();
             }
             Box movedBox = client.player.getBoundingBox().offset(feetPos.subtract(client.player.getEntityPos()));
             if (!client.world.isSpaceEmpty(client.player, movedBox)) {

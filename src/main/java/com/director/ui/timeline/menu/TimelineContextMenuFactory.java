@@ -835,7 +835,22 @@ public class TimelineContextMenuFactory {
                             startTime, startTime + 5.0f);
                     var camera = com.director.timeline.playback.camera.CameraRuntime.getInstance().getCurrentSample();
                     if (camera != null && camera.position() != null) {
-                        orthoClip.setTargetCenter(camera.position());
+                        float camYaw = Float.isFinite(camera.yaw()) ? camera.yaw() : 0f;
+                        float camPitch = Float.isFinite(camera.pitch()) ? Math.clamp(camera.pitch(), -89.9f, 89.9f) : 0f;
+                        orthoClip.setYaw(camYaw);
+                        orthoClip.setPitch(camPitch);
+                        net.minecraft.util.math.Vec3d targetPos = null;
+                        var mc = net.minecraft.client.MinecraftClient.getInstance();
+                        if (mc != null && mc.crosshairTarget instanceof net.minecraft.util.hit.BlockHitResult bhr
+                                && bhr.getType() == net.minecraft.util.hit.HitResult.Type.BLOCK) {
+                            targetPos = bhr.getPos();
+                        }
+                        if (targetPos == null) {
+                            net.minecraft.util.math.Vec3d forward = com.director.timeline.model.camera.path.OrthoViewPreset
+                                    .forwardFromYawPitch(camYaw, camPitch);
+                            targetPos = camera.position().add(forward.multiply(16.0));
+                        }
+                        orthoClip.setTargetCenter(targetPos);
                     }
                     commandHistory.executeCommand(
                             new com.director.ui.timeline.commands.AddPathClipCommand(model, track, orthoClip));
