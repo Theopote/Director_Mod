@@ -1,6 +1,9 @@
 package com.director.ui.actor.pose;
 
 import com.director.actor.rig.skeleton.*;
+import com.director.actor.animation.asset.AnimationAsset;
+import com.director.actor.animation.asset.AnimationLoopMode;
+import java.util.IdentityHashMap;
 import com.director.actor.runtime.*;
 import com.director.timeline.actor.ActorTimelineSource;
 import com.director.timeline.model.*;
@@ -16,6 +19,20 @@ abstract class RehearsalSession {
     private long epoch;
     private float position;
     boolean paused;
+    private record HeldPose(long revision,float time,RigPose pose) {}
+    private final IdentityHashMap<AnimationAsset,HeldPose> held=new IdentityHashMap<>();
+
+    final RigPose sampleMotion(AnimationAsset asset,float elapsed,float speed) {
+        if (!paused) return asset.sampleScaled(elapsed,speed,AnimationLoopMode.ONCE);
+        float time=asset.normalizeScaledTime(elapsed,speed,AnimationLoopMode.ONCE);
+        var entry=held.get(asset);
+        if (entry==null || entry.revision()!=asset.revision() || entry.time()!=time) {
+            entry=new HeldPose(asset.revision(),time,asset.sample(time,AnimationLoopMode.ONCE));
+            held.put(asset,entry);
+        }
+        // Runtime layers can mutate a pose. Only immutable bone transforms are shared.
+        return entry.pose().copy();
+    }
 
     RehearsalSession(TimelineModel model,LongSupplier clock) {
         ActorMotionDrop.requireEditable(model);
@@ -42,7 +59,9 @@ abstract class RehearsalSession {
     }
     void seek(float value,boolean pause) {
         if (!Float.isFinite(value)) return;
-        position=Math.clamp(value,0,duration());
+        float next=Math.clamp(value,0,duration());
+        if (!pause || position!=next) held.clear();
+        position=next;
         epoch=clock.getAsLong();
         paused=pause;
     }

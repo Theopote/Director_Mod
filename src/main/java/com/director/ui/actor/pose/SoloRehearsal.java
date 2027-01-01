@@ -2,7 +2,6 @@ package com.director.ui.actor.pose;
 
 import com.director.actor.ActorRegistryManager;
 import com.director.actor.animation.asset.AnimationAsset;
-import com.director.actor.animation.asset.AnimationLoopMode;
 import com.director.actor.rig.ActorRigCompatibility;
 import com.director.timeline.actor.ActorTimelineSource;
 import com.director.timeline.actor.ActorTrackOwnership;
@@ -71,7 +70,7 @@ public final class SoloRehearsal extends RehearsalSession {
         float cursor=seconds();
         float time=Math.min(plan.start()+cursor,plan.end());
         if (ActorTrackOwnership.resolveOwnerTrack(model.getTracks(),actor,time)!=track) return null;
-        var pose=motion.sampleScaled(cursor,plan.speed(),AnimationLoopMode.ONCE);
+        var pose=sampleMotion(motion,cursor,plan.speed());
         return new ActorRehearsalFrame(time,Map.of(track,new ActorRehearsalFrame.Layer(routes,looks,List.of(),new Draft(motion.rig(),pose))));
     }
 

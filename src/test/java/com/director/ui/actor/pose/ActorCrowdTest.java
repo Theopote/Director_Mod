@@ -383,7 +383,15 @@ class ActorCrowdTest {
             var frame=session.sample(model);
             assertNotNull(frame);
             assertEquals(1,trackReads);
-            for (var track:tracks) assertNotNull(frame.pose(track));
+            var repeated=session.sample(model);
+            for (var track:tracks) {
+                var first=frame.pose(track).authoredPose();
+                var second=repeated.pose(track).authoredPose();
+                int bone=first.authoredBones().nextSetBit(0);
+                assertTrue(bone>=0);
+                assertNotSame(first,second);
+                assertSame(first.localTransform(bone),second.localTransform(bone));
+            }
         }
     }
 

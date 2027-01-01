@@ -2,7 +2,6 @@ package com.director.ui.actor.pose;
 
 import com.director.actor.ActorRegistryManager;
 import com.director.actor.animation.asset.AnimationAsset;
-import com.director.actor.animation.asset.AnimationLoopMode;
 import com.director.actor.rig.ActorRigCompatibility;
 import com.director.actor.runtime.ActorRehearsalFrame;
 import com.director.actor.runtime.ActorRehearsalFrame.Layer;
@@ -42,9 +41,9 @@ final class EnsembleRehearsal extends RehearsalSession {
 
     private record Member(TimelineTrack track,UUID actor,long revision,float start,float end,
                           Layer layer,AnimationAsset motion,float speed) {
-        Layer at(float time) {
+        Layer at(RehearsalSession session,float time) {
             if (motion==null) return layer;
-            var pose=motion.sampleScaled(time-start,speed,AnimationLoopMode.ONCE);
+            var pose=session.sampleMotion(motion,time-start,speed);
             Draft draft=null;
             for (var clip:layer.excluded()) {
                 if (clip instanceof com.director.timeline.model.entity.EntityAnimationClip original) {
@@ -182,7 +181,7 @@ final class EnsembleRehearsal extends RehearsalSession {
                     if (owners.get(member.actor())!=track) return null;
                 } else if (ActorTrackOwnership.resolveOwnerTrack(model.getTracks(),member.actor(),time)!=track) return null;
             }
-            layers.put(track,member.at(time));
+            layers.put(track,member.at(this,time));
         }
         return new ActorRehearsalFrame(time,layers);
     }

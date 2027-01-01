@@ -1081,6 +1081,24 @@ class SoloStagingTest {
         }
     }
 
+    @Test void heldPoseIsIsolatedAndRefreshesOnEditSeekAndResume() {
+        var session=new SoloRehearsal(model,first.getActorTrackPayload().getActorId(),
+                motion,1,PLAYHEAD,null,false,()->0);
+        session.seek(.25f,true);
+        var pose=session.sample(model).pose(first).authoredPose();
+        var original=pose.localTransform("right_arm");
+        pose.setLocalTransform("right_arm",com.director.actor.rig.skeleton.BoneTransform.identity());
+        assertSame(original,session.sample(model).pose(first).authoredPose().localTransform("right_arm"));
+        motion.getOrCreateBoneTrack("right_arm").rotation().put(.25f,new org.joml.Quaternionf().rotationX(.7f),com.director.actor.animation.asset.InterpolationMode.LINEAR);
+        var edited=session.sample(model).pose(first).authoredPose().localTransform("right_arm");
+        assertNotSame(original,edited);
+        assertEquals(motion.sample(.25f).localTransform("right_arm").rotation(),edited.rotation());
+        session.seek(.5f,true);
+        assertNotSame(edited,session.sample(model).pose(first).authoredPose().localTransform("right_arm"));
+        session.seek(.25f,false);
+        assertNotSame(edited,session.sample(model).pose(first).authoredPose().localTransform("right_arm"));
+    }
+
     @Test void rehearsalTransportIsIndependentAndExcludedFromExport() {
         var clock=new java.util.concurrent.atomic.AtomicLong();
         var session=new SoloRehearsal(model,first.getActorTrackPayload().getActorId(),

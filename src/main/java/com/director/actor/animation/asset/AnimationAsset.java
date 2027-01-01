@@ -32,7 +32,12 @@ public final class AnimationAsset {
     /** Project overlay / persistence hooks (C.2.4): fires on name, purpose, duration, tracks. */
     public void addMetadataListener(Runnable listener) { metadataListeners.add(listener); }
     public void removeMetadataListener(Runnable listener) { metadataListeners.remove(listener); }
-    private void metadataChanged() { metadataListeners.forEach(Runnable::run); }
+    private transient long revision;
+    public long revision() { return revision; }
+    private void metadataChanged() {
+        revision++;
+        metadataListeners.forEach(Runnable::run);
+    }
 
     public AnimationAsset(String id, String name, RigDefinition rig, float duration, AnimationLoopMode loopMode) {
         if (id == null || id.isBlank()) throw new IllegalArgumentException("Animation asset id must not be blank");
