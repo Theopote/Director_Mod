@@ -274,5 +274,13 @@ class AtmosphereBeamAndParticleTest {
         assertEquals(2.5f, restored.getStartTime(), 1e-4f);
         assertEquals(6.0f, restored.getEndTime(), 1e-4f);
         assertEquals(cfg, restored.getConfig());
+
+        // SceneObjectPickController supports PARTICLE_EMITTER candidate selection
+        var emitterCandidate = com.director.ui.tools.SceneObjectPickController.PickCandidate.particleEmitter(restored, 12.0);
+        var voxelCandidate = com.director.ui.tools.SceneObjectPickController.PickCandidate.voxel(null, 12.1);
+        var winner = com.director.ui.tools.SceneObjectPickController.chooseWinner(List.of(voxelCandidate, emitterCandidate));
+        assertNotNull(winner);
+        assertEquals(com.director.ui.tools.SceneObjectPickController.PickKind.PARTICLE_EMITTER, winner.kind());
+        assertSame(restored, winner.particleEmitterClip());
     }
 }

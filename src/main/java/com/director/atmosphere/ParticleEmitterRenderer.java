@@ -66,16 +66,43 @@ public final class ParticleEmitterRenderer {
             }
         }
 
-        // 编辑模式下，为当前选中的粒子发生器绘制轻量世界定位标记（导出时自动隐藏）
+        // 编辑模式下绘制粒子发生器锚点标记（导出时自动隐藏）
         boolean editorMode = client.currentScreen instanceof DirectorScreen
                 && !VideoExportManager.getInstance().isExporting()
                 && !VideoRenderPipeline.getInstance().isExportWorldPass();
         if (editorMode) {
             Object selected = DirectorServices.get().uiSelection().getSelectionPayload();
+            boolean sceneSelectActive = com.director.ui.tools.ToolRegistry.SCENE_SELECT_TOOL_ID.equals(
+                    com.director.ui.tools.ToolRegistry.get().getActiveNonSelectionToolId());
+            if (sceneSelectActive) {
+                for (TimelineTrack track : model.getTracks()) {
+                    if (track == null || track.getType() != TrackType.PARTICLE) continue;
+                    if (solo && !track.isSolo()) continue;
+                    if (!track.isVisible() || track.isMuted()) continue;
+                    for (TimelineClip clip : track.getClips()) {
+                        if (clip instanceof ParticleEmitterClip emitter && emitter != selected) {
+                            renderUnselectedAnchor(context, emitter.getConfig(), cameraPos);
+                        }
+                    }
+                }
+            }
             if (selected instanceof ParticleEmitterClip selectedEmitter) {
                 renderSelectedMarker(context, selectedEmitter.getConfig(), cameraPos);
             }
         }
+    }
+
+    private static void renderUnselectedAnchor(WorldRenderContext context, ParticleEmitterConfig cfg, Vec3d cam) {
+        if (cfg == null) return;
+        VertexConsumer lines = context.consumers().getBuffer(RenderLayer.getLines());
+        Matrix4f m = context.matrices().peek().getPositionMatrix();
+        float cx = (float) (cfg.x() - cam.x);
+        float cy = (float) (cfg.y() - cam.y);
+        float cz = (float) (cfg.z() - cam.z);
+        float r = 0.35f;
+        line(lines, m, cx - r, cy, cz, cx + r, cy, cz, 0.95f, 0.65f, 0.25f, 0.55f);
+        line(lines, m, cx, cy - r, cz, cx, cy + r, cz, 0.95f, 0.65f, 0.25f, 0.55f);
+        line(lines, m, cx, cy, cz - r, cx, cy, cz + r, 0.95f, 0.65f, 0.25f, 0.55f);
     }
 
     private static void renderSelectedMarker(WorldRenderContext context, ParticleEmitterConfig cfg, Vec3d cam) {

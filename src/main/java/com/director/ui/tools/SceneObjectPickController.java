@@ -1,6 +1,8 @@
 package com.director.ui.tools;
 
+import com.director.atmosphere.ParticleEmitterClip;
 import com.director.client.gizmo.GizmoManager;
+import com.director.client.gizmo.ParticleEmitterGizmo;
 import com.director.client.gizmo.VoxelGizmo;
 import com.director.client.input.DirectorInputSystem;
 import com.director.client.renderer.CameraPathRenderer;
@@ -50,10 +52,11 @@ public final class SceneObjectPickController {
 
     public enum PickKind {
         LIGHT_OR_ANCHOR(0),
-        ACTOR_PATH(1),
-        CAMERA_PATH(2),
-        ACTOR_ENTITY(3),
-        VOXEL_GRAPHIC(4);
+        PARTICLE_EMITTER(1),
+        ACTOR_PATH(2),
+        CAMERA_PATH(3),
+        ACTOR_ENTITY(4),
+        VOXEL_GRAPHIC(5);
 
         private final int priority;
 
@@ -73,27 +76,33 @@ public final class SceneObjectPickController {
             int anchorIndex,
             UUID targetId,
             VoxelClip voxelClip,
-            CameraPathClip cameraPathClip
+            CameraPathClip cameraPathClip,
+            ParticleEmitterClip particleEmitterClip
     ) {
         public static PickCandidate light(PointLight light, int anchorIndex, double distanceSq) {
             return new PickCandidate(PickKind.LIGHT_OR_ANCHOR, distanceSq, light, anchorIndex,
-                    light != null ? light.id() : null, null, null);
+                    light != null ? light.id() : null, null, null, null);
+        }
+
+        public static PickCandidate particleEmitter(ParticleEmitterClip clip, double distanceSq) {
+            return new PickCandidate(PickKind.PARTICLE_EMITTER, distanceSq, null, -1,
+                    clip != null ? clip.getClipId() : null, null, null, clip);
         }
 
         public static PickCandidate actorPath(UUID pathId, double distanceSq) {
-            return new PickCandidate(PickKind.ACTOR_PATH, distanceSq, null, -1, pathId, null, null);
+            return new PickCandidate(PickKind.ACTOR_PATH, distanceSq, null, -1, pathId, null, null, null);
         }
 
         public static PickCandidate cameraPath(CameraPathClip clip, double distanceSq) {
-            return new PickCandidate(PickKind.CAMERA_PATH, distanceSq, null, -1, null, null, clip);
+            return new PickCandidate(PickKind.CAMERA_PATH, distanceSq, null, -1, null, null, clip, null);
         }
 
         public static PickCandidate actor(UUID actorId, double distanceSq) {
-            return new PickCandidate(PickKind.ACTOR_ENTITY, distanceSq, null, -1, actorId, null, null);
+            return new PickCandidate(PickKind.ACTOR_ENTITY, distanceSq, null, -1, actorId, null, null, null);
         }
 
         public static PickCandidate voxel(VoxelClip clip, double distanceSq) {
-            return new PickCandidate(PickKind.VOXEL_GRAPHIC, distanceSq, null, -1, null, clip, null);
+            return new PickCandidate(PickKind.VOXEL_GRAPHIC, distanceSq, null, -1, null, clip, null, null);
         }
     }
 
@@ -211,6 +220,11 @@ public final class SceneObjectPickController {
             candidates.add(PickCandidate.light(lightHit.light(), lightHit.anchorIndex(), lightHit.distanceSq()));
         }
 
+        PickCandidate emitterHit = pickVisibleParticleEmitter(model, ray.origin(), ray.direction());
+        if (emitterHit != null) {
+            candidates.add(emitterHit);
+        }
+
         var pathHit = ActorPathController.getInstance().pickLibraryPathForUniversalTool(ray.origin(), ray.direction());
         if (pathHit != null) {
             candidates.add(PickCandidate.actorPath(pathHit.pathId(), pathHit.distanceSq()));
@@ -237,6 +251,7 @@ public final class SceneObjectPickController {
             PointLightController.get().stop();
             PointLightEditor.clearMultiSelection();
             VoxelGizmo.stop();
+            ParticleEmitterGizmo.stop();
             com.director.ui.actor.gizmo.ActorGizmoController.getInstance().clearTarget();
             com.director.ui.actor.lookat.ActorLookAtGizmoController.getInstance().clearTarget();
             if (model != null) model.clearSelection();
@@ -249,18 +264,33 @@ public final class SceneObjectPickController {
         switch (winner.kind()) {
             case LIGHT_OR_ANCHOR -> {
                 VoxelGizmo.stop();
+                ParticleEmitterGizmo.stop();
                 com.director.ui.actor.gizmo.ActorGizmoController.getInstance().clearTarget();
                 com.director.ui.actor.lookat.ActorLookAtGizmoController.getInstance().clearTarget();
                 PointLightController.get().selectFromWorld(winner.light(), winner.anchorIndex());
             }
+            case PARTICLE_EMITTER -> {
+                PointLightController.get().stop();
+                VoxelGizmo.stop();
+                com.director.ui.actor.gizmo.ActorGizmoController.getInstance().clearTarget();
+                com.director.ui.actor.lookat.ActorLookAtGizmoController.getInstance().clearTarget();
+                if (model != null && winner.particleEmitterClip() != null) {
+                    model.selectItem(winner.particleEmitterClip(), false);
+                }
+                if (DirectorServices.isInitialized() && winner.particleEmitterClip() != null) {
+                    DirectorServices.get().uiSelection().setSelection(SelectionType.CLIP, winner.particleEmitterClip());
+                }
+            }
             case ACTOR_PATH -> {
                 PointLightController.get().stop();
                 VoxelGizmo.stop();
+                ParticleEmitterGizmo.stop();
                 ActorPathController.getInstance().openLibraryPathForUniversalTool(winner.targetId());
             }
             case CAMERA_PATH -> {
                 PointLightController.get().stop();
                 VoxelGizmo.stop();
+                ParticleEmitterGizmo.stop();
                 com.director.ui.actor.gizmo.ActorGizmoController.getInstance().clearTarget();
                 com.director.ui.actor.lookat.ActorLookAtGizmoController.getInstance().clearTarget();
                 if (model != null && winner.cameraPathClip() != null) {
@@ -273,10 +303,12 @@ public final class SceneObjectPickController {
             case ACTOR_ENTITY -> {
                 PointLightController.get().stop();
                 VoxelGizmo.stop();
+                ParticleEmitterGizmo.stop();
                 ActorSelectionHub.selectWholeActorInCurrentTool(winner.targetId());
             }
             case VOXEL_GRAPHIC -> {
                 PointLightController.get().stop();
+                ParticleEmitterGizmo.stop();
                 com.director.ui.actor.gizmo.ActorGizmoController.getInstance().clearTarget();
                 com.director.ui.actor.lookat.ActorLookAtGizmoController.getInstance().clearTarget();
                 if (model != null && winner.voxelClip() != null) {
@@ -287,6 +319,39 @@ public final class SceneObjectPickController {
                 }
             }
         }
+    }
+
+    static PickCandidate pickVisibleParticleEmitter(TimelineModel model, Vec3d origin, Vec3d dir) {
+        if (model == null || origin == null || dir == null) return null;
+        boolean hasSolo = model.getTracks().stream()
+                .anyMatch(t -> t != null && t.getType() == TrackType.PARTICLE
+                        && t.isVisible() && !t.isMuted() && t.isSolo());
+        Vec3d rayEnd = origin.add(dir.multiply(256.0));
+        ParticleEmitterClip bestClip = null;
+        double bestDistSq = Double.POSITIVE_INFINITY;
+        for (TimelineTrack track : model.getTracks()) {
+            if (track == null || track.getType() != TrackType.PARTICLE
+                    || !track.isVisible() || track.isMuted()
+                    || (hasSolo && !track.isSolo())) {
+                continue;
+            }
+            for (TimelineClip clip : track.getClips()) {
+                if (!(clip instanceof ParticleEmitterClip emitter)) continue;
+                var cfg = emitter.getConfig();
+                if (cfg == null) continue;
+                Box box = new Box(cfg.x() - 0.65, cfg.y() - 0.65, cfg.z() - 0.65,
+                        cfg.x() + 0.65, cfg.y() + 0.65, cfg.z() + 0.65);
+                var hit = box.raycast(origin, rayEnd);
+                if (hit.isPresent()) {
+                    double d = hit.get().squaredDistanceTo(origin);
+                    if (d < bestDistSq) {
+                        bestDistSq = d;
+                        bestClip = emitter;
+                    }
+                }
+            }
+        }
+        return bestClip != null ? PickCandidate.particleEmitter(bestClip, bestDistSq) : null;
     }
 
     static PickCandidate pickVisibleVoxelClip(TimelineModel model, Vec3d origin, Vec3d dir) {

@@ -160,6 +160,7 @@ public class GizmoRenderEvents {
         com.director.ui.lighting.PointLightController.get().cancelDrag();
         com.director.ui.camera.path.CameraPathEditController.getInstance().discardUncommittedGizmoEdit();
         VoxelGizmo.stop();
+        ParticleEmitterGizmo.stop();
         if (gm != null && gm.getController() != null) {
             if (gm.getController().getState() == GizmoState.DRAGGING) {
                 gm.getController().cancelDrag();

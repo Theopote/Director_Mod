@@ -304,8 +304,11 @@ public class DirectorScreen extends Screen {
             if (!com.director.export.video.VideoExportManager.getInstance().isExporting()
                     && !com.director.ui.actor.placement.ActorWorldDragPlacer.getInstance().isDragging()
                     && !wasPicking && !pointPicker.isPicking()) {
-                if (!com.director.ui.lighting.PointLightController.get().isActive())
-                    com.director.client.gizmo.VoxelGizmo.update();
+                if (!com.director.ui.lighting.PointLightController.get().isActive()) {
+                    if (!com.director.client.gizmo.VoxelGizmo.update()) {
+                        com.director.client.gizmo.ParticleEmitterGizmo.update();
+                    }
+                }
                 com.director.client.gizmo.GizmoRenderEvents.frameInteraction();
             }
             ImGuiCursorController.get().applyToImGui();
@@ -510,6 +513,7 @@ public class DirectorScreen extends Screen {
         com.director.ui.properties.adapters.VoxelAnimationPreview.clear();
         com.director.ui.properties.adapters.VoxelPlacementDialog.clearPreview();
         com.director.client.gizmo.VoxelGizmo.stop();
+        com.director.client.gizmo.ParticleEmitterGizmo.stop();
         persistWorkspaceBeforeShutdown();
     }
 
@@ -542,6 +546,7 @@ public class DirectorScreen extends Screen {
         com.director.ui.properties.adapters.VoxelAnimationPreview.clear();
         com.director.ui.properties.adapters.VoxelPlacementDialog.clearPreview();
         com.director.client.gizmo.VoxelGizmo.stop();
+        com.director.client.gizmo.ParticleEmitterGizmo.stop();
         com.director.ui.lighting.PointLightController.get().stop();
         com.director.ui.actor.placement.ActorWorldDragPlacer.getInstance().cancel();
         com.director.ui.actor.placement.ActorPlacementController.getInstance().cancelPlacement();
@@ -1087,6 +1092,7 @@ public class DirectorScreen extends Screen {
         }
 
         if (com.director.client.gizmo.VoxelGizmo.update()) return;
+        if (com.director.client.gizmo.ParticleEmitterGizmo.update()) return;
 
         // Camera path edit tool: world-space anchor picking and Gizmo movement.
         com.director.ui.camera.path.CameraPathEditController.getInstance().update();

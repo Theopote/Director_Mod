@@ -147,7 +147,8 @@ public abstract class MouseMixin {
                     exporting,
                     overUi,
                     button == GLFW.GLFW_MOUSE_BUTTON_LEFT,
-                    com.director.client.gizmo.VoxelGizmo.capturingMouse(),
+                    com.director.client.gizmo.VoxelGizmo.capturingMouse()
+                            || com.director.client.gizmo.ParticleEmitterGizmo.capturingMouse(),
                     PointLightController.get().isActive(),
                     ToolRegistry.get().hasNonSelectionActiveTool());
             director$routing.begin(button, owner);
