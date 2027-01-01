@@ -49,6 +49,7 @@ import java.util.UUID;
 public final class OrthoPathClipPropertyAdapter implements IPropertyAdapter<OrthoPathClip> {
 
     private static final DateTimeFormatter FILE_TS = DateTimeFormatter.ofPattern("yyyyMMdd_HHmmss");
+    private static Path lastBlueprintExportDir;
     private static final int[] EXPORT_SHORT_EDGES = { 1080, 1440, 2160 };
 
     private final ImInt modeIdx = new ImInt(0);
@@ -363,6 +364,8 @@ public final class OrthoPathClipPropertyAdapter implements IPropertyAdapter<Orth
                 if (mcCheck != null && mcCheck.world != null) {
                     if (camPos.y < mcCheck.world.getBottomY()) {
                         InlineNotice.draw(InlineNotice.Level.WARNING, tr("gui.director.camera.ortho.warn.below_world"));
+                    } else if (camPos.y > mcCheck.world.getTopYInclusive() + OrthoPathClip.HIGH_ALTITUDE_WARN_MARGIN) {
+                        InlineNotice.draw(InlineNotice.Level.WARNING, tr("gui.director.camera.ortho.warn.above_world"));
                     } else {
                         BlockPos camBlock = BlockPos.ofFloored(camPos.x, camPos.y, camPos.z);
                         if (mcCheck.world.isChunkLoaded(camBlock.getX() >> 4, camBlock.getZ() >> 4)
@@ -387,7 +390,10 @@ public final class OrthoPathClipPropertyAdapter implements IPropertyAdapter<Orth
                 float[] pos = { (float) center.x, (float) center.y, (float) center.z };
                 PropertyRow.field(tr("gui.director.camera.ortho.target_center"));
                 if (ImGui.dragFloat3("##orthoCenter", pos, 0.25f, -30_000_000f, 30_000_000f, "%.1f")) {
-                    applyLiveChange(clip, playhead, new Vec3d(pos[0], pos[1], pos[2]), live.yaw(), live.pitch(),
+                    double clampedY = (mcCheck != null && mcCheck.world != null)
+                            ? OrthoPathClip.clampTargetYForWorld(pos[1], mcCheck.world.getBottomY(), mcCheck.world.getTopYInclusive())
+                            : OrthoPathClip.clampTargetY(pos[1]);
+                    applyLiveChange(clip, playhead, new Vec3d(pos[0], clampedY, pos[2]), live.yaw(), live.pitch(),
                             live.orthoHalfHeight(), clip.isManualClippingPlanes(), live.nearPlane(), live.farPlane());
                     refreshPreview(model, playhead);
                     modified = true;
@@ -881,11 +887,50 @@ public final class OrthoPathClipPropertyAdapter implements IPropertyAdapter<Orth
         return safePreviewTimeForClip(clip, time);
     }
 
+    static String normalizePngOutputPath(String rawPath) {
+        if (rawPath == null) return null;
+        String trimmed = rawPath.trim();
+        if (trimmed.isEmpty()) return null;
+        return trimmed.toLowerCase(java.util.Locale.ROOT).endsWith(".png") ? trimmed : trimmed + ".png";
+    }
+
     private static void exportBlueprintPng(TimelineModel model, OrthoPathClip clip, int width, int height) {
+        if (VideoExportManager.getInstance().isExporting()) {
+            return;
+        }
         float time = model != null ? safePreviewTimeForClip(clip, model.getCurrentTime()) : clip.getStartTime();
-        Path exportDir = FabricLoader.getInstance().getGameDir().resolve("director").resolve("blueprints");
+        Path defaultDir = lastBlueprintExportDir != null
+                ? lastBlueprintExportDir
+                : FabricLoader.getInstance().getGameDir().resolve("director").resolve("blueprints");
+        try {
+            java.nio.file.Files.createDirectories(defaultDir);
+        } catch (Exception ignored) {
+        }
         String fileName = "blueprint_" + clip.getViewPreset().name().toLowerCase(java.util.Locale.ROOT)
                 + "_" + LocalDateTime.now().format(FILE_TS) + ".png";
+        Path defaultFile = defaultDir.resolve(fileName);
+
+        String chosenOutputPath;
+        try (var stack = org.lwjgl.system.MemoryStack.stackPush()) {
+            var filters = stack.mallocPointer(1);
+            filters.put(stack.UTF8("*.png")).flip();
+            String dialogResult = org.lwjgl.util.tinyfd.TinyFileDialogs.tinyfd_saveFileDialog(
+                    tr("gui.director.camera.ortho.export_png"),
+                    defaultFile.toAbsolutePath().toString(),
+                    filters,
+                    "PNG Image");
+            chosenOutputPath = normalizePngOutputPath(dialogResult);
+            if (chosenOutputPath == null) {
+                return;
+            }
+        } catch (Throwable t) {
+            chosenOutputPath = defaultFile.toAbsolutePath().toString();
+        }
+
+        Path finalOutput = Path.of(chosenOutputPath).toAbsolutePath();
+        if (finalOutput.getParent() != null) {
+            lastBlueprintExportDir = finalOutput.getParent();
+        }
 
         OrthoPathClip.SampledState state = clip.sampleState(time);
         VideoExportSettings settings = new VideoExportSettings();
@@ -895,7 +940,7 @@ public final class OrthoPathClipPropertyAdapter implements IPropertyAdapter<Orth
         settings.height = height;
         settings.stillTime = time;
         settings.cameraMode = VideoExportSettings.CAMERA_TRACK;
-        settings.outputPath = exportDir.resolve(fileName).toString();
+        settings.outputPath = finalOutput.toString();
         if (clip.getBlueprintConfig().isEnabled()) {
             settings.blueprintOverlayLayout = BlueprintOverlayLayout.compute(
                     settings.width, settings.height,
@@ -907,11 +952,12 @@ public final class OrthoPathClipPropertyAdapter implements IPropertyAdapter<Orth
                     tr(clip.getViewPreset().i18nKey())
             );
         }
+        final String displayPath = finalOutput.toString();
         VideoExportManager.getInstance().start(settings, new VideoExportManager.ProgressListener() {
             @Override public void onProgress(float progress01, String message) {}
             @Override public void onCompleted(boolean success, String errorMessage) {
                 com.director.core.container.ContainerStatusFeedback.show(success
-                        ? tr("gui.director.camera.ortho.export_success") + ": " + fileName
+                        ? tr("gui.director.camera.ortho.export_success") + ": " + displayPath
                         : tr("gui.director.camera.ortho.export_failed") + ": " + (errorMessage != null ? errorMessage : ""));
             }
         });

@@ -5,6 +5,7 @@ import com.director.timeline.model.camera.path.CameraPathClip;
 import com.director.timeline.model.camera.path.OrbitPathClip;
 import com.director.timeline.model.camera.path.DollyPathClip;
 import com.director.timeline.model.camera.path.CranePathClip;
+import com.director.timeline.model.camera.path.OrthoPathClip;
 import com.director.timeline.model.TimelineTrack;
 import com.director.ui.camera.path.CameraPathEditController;
 import com.director.timeline.playback.camera.CameraSample;
@@ -1046,6 +1047,11 @@ public final class CameraPathRenderer {
      * ⭐ 检查是否有围绕轨迹需要渲染
      */
     private boolean hasProceduralPathsToRender(TimelineTrack overlayTrack) {
+        return hasRenderableProceduralPath(overlayTrack);
+    }
+
+    /** 检查轨道上是否存在任意可渲染的路径片段（含 OrthoPathClip）。 */
+    public static boolean hasRenderableProceduralPath(TimelineTrack overlayTrack) {
         if (overlayTrack == null || !overlayTrack.hasCameraPathClips()) {
             return false;
         }
@@ -1056,12 +1062,74 @@ public final class CameraPathRenderer {
                 continue;
             }
             if (clip instanceof OrbitPathClip || clip instanceof DollyPathClip || clip instanceof CranePathClip
+                    || clip instanceof OrthoPathClip
                     || clip instanceof com.director.timeline.model.camera.path.FollowPathClip
                     || clip instanceof com.director.timeline.model.camera.path.RecordedPathClip) {
                 return true;
             }
         }
         return false;
+    }
+
+    /** 正交相机片段轨迹采样结果（纯数学，供世界渲染与单元测试复用）。 */
+    public record OrthoPathPreview(
+            List<Vec3d> cameraPoints,
+            List<Vec3d> targetPoints,
+            List<Vec3d> keyframeCameraPoints,
+            List<Vec3d> keyframeTargetPoints,
+            Vec3d anchorCameraPos,
+            Vec3d anchorTargetPos) {}
+
+    /** 采样 OrthoPathClip 的相机轨迹、目标中心轨迹与关键帧位置。 */
+    public static OrthoPathPreview sampleOrthoPath(OrthoPathClip clip) {
+        if (clip == null) {
+            return new OrthoPathPreview(List.of(), List.of(), List.of(), List.of(), Vec3d.ZERO, Vec3d.ZERO);
+        }
+        OrthoPathClip.SampledState startState = clip.sampleState(clip.getStartTime());
+        Vec3d anchorCam = startState.cameraPosition();
+        Vec3d anchorTarget = startState.targetCenter();
+
+        List<OrthoPathClip.OrthoKeyframe> kfs = clip.getKeyframes();
+        if (kfs.size() < 2) {
+            List<Vec3d> kfCams = new java.util.ArrayList<>(kfs.size());
+            List<Vec3d> kfTargets = new java.util.ArrayList<>(kfs.size());
+            for (OrthoPathClip.OrthoKeyframe kf : kfs) {
+                OrthoPathClip.SampledState s = clip.sampleState(kf.getTime());
+                kfCams.add(s.cameraPosition());
+                kfTargets.add(s.targetCenter());
+            }
+            return new OrthoPathPreview(
+                    List.of(anchorCam), List.of(anchorTarget),
+                    List.copyOf(kfCams), List.copyOf(kfTargets),
+                    anchorCam, anchorTarget);
+        }
+
+        float start = clip.getStartTime();
+        float duration = Math.max(0.001f, clip.getDuration());
+        int steps = Math.clamp(Math.round(duration * 12f), 16, 128);
+        List<Vec3d> camPoints = new java.util.ArrayList<>(steps + 1);
+        List<Vec3d> targetPoints = new java.util.ArrayList<>(steps + 1);
+        for (int i = 0; i <= steps; i++) {
+            float t = start + duration * (i / (float) steps);
+            OrthoPathClip.SampledState s = clip.sampleState(t);
+            if (camPoints.isEmpty() || camPoints.get(camPoints.size() - 1).squaredDistanceTo(s.cameraPosition()) > 1e-8) {
+                camPoints.add(s.cameraPosition());
+            }
+            if (targetPoints.isEmpty() || targetPoints.get(targetPoints.size() - 1).squaredDistanceTo(s.targetCenter()) > 1e-8) {
+                targetPoints.add(s.targetCenter());
+            }
+        }
+        List<Vec3d> kfCams = new java.util.ArrayList<>(kfs.size());
+        List<Vec3d> kfTargets = new java.util.ArrayList<>(kfs.size());
+        for (OrthoPathClip.OrthoKeyframe kf : kfs) {
+            OrthoPathClip.SampledState s = clip.sampleState(kf.getTime());
+            kfCams.add(s.cameraPosition());
+            kfTargets.add(s.targetCenter());
+        }
+        return new OrthoPathPreview(
+                List.copyOf(camPoints), List.copyOf(targetPoints),
+                List.copyOf(kfCams), List.copyOf(kfTargets),
+                anchorCam, anchorTarget);
     }
 
     private final Vec3d[] followPreview = new Vec3d[33];
@@ -1149,12 +1217,59 @@ public final class CameraPathRenderer {
             } else if (clip instanceof CranePathClip craneClip) {
                 craneCount++;
                 renderCranePath(consumers, matrix, cameraPos, craneClip);
+            } else if (clip instanceof OrthoPathClip orthoClip) {
+                renderOrthoPath(consumers, matrix, cameraPos, orthoClip);
             }
         }
         
         if (LOGGER.isDebugEnabled() && (orbitCount > 0 || dollyCount > 0 || craneCount > 0)) {
             LOGGER.debug("[CameraPathRenderer] 已渲染 {} 个围绕轨迹, {} 个推拉轨迹, {} 个升降轨迹", 
                     orbitCount, dollyCount, craneCount);
+        }
+    }
+
+    /**
+     * 渲染单个 OrthoPathClip 的正交相机运动轨迹、目标中心轨迹、视线与关键帧点。
+     */
+    private void renderOrthoPath(VertexConsumerProvider consumers, Matrix4f matrix, Vec3d cameraPos, OrthoPathClip clip) {
+        OrthoPathPreview preview = sampleOrthoPath(clip);
+        VertexConsumer consumer = consumers.getBuffer(RenderLayers.getGizmoLinesVisible());
+
+        // 1. 相机运动轨迹（青蓝色）+ 起止点十字标记
+        List<Vec3d> camPoints = preview.cameraPoints();
+        if (camPoints.size() >= 2) {
+            for (int i = 0; i < camPoints.size() - 1; i++) {
+                drawWorldLine(consumer, matrix, cameraPos, camPoints.get(i), camPoints.get(i + 1),
+                        0.24f, 0.82f, 1.0f, 0.90f);
+            }
+            renderHandleCross(consumer, matrix, cameraPos, camPoints.get(0), 0.30, 0.25f, 1.0f, 0.45f, 0.95f);
+            renderHandleCross(consumer, matrix, cameraPos, camPoints.get(camPoints.size() - 1), 0.30, 1.0f, 0.42f, 0.20f, 0.95f);
+        } else {
+            renderHandleCross(consumer, matrix, cameraPos, preview.anchorCameraPos(), 0.30, 0.24f, 0.82f, 1.0f, 0.95f);
+        }
+
+        // 2. 观察目标中心轨迹（琥珀橙）或静态目标中心十字
+        List<Vec3d> targetPoints = preview.targetPoints();
+        if (targetPoints.size() >= 2) {
+            for (int i = 0; i < targetPoints.size() - 1; i++) {
+                drawWorldLine(consumer, matrix, cameraPos, targetPoints.get(i), targetPoints.get(i + 1),
+                        1.0f, 0.72f, 0.25f, 0.80f);
+            }
+            renderHandleCross(consumer, matrix, cameraPos, targetPoints.get(0), 0.36, 1.0f, 0.78f, 0.25f, 0.92f);
+            renderHandleCross(consumer, matrix, cameraPos, targetPoints.get(targetPoints.size() - 1), 0.36, 1.0f, 0.55f, 0.20f, 0.92f);
+        } else {
+            renderHandleCross(consumer, matrix, cameraPos, preview.anchorTargetPos(), 0.42, 1.0f, 0.75f, 0.25f, 0.95f);
+        }
+
+        // 3. 起点视线（相机 → 目标中心，淡青色）
+        if (preview.anchorCameraPos().squaredDistanceTo(preview.anchorTargetPos()) > 1e-4) {
+            drawWorldLine(consumer, matrix, cameraPos, preview.anchorCameraPos(), preview.anchorTargetPos(),
+                    0.55f, 0.90f, 1.0f, 0.55f);
+        }
+
+        // 4. 正交关键帧位置点（亮金色十字）
+        for (Vec3d kfCam : preview.keyframeCameraPoints()) {
+            renderHandleCross(consumer, matrix, cameraPos, kfCam, 0.26, 1.0f, 0.90f, 0.30f, 0.95f);
         }
     }
 

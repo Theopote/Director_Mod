@@ -36,6 +36,34 @@ public class OrthoPathClip extends CameraPathClip {
     public static final float MAX_NEAR_PLANE = 2048.0f;
     public static final float MIN_FAR_PLANE = 1.0f;
     public static final float MAX_FAR_PLANE = 16384.0f;
+    /** 观察目标中心 Y 的模型级兜底安全范围（无世界上下文时生效；有世界时优先按世界高度边界裁剪）。 */
+    public static final double MIN_TARGET_Y = -512.0;
+    public static final double MAX_TARGET_Y = 1024.0;
+    /** 相机高度超过世界顶部该余量（格）时在属性面板发出超高提示。 */
+    public static final double HIGH_ALTITUDE_WARN_MARGIN = 512.0;
+
+    public static double clampTargetY(double y) {
+        if (!Double.isFinite(y)) return 64.0;
+        return Math.clamp(y, MIN_TARGET_Y, MAX_TARGET_Y);
+    }
+
+    public static double clampTargetYForWorld(double y, int worldBottomY, int worldTopY) {
+        if (!Double.isFinite(y)) return Math.clamp(64.0, worldBottomY, worldTopY);
+        double minY = Math.max(MIN_TARGET_Y, worldBottomY - 64.0);
+        double maxY = Math.min(MAX_TARGET_Y, worldTopY + 256.0);
+        if (minY > maxY) {
+            return clampTargetY(y);
+        }
+        return Math.clamp(y, minY, maxY);
+    }
+
+    public static Vec3d sanitizeTargetCenter(Vec3d center) {
+        if (center == null) return Vec3d.ZERO;
+        double x = Double.isFinite(center.x) ? Math.clamp(center.x, -30_000_000.0, 30_000_000.0) : 0.0;
+        double y = clampTargetY(center.y);
+        double z = Double.isFinite(center.z) ? Math.clamp(center.z, -30_000_000.0, 30_000_000.0) : 0.0;
+        return new Vec3d(x, y, z);
+    }
 
     /** 正交相机动画关键帧（绝对时间线秒数，支持时间线点击选中与拖动）。 */
     public static final class OrthoKeyframe implements TimelineSelectable {
@@ -62,7 +90,7 @@ public class OrthoPathClip extends CameraPathClip {
                              float nearPlane, float farPlane, TimelineInterpolation interpolation) {
             this.id = id != null ? id : UUID.randomUUID();
             this.time = Float.isFinite(time) ? Math.max(0.0f, time) : 0.0f;
-            this.targetCenter = targetCenter != null ? targetCenter : Vec3d.ZERO;
+            this.targetCenter = sanitizeTargetCenter(targetCenter);
             this.yaw = Float.isFinite(yaw) ? yaw : 0.0f;
             this.pitch = Float.isFinite(pitch) ? Math.clamp(pitch, -89.9f, 89.9f) : 0.0f;
             this.orthoHalfHeight = clampHalfHeight(orthoHalfHeight);
@@ -100,7 +128,7 @@ public class OrthoPathClip extends CameraPathClip {
         public float getTime() { return time; }
         public void setTime(float time) { if (Float.isFinite(time)) this.time = Math.max(0.0f, time); }
         public Vec3d getTargetCenter() { return targetCenter; }
-        public void setTargetCenter(Vec3d targetCenter) { this.targetCenter = targetCenter != null ? targetCenter : Vec3d.ZERO; }
+        public void setTargetCenter(Vec3d targetCenter) { this.targetCenter = sanitizeTargetCenter(targetCenter); }
         public float getYaw() { return yaw; }
         public void setYaw(float yaw) { if (Float.isFinite(yaw)) this.yaw = yaw; }
         public float getPitch() { return pitch; }
@@ -605,7 +633,7 @@ public class OrthoPathClip extends CameraPathClip {
     }
 
     public void setTargetCenter(Vec3d targetCenter) {
-        this.targetCenter = targetCenter != null ? targetCenter : Vec3d.ZERO;
+        this.targetCenter = sanitizeTargetCenter(targetCenter);
     }
 
     public float getYaw() { return yaw; }

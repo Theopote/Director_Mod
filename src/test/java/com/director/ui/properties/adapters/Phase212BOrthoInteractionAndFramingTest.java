@@ -187,6 +187,55 @@ class Phase212BOrthoInteractionAndFramingTest {
     }
 
     @Test
+    void orthoPathClipIsRenderableAndSamplesCameraAndTargetTrajectories() {
+        TimelineTrack track = new TimelineTrack("OrthoOnly", TrackType.CAMERA);
+        assertFalse(CameraPathRenderer.hasRenderableProceduralPath(track));
+
+        var orthoClip = new com.director.timeline.model.camera.path.OrthoPathClip("Ortho", 0f, 8f);
+        orthoClip.setTargetCenter(new Vec3d(10, 64, 20));
+        track.addCameraPathClip(orthoClip);
+        assertTrue(CameraPathRenderer.hasRenderableProceduralPath(track),
+                "Track with enabled OrthoPathClip must pass procedural path visibility check");
+
+        var staticPreview = CameraPathRenderer.sampleOrthoPath(orthoClip);
+        assertEquals(1, staticPreview.cameraPoints().size());
+        assertEquals(1, staticPreview.targetPoints().size());
+        assertTrue(staticPreview.anchorCameraPos().distanceTo(staticPreview.anchorTargetPos()) > 1.0);
+
+        orthoClip.upsertKeyframeFromState(1.0f, new Vec3d(10, 64, 20), 45f, 35.264f, 16f, false, 0.1f, 1000f);
+        orthoClip.upsertKeyframeFromState(7.0f, new Vec3d(40, 74, 50), 135f, 45f, 32f, false, 0.1f, 1000f);
+        var animPreview = CameraPathRenderer.sampleOrthoPath(orthoClip);
+        assertTrue(animPreview.cameraPoints().size() >= 16, "Animated OrthoPathClip must sample smooth camera path");
+        assertTrue(animPreview.targetPoints().size() >= 16, "Animated OrthoPathClip must sample target center path");
+        assertEquals(2, animPreview.keyframeCameraPoints().size());
+        assertEquals(2, animPreview.keyframeTargetPoints().size());
+
+        orthoClip.setEnabled(false);
+        assertFalse(CameraPathRenderer.hasRenderableProceduralPath(track),
+                "Disabled OrthoPathClip must not trigger trajectory overlay");
+
+        String fmt = OrthoPathClipPropertyAdapter.blocksFormat("%.1f");
+        assertTrue(fmt.startsWith("%.1f "), "ImGui format must keep numeric printf specifier");
+        assertFalse(fmt.contains("%s"), "ImGui dragFloat format must never contain %s");
+
+        // Target center Y clamping (model fallback + world-scoped bounds)
+        orthoClip.setTargetCenter(new Vec3d(10, 50_000, 20));
+        assertEquals(com.director.timeline.model.camera.path.OrthoPathClip.MAX_TARGET_Y,
+                orthoClip.getTargetCenter().y, 1e-6);
+        orthoClip.setTargetCenter(new Vec3d(10, -50_000, 20));
+        assertEquals(com.director.timeline.model.camera.path.OrthoPathClip.MIN_TARGET_Y,
+                orthoClip.getTargetCenter().y, 1e-6);
+        assertEquals(576.0, com.director.timeline.model.camera.path.OrthoPathClip.clampTargetYForWorld(900.0, -64, 320), 1e-6);
+        assertEquals(-128.0, com.director.timeline.model.camera.path.OrthoPathClip.clampTargetYForWorld(-300.0, -64, 320), 1e-6);
+
+        // PNG save dialog path normalization
+        assertNull(OrthoPathClipPropertyAdapter.normalizePngOutputPath(null));
+        assertNull(OrthoPathClipPropertyAdapter.normalizePngOutputPath("   "));
+        assertEquals("C:/out/plan.png", OrthoPathClipPropertyAdapter.normalizePngOutputPath(" C:/out/plan "));
+        assertEquals("C:/out/plan.PNG", OrthoPathClipPropertyAdapter.normalizePngOutputPath("C:/out/plan.PNG"));
+    }
+
+    @Test
     void phase212BI18nKeysArePresentAndSymmetric() throws Exception {
         JsonObject en = JsonParser.parseString(
                 Files.readString(Path.of("src/main/resources/assets/director/lang/en_us.json"), StandardCharsets.UTF_8))
@@ -203,7 +252,9 @@ class Phase212BOrthoInteractionAndFramingTest {
                 "gui.director.camera.ortho.vertical_height",
                 "gui.director.camera.ortho.world_extent",
                 "gui.director.camera.ortho.preset.top_45",
-                "gui.director.camera.ortho.fit_object")) {
+                "gui.director.camera.ortho.fit_object",
+                "gui.director.camera.ortho.unit.blocks",
+                "gui.director.camera.ortho.warn.above_world")) {
             assertTrue(en.has(key) && !en.get(key).getAsString().isBlank(), "Missing EN key: " + key);
             assertTrue(zh.has(key) && !zh.get(key).getAsString().isBlank(), "Missing ZH key: " + key);
         }
