@@ -232,7 +232,7 @@ public class BlockAnimationRenderer {
      * (including prefix-kept + suffix-skipped {@code [KEEP, ..., SKIP, ...]}) while
      * evaluating each entry's predicate at most once and preserving input order.</p>
      */
-    static Collection<BlockVisualStateManager.RenderEntry> filterActiveEntries(
+    public static Collection<BlockVisualStateManager.RenderEntry> filterActiveEntries(
             Collection<BlockVisualStateManager.RenderEntry> entries,
             RenderPassFilter filter,
             java.util.function.Predicate<BlockVisualStateManager.RenderEntry> completedBridgeCheck) {

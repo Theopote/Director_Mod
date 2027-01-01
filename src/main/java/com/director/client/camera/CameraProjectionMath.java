@@ -159,6 +159,25 @@ public final class CameraProjectionMath {
         return new PickRay(safeCamPos.add(nearOffsetWorld), worldDir);
     }
 
+    /**
+     * Recover positive camera-space linear depth {@code d in [near, far]} from a standard OpenGL
+     * normalized depth buffer sample {@code depth01 in [0, 1]} ({@code NDC z in [-1, 1]}).
+     *
+     * <p>In true orthographic projection depth is linear: {@code d = n + z * (f - n)}.
+     * In perspective projection depth is hyperbolic: {@code d = (n * f) / (f - z * (f - n))}.</p>
+     */
+    public static float linearizeDepth(float depth01, float nearPlane, float farPlane, boolean orthographic) {
+        float safeNear = sanitizeNearPlane(nearPlane);
+        float safeFar = sanitizeFarPlane(farPlane, safeNear);
+        float z = Float.isFinite(depth01) ? Math.clamp(depth01, 0.0f, 1.0f) : 1.0f;
+        float range = safeFar - safeNear;
+        if (orthographic) {
+            return safeNear + z * range;
+        }
+        float denom = Math.max(safeFar - z * range, 1e-5f);
+        return (safeNear * safeFar) / denom;
+    }
+
     /** Check whether a screen/framebuffer point lies inside the active viewport rectangle (excluding letterbox bars). */
     public static boolean isInsideActiveViewport(double x, double y, float innerX, float innerY, float innerW, float innerH) {
         return x >= innerX && x <= (innerX + innerW) && y >= innerY && y <= (innerY + innerH);
