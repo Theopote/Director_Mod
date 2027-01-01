@@ -699,7 +699,7 @@ public final class ActorAnimationAssetPanel {
     private static long ownerProjectRevision = Long.MIN_VALUE;
     private static UUID ownerActor;
     private static final java.util.Map<UUID, FilterState> actorFilterStates = new java.util.HashMap<>();
-    private static final ActorAnimationCatalog.Cache catalogCache=new ActorAnimationCatalog.Cache();
+    private static ActorAnimationCatalog.Cache catalogCache=new ActorAnimationCatalog.Cache();
     private static String pendingConfirmTitle;
     private static int pendingConfirmRefs;
     private static Runnable pendingConfirmAction;
@@ -730,6 +730,51 @@ public final class ActorAnimationAssetPanel {
         openSavePackModal = false;
         savePackError = "";
         pendingPack = null;
+        pendingToggle=null;
+        pendingDraft=null;
+        draftOrigin=null;
+        actionPublishing=new PackPublishing();
+        staging.cancelRouting();
+        ensemble.cancelRouting();
+        SoloRehearsal.stop();
+    }
+
+    private static void resetProjectControls() {
+        performanceChoice=ActorPerformance.GREETING;
+        magnitude[0]=tempo[0]=1;
+        seed[0]=0;
+        cycles[0]=1;
+        mirror.set(false);
+        fadeIn[0]=fadeOut[0]=.2f;
+        duetScene.set(0);
+        duetSwap.set(false);
+        duetGaze.set(true);
+        duetSpeed[0]=1;
+        duetPause[0]=.2f;
+        crowdScene.set(0);
+        crowdSeed[0]=42;
+        crowdCycles[0]=1;
+        crowdMix.set(true);
+        crowdDelay[0]=.8f;
+        crowdSpread[0]=.2f;
+        crowdSpeed[0]=1;
+        crowdStrength[0]=.75f;
+        packNameDraft.set("");
+        packAuthorDraft.set("");
+        packDescDraft.set("");
+        packTagsDraft.set("");
+        packCategoryIdx.set(0);
+        packQuery.set("");
+        pendingQuery.set("");
+        packScope.set(0);
+        conflictChoice.set(0);
+        soundId.set("");
+        soundTime.set(0f);
+        soundPitch.set(1f);
+        soundVolume.set(.8f);
+        catalogCache=new ActorAnimationCatalog.Cache();
+        CrowdStagePanel.resetProject();
+        CrowdFormationPanel.load(null);
     }
 
     private static String confirmModalTitle() {
@@ -987,16 +1032,12 @@ public final class ActorAnimationAssetPanel {
             soloCards.clear();
             duetCards.clear();
             crowdCards.clear();
-            CrowdStagePanel.clearCards();
-            CrowdStagePanel.reset();
-            CrowdFormationPanel.reset();
+            resetProjectControls();
             PerformancePackPanel.clear();
             TemplateBrowser.clear();
             needsCastTarget=crowdCamera=false;
-            pendingDraft=null;
-            draftOrigin=sourcePack=null;
+            sourcePack=null;
             publishing=new PackPublishing();
-            actionPublishing=new PackPublishing();
             duetSection=crowdSection=0;
             editingCrowd=crowdTarget=crowdGroup=partnerTrack=editingDuet=editingLead=null;
             thumbnails.clear();
@@ -1004,12 +1045,7 @@ public final class ActorAnimationAssetPanel {
             shelfView.set(0);
             categoryView.set(0);
             rateOwner=null;
-            pendingToggle=null;
             ownerActor = actorId;
-            sequence.cancelPick();
-            cachedSolo=null;
-            cachedCode=null;
-            staging.clear();
             ActorAnimationTryOnSession.getInstance().onContextChanged(model, actorId);
             actorFilterStates.clear();
             selected = null;

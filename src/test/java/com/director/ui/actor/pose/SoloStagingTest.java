@@ -69,6 +69,34 @@ class SoloStagingTest {
         assertTrue(track.addClip(new EntityTimelineClip(clip,0)));
     }
 
+    @Test void failedBatchUndoAndRedoLeaveAllAssetsAndHistoryIntact(@org.junit.jupiter.api.io.TempDir java.nio.file.Path root) throws Exception {
+        var firstMotion=ActorPerformance.GREETING.bake("demo:first","First",ArticulatedPlayerRig.DEFINITION,1,1);
+        var lastMotion=ActorPerformance.GREETING.bake("demo:last","Last",ArticulatedPlayerRig.DEFINITION,1,1);
+        var file=root.resolve("batch.dirpack");
+        AnimationPackIO.exportPack(file,"demo:test","Batch","Director","1","","",List.of(),List.of(firstMotion,lastMotion));
+        ActorAnimationAssetEditing.importPack(model,library,file);
+        var originals=library.all();
+        var clip=new EntityAnimationClip("External",0,1);
+        clip.setAnimationId(firstMotion.id());
+        clip.setMuted(true);
+        first.getActorTrackPayload().addClip(clip);
+        long revision=library.revision();
+        assertThrows(IllegalArgumentException.class,history::undo);
+        assertEquals(originals,library.all());
+        assertEquals(revision,library.revision());
+        clip.setAnimationId("other");
+        assertTrue(history.undo());
+        assertTrue(library.all().isEmpty());
+        library.register(lastMotion);
+        revision=library.revision();
+        assertThrows(IllegalArgumentException.class,history::redo);
+        assertEquals(List.of(lastMotion),library.all());
+        assertEquals(revision,library.revision());
+        library.remove(lastMotion.id());
+        assertTrue(history.redo());
+        assertEquals(originals,library.all());
+    }
+
     @Test void reviewedImportUndoOnlyRemovesNewMotions(@org.junit.jupiter.api.io.TempDir java.nio.file.Path root) throws Exception {
         var original=ActorPerformance.GREETING.bake("demo:hello","Original",ArticulatedPlayerRig.DEFINITION,1,1);
         var extra=ActorPerformance.GREETING.bake("demo:extra","Extra",ArticulatedPlayerRig.DEFINITION,1,1);

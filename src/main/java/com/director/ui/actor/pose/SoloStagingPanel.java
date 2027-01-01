@@ -20,7 +20,11 @@ final class SoloStagingPanel {
     private String error;
     private SequenceTerrain.Blocked blocked;
     private SoloStaging.Plan blockedPlan;
-    void cancelRouting() { detour.reset(); }
+    void cancelRouting() {
+        detour.reset();
+        blocked=null;
+        blockedPlan=null;
+    }
     private final SoloDetour detour=new SoloDetour();
 
     boolean routeControls(TimelineModel model,UUID actor,com.director.actor.animation.ActorPerformance.Recipe recipe,
@@ -33,7 +37,7 @@ final class SoloStagingPanel {
     private final imgui.type.ImBoolean showRoutes=new imgui.type.ImBoolean(true);
 
     void clear() {
-        detour.reset();
+        cancelRouting();
         timing.set(0);
         target=null;
         camera=false;
@@ -81,6 +85,7 @@ final class SoloStagingPanel {
         if (recipe.hasMoves()) ImGui.checkbox(text("solo_show_routes"),showRoutes);
         error=null;
         blocked=null;
+        blockedPlan=null;
         float resolvedSpeed=speed;
         try {
             if (target!=null && choice.get()>=actors.size()+2) throw new IllegalArgumentException(text("solo_missing"));

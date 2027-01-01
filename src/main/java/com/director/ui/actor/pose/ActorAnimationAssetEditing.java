@@ -269,14 +269,16 @@ public final class ActorAnimationAssetEditing {
         if (!imported.isEmpty()) {
             TimelineCommandBridge.execute(new StateChangeCommand(model, "Import animation pack",
                     () -> {
-                        for (int i = imported.size() - 1; i >= 0; i--) {
-                            removeOwned(model, library, imported.get(i));
-                        }
+                        // Validate the whole batch before touching the library or its revision.
+                        for (var asset:imported) requireRemovable(model,library,asset);
+                        for (int i=imported.size()-1;i>=0;i--) library.remove(imported.get(i).id());
                     },
                     () -> {
-                        for (AnimationAsset asset : imported) {
-                            insertUnique(library, asset);
+                        for (var asset:imported) {
+                            if (library.contains(asset.id()))
+                                throw new IllegalArgumentException("资产 ID 已存在：" + asset.id());
                         }
+                        for (var asset:imported) insertUnique(library,asset);
                     }));
         }
         return report;
@@ -477,9 +479,13 @@ public final class ActorAnimationAssetEditing {
         if (library.find(asset.id()).orElse(null) != asset) throw new IllegalArgumentException("动画资产已被替换或删除");
     }
 
-    static void removeOwned(TimelineModel model, AnimationAssetLibrary library, AnimationAsset asset) {
+    private static void requireRemovable(TimelineModel model, AnimationAssetLibrary library, AnimationAsset asset) {
         requireIdentity(library, asset);
         if (referenceCount(model, asset.id()) > 0) throw new IllegalArgumentException("动画仍被时间线引用，请先清除片段中的引用");
+    }
+
+    static void removeOwned(TimelineModel model, AnimationAssetLibrary library, AnimationAsset asset) {
+        requireRemovable(model,library,asset);
         library.remove(asset.id());
     }
 }

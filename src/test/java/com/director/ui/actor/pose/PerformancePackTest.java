@@ -75,6 +75,13 @@ class PerformancePackTest {
         } finally { PerformancePackPanel.clear(); }
     }
 
+    @Test void projectSwitchClearsLoadedCrowdScene() {
+        CrowdStagePanel.load(scene);
+        assertTrue(CrowdStagePanel.includesActions());
+        CrowdStagePanel.resetProject();
+        assertFalse(CrowdStagePanel.includesActions());
+    }
+
     @Test void malformedDraftAndInvalidVersionsAreRejected() throws Exception {
         var file=root.resolve("broken.dirdraft");
         Files.writeString(file,"{}");

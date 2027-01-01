@@ -14,7 +14,23 @@ import java.util.*;
 
 final class CrowdStagePanel {
     private static final PerformanceCards cards=new PerformanceCards();
-    static void clearCards() { cards.clear(); }
+    static void resetProject() {
+        cards.clear();
+        shape.set(0);
+        useActor.set(false);
+        count[0]=8;
+        seed[0]=actionSeed[0]=42;
+        spacing[0]=2;
+        clearance[0]=distance[0]=3;
+        duration[0]=20;
+        entrance[0]=exit[0]=stagger[0]=0;
+        avoidance.set(true);
+        theme.set(0);
+        gaze.set(0);
+        repeats[0]=2;
+        speed[0]=delay[0]=1;
+        loadWardrobe(CrowdWardrobe.DEFAULT);
+    }
     private static final ImInt shape=new ImInt();
     private static final ImBoolean useActor=new ImBoolean(false);
     private static final int[] count={8},seed={42};
