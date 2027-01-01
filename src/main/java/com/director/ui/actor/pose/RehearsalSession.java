@@ -99,11 +99,25 @@ abstract class RehearsalSession {
         return position+Math.max(0L,clock.getAsLong()-epoch)*1e-9;
     }
 
-    final void schedule(TimelineTrack track,AnimationAsset motion,float offset,float speed) {
+    private final java.util.Map<TimelineTrack,com.director.actor.prop.ActorPropTimelineSampler.Preview> props=
+            new IdentityHashMap<>();
+
+    final void excludeReplacedProps(TimelineTrack track,ActorRehearsalFrame.Layer layer) {
+        if (!layer.excluded().isEmpty())
+            props.computeIfAbsent(track,key->new com.director.actor.prop.ActorPropTimelineSampler.Preview())
+                    .exclude(layer.excluded());
+    }
+
+    ActorRehearsalFrame.Layer historicalLayer(TimelineTrack track,float time) { return null; }
+
+    final void schedule(TimelineTrack track,AnimationAsset motion,float offset,float speed,float start) {
         for (var marker:motion.markers()) {
             var action=marker.resolvedAction();
             if (action==null) continue;
             switch (action.type()) {
+                case ATTACH_PROP, DETACH_PROP, SWITCH_PROP, THROW_PROP ->
+                    props.computeIfAbsent(track,key->new com.director.actor.prop.ActorPropTimelineSampler.Preview())
+                            .add(start+marker.time()/speed,action);
                 case CAMERA_SHAKE ->
                     shakes.add(new ActorRehearsalFrame.Cue(track,offset+marker.time()/speed,action));
                 case PLAY_SOUND, SPAWN_PARTICLE ->
@@ -115,7 +129,7 @@ abstract class RehearsalSession {
     }
 
     final ActorRehearsalFrame staged(float time,java.util.Map<TimelineTrack,ActorRehearsalFrame.Layer> layers) {
-        if (paused || schedule.isEmpty()) return new ActorRehearsalFrame(time,layers);
+        if (paused || schedule.isEmpty()) return new ActorRehearsalFrame(time,layers,java.util.List.of(),props,this::historicalLayer);
         double now=sampleElapsed;
         double length=duration(), base=Math.floor(now/length)*length;
         var due=new java.util.ArrayList<ActorRehearsalFrame.Cue>();
@@ -129,7 +143,7 @@ abstract class RehearsalSession {
             }
         }
         previous=now;
-        return new ActorRehearsalFrame(time,layers,java.util.List.copyOf(due));
+        return new ActorRehearsalFrame(time,layers,java.util.List.copyOf(due),props,this::historicalLayer);
     }
 
     private double sampleElapsed;

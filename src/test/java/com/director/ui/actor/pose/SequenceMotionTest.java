@@ -134,6 +134,10 @@ class SequenceMotionTest {
             assertEquals("OFF_HAND",events.getFirst().action().params().get("slot"));
             clip.addEvent(new AnimationEvent(.5f/restored.duration(),events.getFirst().action(),AnimationEvent.Timing.ANIMATION));
             assertEquals(2,ActorEventSources.collect(track,0,10,type->true,true).size());
+            var preview=new com.director.actor.prop.ActorPropTimelineSampler.Preview();
+            preview.exclude(java.util.Set.of(clip));
+            assertTrue(com.director.actor.prop.ActorPropTimelineSampler.heldAt(track,1.5f,false,preview).isEmpty());
+            assertFalse(com.director.actor.prop.ActorPropTimelineSampler.heldAt(track,1.5f).isEmpty());
             clip.setMuted(true);
             assertTrue(ActorEventSources.collect(track,0,10,type->true,true).isEmpty());
         } finally { library.remove(restored.id()); }

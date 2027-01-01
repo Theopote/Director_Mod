@@ -57,7 +57,14 @@ public final class SoloRehearsal extends RehearsalSession {
             looks=windows.stream().map(gaze::create).toList();
         }
         trackRevision=payload.samplingRevision();
-        schedule(track,motion,0,plan.speed());
+        schedule(track,motion,0,plan.speed(),plan.start());
+    }
+
+    @Override ActorRehearsalFrame.Layer historicalLayer(TimelineTrack owner,float time) {
+        if (owner!=track) return null;
+        var draft=time<plan.start() || time>plan.end() ? null :
+                new Draft(motion.rig(),sampleMotion(motion,time-plan.start(),plan.speed()));
+        return new ActorRehearsalFrame.Layer(routes,looks,List.of(),draft);
     }
 
     float duration() { return plan.end()-plan.start(); }

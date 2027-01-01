@@ -1131,9 +1131,14 @@ public final class ActorRuntimeController {
             return target;
         }
 
+        private ActorPropTimelineSampler.Preview previewProps() {
+            return rehearsal==null ? null : rehearsal.props().get(ownerTrack);
+        }
+
         private CommittedPose sampleCommittedPose(float time) {
             var sourceActor=actorRegistry.resolve(actorTrack.getActorRef()).orElse(null);
             if(sourceActor==null || ownerTrack.isMuted()) return null;
+            if (rehearsal!=null) return reconstructCommittedPose(sourceActor,time);
             return sampleCache.committedPose(time, pathGeometryRevision(), appearanceStamp(sourceActor),
                     () -> reconstructCommittedPose(sourceActor, time));
         }
@@ -1156,10 +1161,12 @@ public final class ActorRuntimeController {
             else {
                 var asset = com.director.actor.animation.asset.AnimationAssetLibrary.getInstance().find(at.animationId)
                         .filter(value -> com.director.actor.rig.ActorRigCompatibility.acceptsForPlayback(sourceActor, value.rig()));
-                var sampledDefinition=asset.isPresent()?asset.get().rig():rig;
+                var layer=rehearsal==null?null:rehearsal.layerAt(ownerTrack,time);
+                var draft=layer==null?null:layer.pose();
+                var sampledDefinition=draft!=null?draft.rig():asset.isPresent()?asset.get().rig():rig;
                 var definition=playerChassis(sourceActor,sampledDefinition);
                 var primaryClock=ActorPresetClock.resolve(com.director.timeline.playback.entity.ActorAnimationLayerSample.from(at),at,sourceActor.getRigProfile());
-                var authored=asset.isPresent()?asset.get().sampleScaled(primaryClock.localTime(),primaryClock.speed(),
+                var authored=draft!=null?draft.authoredPose():asset.isPresent()?asset.get().sampleScaled(primaryClock.localTime(),primaryClock.speed(),
                         primaryClock.loop()?asset.get().loopMode():com.director.actor.animation.asset.AnimationLoopMode.ONCE)
                         :AnimationDataSampler.sampleRig(primaryClock.id(),sampledDefinition,primaryClock.localTime(),primaryClock.loop(),primaryClock.speed());
                 authored=promotePose(authored,definition);
@@ -1168,7 +1175,7 @@ public final class ActorRuntimeController {
                 var evaluated=ActorPoseEvaluator.evaluate(sourceActor.getType(),sourceActor.getRigProfile(),definition,base,at,
                         presetPose==null?null:new ActorPoseEvaluator.Layer(presetPose,preset.settings(),preset.envelope()),
                         secondaryLayer(at, sourceActor, definition),
-                        authored==null?null:new ActorPoseEvaluator.Layer(authored,at.animationBlendSettings,primaryClock.envelope()),sourceActor.getLimbBendMode());
+                        authored==null?null:new ActorPoseEvaluator.Layer(authored,draft!=null?draft.settings():at.animationBlendSettings,draft!=null?draft.envelope():primaryClock.envelope()),sourceActor.getLimbBendMode());
                 // Historical reconstruction must not pollute the current-frame diagnostic budget.
                 pose=evaluated.pose();
             }
@@ -1196,7 +1203,7 @@ public final class ActorRuntimeController {
                     ActorWorldPoseEvaluator.usesLivingGazeAxes(sampled.actor()),
                     target==null?null:new org.joml.Vector3f((float)target.x,(float)target.y,(float)target.z),at.lookAtStrength,at.gazeSettings);
             var launchPose=placed.pose();
-            var held=ActorPropTimelineSampler.historicalHeldAt(actorTrack,Math.nextDown(time)).get(ActorPropSlot.BOTH_HANDS);
+            var held=ActorPropTimelineSampler.heldAt(actorTrack,Math.nextDown(time),true,previewProps()).get(ActorPropSlot.BOTH_HANDS);
             if(held!=null && held.grip().enabled()) launchPose=ActorHandGripConstraint.apply(launchPose,at.position,at.rotation,at.scale,player,held);
             var launchWorld=ActorWorldPoseEvaluator.resolve(launchPose,at.position,at.rotation,at.scale,player);
             var socket=slot==ActorPropSlot.BOTH_HANDS && attachment.grip().enabled()
@@ -1411,7 +1418,7 @@ public final class ActorRuntimeController {
                 }
             }
             if(entity instanceof com.director.actor.preview.ActorPosePreview preview && preview.getFinalRigPose()!=null) {
-                var held=ActorPropTimelineSampler.heldAt(actorTrack,actorSceneTime());
+                var held=ActorPropTimelineSampler.heldAt(actorTrack,actorSceneTime(),false,previewProps());
                 var grip=held.get(ActorPropSlot.BOTH_HANDS);
                 if(grip!=null && grip.grip().enabled() && grip.grip().weight() > 0f) {
                     gazeFrame.markProcessed();
@@ -1434,10 +1441,12 @@ public final class ActorRuntimeController {
             float time = actorSceneTime();
             ActorPropRuntime propRuntime = previewResources.propsFor(actor.getActorId());
             propRuntime.setActorEntity(entity);
-            var propState = sampleCache.propSnapshot(time, pathGeometryRevision(), appearanceStamp(actor),
+            java.util.function.Supplier<ActorPropTimelineSampler.Snapshot> sampleProps =
                     () -> ActorPropTimelineSampler.sampleTransforms(actorTrack, time,
                             (eventTime, slot, attachment) -> samplePropLaunchTransform(entity, eventTime, slot, attachment),
-                            (eventTime, reason) -> reportPlacement(actor.getActorId(), eventTime, "prop", true, reason.legacyMessage())));
+                            (eventTime, reason) -> reportPlacement(actor.getActorId(), eventTime, "prop", true, reason.legacyMessage()),previewProps());
+            var propState = rehearsal!=null ? sampleProps.get() :
+                    sampleCache.propSnapshot(time, pathGeometryRevision(), appearanceStamp(actor),sampleProps);
             propRuntime.sync(propState);
             propRuntime.setHeldVisible(lastSample.visibility > .01f);
             propRuntime.update(reason -> reportPlacement(actor.getActorId(), time, "prop", true, reason.legacyMessage()));

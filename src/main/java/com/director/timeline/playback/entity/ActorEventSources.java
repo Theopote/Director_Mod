@@ -33,12 +33,16 @@ public final class ActorEventSources {
     }
 
     public static boolean selected(ActorTrack track, EntityAnimationClip animation, float time) {
+        return selected(track,animation,time,Set.of());
+    }
+
+    private static boolean selected(ActorTrack track,EntityAnimationClip animation,float time,Set<EntityClip> excluded) {
         if (!present(track, time) || animation.isMuted() || !animation.hasAnimation()) return false;
         EntityAnimationClip top = null;
         for (var clip : track.getClips()) {
             if (clip instanceof EntitySpawnClip spawn && spawn.getBoneAnimation() == animation)
                 return track.findSpawnClipAt(time) == spawn;
-            if (clip instanceof EntityAnimationClip candidate && !candidate.isMuted() && candidate.hasAnimation()
+            if (clip instanceof EntityAnimationClip candidate && !excluded.contains(candidate) && !candidate.isMuted() && candidate.hasAnimation()
                     && time >= candidate.getStartTime() && time <= candidate.getEndTime()
                     && (top == null || candidate.compareTo(top) > 0)) top = candidate;
         }
@@ -48,11 +52,16 @@ public final class ActorEventSources {
     public static List<Occurrence> collect(ActorTrack track, float from, float to,
                                           Predicate<EntityActionClip.ActionType> types,
                                           boolean includeActions) {
+        return collect(track,from,to,types,includeActions,Set.of());
+    }
+
+    public static List<Occurrence> collect(ActorTrack track,float from,float to,
+            Predicate<EntityActionClip.ActionType> types,boolean includeActions,Set<EntityClip> excluded) {
         if (track == null || !track.isEnabled() || Float.isNaN(from) || !Float.isFinite(to) || from > to)
             return List.of();
         var result = new ArrayList<Occurrence>();
         for (var animation : animations(track)) {
-            if (animation.isMuted() || animation.getEndTime() < from || animation.getStartTime() > to) continue;
+            if (excluded.contains(animation) || animation.isMuted() || animation.getEndTime() < from || animation.getStartTime() > to) continue;
             var asset=animation.hasAnimation()?com.director.actor.animation.asset.AnimationAssetLibrary
                     .getInstance().find(animation.getAnimationId()).orElse(null):null;
             boolean sequenceEvents=asset!=null && asset.duration()>0 && !asset.markers().isEmpty()
@@ -65,7 +74,7 @@ public final class ActorEventSources {
             int index = 0;
             for (var marker : animation.getEvents()) {
                 if (types.test(marker.getAction().type())) for (float at : clock.times(marker)) {
-                    if (selectionAtTime.computeIfAbsent(at, time -> selected(track, animation, time))) {
+                    if (selectionAtTime.computeIfAbsent(at, time -> selected(track, animation, time, excluded))) {
                         result.add(new Occurrence(
                                 animation.getId() + ":" + index + ":" + at, at, marker.getAction()));
                         if (explicit!=null) explicit.add(new TimedAction(at,marker.getAction()));
@@ -81,7 +90,7 @@ public final class ActorEventSources {
                     if (action==null || !types.test(action.type())) continue;
                     for (float at:clock.times(marker.time()/asset.duration())) {
                         if (explicit!=null && explicit.contains(new TimedAction(at,action))) continue;
-                        if (selectionAtTime.computeIfAbsent(at,time->selected(track,animation,time)))
+                        if (selectionAtTime.computeIfAbsent(at,time->selected(track,animation,time,excluded)))
                             result.add(new Occurrence(animation.getId()+":sequence:"+ordinal+":"+at,at,action));
                     }
                 }
@@ -98,7 +107,7 @@ public final class ActorEventSources {
         }
         if (includeActions) {
             for (var clip : track.getClips()) {
-                if (clip instanceof EntityActionClip action && !action.isMuted() && types.test(action.getActionType())
+                if (clip instanceof EntityActionClip action && !excluded.contains(action) && !action.isMuted() && types.test(action.getActionType())
                         && action.getStartTime() >= from && action.getStartTime() <= to
                         && present(track, action.getStartTime())) {
                     result.add(new Occurrence(action.getId().toString(), action.getStartTime(),

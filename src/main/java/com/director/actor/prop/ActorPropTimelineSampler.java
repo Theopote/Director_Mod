@@ -161,22 +161,22 @@ public final class ActorPropTimelineSampler {
     }
 
     public static Map<ActorPropSlot, Attachment> heldAt(ActorTrack track, float time) {
-        return heldAt(track, time, false);
+        return heldAt(track, time, false, null);
     }
 
     /** Independent cursor for launch-time constraints; never rewinds or mutates the live replay. */
     public static Map<ActorPropSlot, Attachment> historicalHeldAt(ActorTrack track, float time) {
-        return heldAt(track, time, true);
+        return heldAt(track, time, true, null);
     }
 
-    private static Map<ActorPropSlot, Attachment> heldAt(ActorTrack track, float time, boolean historical) {
+    public static Map<ActorPropSlot, Attachment> heldAt(ActorTrack track, float time, boolean historical, Preview preview) {
         if (!Float.isFinite(time) || time < 0) return Map.of();
         if (!com.director.timeline.playback.entity.ActorEventSources.present(track, time)) return Map.of();
         var metrics = ActorPerformanceMetrics.get();
         boolean measure = metrics.isEnabled();
         long t0 = measure ? System.nanoTime() : 0L;
 
-        var compiled = compiledTimeline(track, time, measure);
+        var compiled = compiledTimeline(track, time, measure, preview);
         if (compiled == null) return Map.of();
         var spawnTimeline = compiled.timelineFor(track, time);
         if (spawnTimeline == null || spawnTimeline.events.isEmpty()) {
@@ -223,6 +223,11 @@ public final class ActorPropTimelineSampler {
 
     public static Snapshot sampleTransforms(ActorTrack track, float time, LaunchTransform launchTransform,
                                             java.util.function.BiConsumer<Float, ActorDiagnosticReason> diagnostic) {
+        return sampleTransforms(track,time,launchTransform,diagnostic,null);
+    }
+
+    public static Snapshot sampleTransforms(ActorTrack track, float time, LaunchTransform launchTransform,
+            java.util.function.BiConsumer<Float, ActorDiagnosticReason> diagnostic, Preview preview) {
         if (!Float.isFinite(time) || time < 0) return new Snapshot(Map.of(), List.of());
         if (!com.director.timeline.playback.entity.ActorEventSources.present(track, time))
             return new Snapshot(Map.of(), List.of());
@@ -230,7 +235,7 @@ public final class ActorPropTimelineSampler {
         boolean measure = metrics.isEnabled();
         long t0 = measure ? System.nanoTime() : 0L;
 
-        var compiled = compiledTimeline(track, time, measure);
+        var compiled = compiledTimeline(track, time, measure, preview);
         if (compiled == null) return new Snapshot(Map.of(), List.of());
         var spawnTimeline = compiled.timelineFor(track, time);
         if (spawnTimeline == null || spawnTimeline.events.isEmpty()) {
@@ -384,7 +389,26 @@ public final class ActorPropTimelineSampler {
         }
     }
 
-    private static CompiledPropTimeline compiledTimeline(ActorTrack track, float time, boolean measure) {
+    /** Session-owned replay. Never shares cursors or checkpoints with project playback. */
+    public static final class Preview {
+        private final List<Event> events=new ArrayList<>();
+        private final Map<ActorTrack,CompiledPropTimeline> cache=new IdentityHashMap<>();
+
+        private final Set<EntityClip> excluded=new HashSet<>();
+
+        public void exclude(Set<EntityClip> replaced) {
+            if (excluded.addAll(replaced)) cache.clear();
+        }
+
+        public void add(float time, EntityActionEvent action) {
+            if (!Float.isFinite(time) || !PropEventParameters.supports(action.type()))
+                throw new IllegalArgumentException("Invalid rehearsal prop event");
+            events.add(new Event("rehearsal:"+events.size(),time,action));
+            cache.clear();
+        }
+    }
+
+    private static CompiledPropTimeline compiledTimeline(ActorTrack track, float time, boolean measure, Preview preview) {
         if (track == null || !track.isEnabled()) return null;
         var deps = com.director.actor.runtime.ActorCacheDependencies.of(track);
         var epoch = new Epoch(
@@ -395,13 +419,13 @@ public final class ActorPropTimelineSampler {
                 com.director.actor.runtime.ActorCacheDependencies.propSignature(deps),
                 com.director.actor.runtime.ActorCacheDependencies.pathSignature(deps),
                 com.director.timeline.playback.entity.ActorEventSources.clockStyle(track));
-        var cache = CACHE.get();
+        var cache = preview==null ? CACHE.get() : preview.cache;
         var cached = cache.get(track);
         if (cached != null && cached.epoch.equals(epoch)) {
             if (time <= cached.compiledTo) return cached;
             // Incremental horizon extension: compile ONLY (cached.compiledTo, nextHorizon] and append!
             float nextHorizon = (float) Math.min(Float.MAX_VALUE, (Math.floor((double) time / 5) + 1) * 5);
-            var delta = compileEventsRange(track, cached.compiledTo, nextHorizon, true);
+            var delta = compileEventsRange(track, cached.compiledTo, nextHorizon, true, preview);
             cached.indexEvents(track, delta);
             cached.compiledTo = nextHorizon;
             if (measure) {
@@ -415,7 +439,7 @@ public final class ActorPropTimelineSampler {
             ActorPerformanceMetrics.get().propCacheInvalidations.incrementAndGet();
         }
         float horizon = (float) Math.min(Float.MAX_VALUE, (Math.floor((double) time / 5) + 1) * 5);
-        var events = compileEventsRange(track, 0f, horizon, false);
+        var events = compileEventsRange(track, 0f, horizon, false, preview);
         var fresh = new CompiledPropTimeline(epoch, horizon);
         fresh.indexEvents(track, events);
         if (cache.size() >= MAX_CACHED_TRACKS && !cache.containsKey(track)) {
@@ -431,12 +455,18 @@ public final class ActorPropTimelineSampler {
         return fresh;
     }
 
-    private static List<Event> compileEventsRange(ActorTrack track, float from, float to, boolean exclusiveFrom) {
+    private static List<Event> compileEventsRange(ActorTrack track, float from, float to, boolean exclusiveFrom, Preview preview) {
         var events = new ArrayList<Event>();
         for (var occurrence : com.director.timeline.playback.entity.ActorEventSources.collect(
-                track, from, to, PropEventParameters::supports, true)) {
+                track, from, to, PropEventParameters::supports, true, preview==null?Set.of():preview.excluded)) {
             if (exclusiveFrom && occurrence.time() <= from) continue;
             events.add(new Event(occurrence.id(), occurrence.time(), occurrence.action()));
+        }
+        if (preview!=null) {
+            for (var event:preview.events) {
+                if (event.time>to || (exclusiveFrom ? event.time<=from : event.time<from)) continue;
+                events.add(event);
+            }
         }
         // Simultaneous equipment operations precede throws; IDs give a stable final tie break.
         events.sort(Comparator.comparingDouble(Event::time)

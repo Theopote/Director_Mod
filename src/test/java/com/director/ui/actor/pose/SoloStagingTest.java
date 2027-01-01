@@ -1,6 +1,11 @@
 package com.director.ui.actor.pose;
 
 import com.director.actor.*;
+import com.director.actor.prop.ActorPropSlot;
+import com.director.actor.prop.ActorPropTimelineSampler;
+import com.director.timeline.playback.entity.EntityActionEvent;
+import com.director.timeline.model.entity.EntityActionClip.ActionType;
+import java.util.Map;
 import com.director.actor.animation.ActorPerformance;
 import com.director.actor.path.ActorGroundTerrain;
 import com.director.actor.path.ActorCollisionDimensions;
@@ -1113,6 +1118,41 @@ class SoloStagingTest {
             next.setLocalTransform("right_arm",com.director.actor.rig.skeleton.BoneTransform.identity());
             assertSame(initial,saved.localTransform("right_arm"));
         }
+    }
+
+    @Test void rehearsalPropsRebuildOnSeekWithoutChangingProjectReplay() {
+        var payload=first.getActorTrackPayload();
+        long revision=payload.samplingRevision();
+        motion.addMarker(AnimationMarker.event(.1f,"Take",new EntityActionEvent(ActionType.ATTACH_PROP,
+                Map.of("slot","MAIN_HAND","propId","iron_axe"))));
+        motion.addMarker(AnimationMarker.event(.2f,"Swap",new EntityActionEvent(ActionType.SWITCH_PROP,
+                Map.of("oldSlot","MAIN_HAND","newSlot","OFF_HAND","newPropId","iron_axe"))));
+        motion.addMarker(AnimationMarker.event(.3f,"Throw",new EntityActionEvent(ActionType.THROW_PROP,
+                Map.of("slot","OFF_HAND","targetX",8,"targetY",0,"targetZ",0,"flightTime",.5f))));
+        var session=new SoloRehearsal(model,payload.getActorId(),motion,1,PLAYHEAD,null,false,()->0L);
+        session.seek(.55f,true);
+        var frame=session.sample(model);
+        var preview=frame.props().get(first);
+        assertNotNull(preview);
+        assertNull(frame.props().get(second));
+        ActorPropTimelineSampler.LaunchTransform launch=(time,slot,attachment)->{
+            assertEquals(.3f,time,.0001f);
+            assertEquals(ActorPropSlot.OFF_HAND,slot);
+            assertNotSame(frame.pose(first),frame.layerAt(first,time).pose());
+            return new org.joml.Matrix4f();
+        };
+        var shot=ActorPropTimelineSampler.sampleTransforms(payload,frame.time(),launch,(at,r)->fail(r.toString()),preview);
+        assertTrue(shot.held().isEmpty());
+        assertEquals(4,shot.flights().getFirst().position().x,.0001);
+        assertTrue(ActorPropTimelineSampler.heldAt(payload,.25f,true,preview).containsKey(ActorPropSlot.OFF_HAND));
+        session.seek(.15f,true);
+        var earlier=session.sample(model);
+        assertTrue(ActorPropTimelineSampler.heldAt(payload,earlier.time(),false,preview).containsKey(ActorPropSlot.MAIN_HAND));
+        assertTrue(ActorPropTimelineSampler.heldAt(payload,.15f).isEmpty());
+        assertTrue(ActorPropTimelineSampler.sampleTransforms(payload,.55f,launch).flights().isEmpty());
+        session.restart();
+        assertTrue(ActorPropTimelineSampler.heldAt(payload,session.sample(model).time(),false,preview).isEmpty());
+        assertEquals(revision,payload.samplingRevision());
     }
 
     @Test void rehearsalShakeUsesPausedCursorAndCanSeekBack() {

@@ -151,12 +151,22 @@ final class EnsembleRehearsal extends RehearsalSession {
         length=members.stream().map(Member::end).max(Float::compare).orElseThrow()
                 +(formation==null?0:formation.settings().exit())-origin;
         if (!(length>0 && Float.isFinite(length))) throw new IllegalArgumentException("无效的试演时长");
-        for (var member:members) if (member.motion()!=null)
-            schedule(member.track(),member.motion(),member.start()-origin,member.speed());
+        for (var member:members) {
+            excludeReplacedProps(member.track(),member.layer());
+            if (member.motion()!=null)
+                schedule(member.track(),member.motion(),member.start()-origin,member.speed(),member.start());
+        }
         seek(0,false);
     }
 
     @Override float duration() { return length; }
+
+    @Override Layer historicalLayer(TimelineTrack track,float time) {
+        Layer found=null;
+        for (var member:members) if (member.track()==track && time>=member.start() && time<=member.end())
+            found=member.at(this,time);
+        return found;
+    }
 
     @Override ActorRehearsalFrame sample(ActorTimelineSource source) {
         if (!valid(source)) return null;
