@@ -28,7 +28,7 @@ public final class WholeContainerCameraShake {
         });
     }
 
-    static CameraSample apply(
+    public static CameraSample apply(
             ActorTimelineSource source,
             CameraSample base,
             float time,
@@ -92,16 +92,10 @@ public final class WholeContainerCameraShake {
         Vec3d shakenPos = basePos != null
                 ? new Vec3d(basePos.x + posX * norm, basePos.y + posY * norm, basePos.z + posZ * norm)
                 : null;
-        return new CameraSample(
+        return base.withPose(
                 shakenPos,
                 base.yaw() + yaw * norm,
                 Math.clamp(base.pitch() + pitch * norm, -90f, 90f),
-                base.roll() + roll * norm,
-                base.fov(),
-                base.nearPlane(),
-                base.farPlane(),
-                base.depthOfFieldEnabled(),
-                base.focusDistance(),
-                base.aperture());
+                base.roll() + roll * norm);
     }
 }

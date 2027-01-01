@@ -3,6 +3,7 @@
 > **阶段定位**：全局只读代码盘点、成熟度评估、技术债识别与 Phase 2.13 后续开发路线规划。
 > **交付边界**：本阶段**不修改任何生产代码、不新增功能、不修改 UI、不改动工程数据格式**；仅完成 Phase 2.12-R 最终冻结登记与本全局审查报告。
 > **证据声明**：本报告所有结论均基于实际仓库源码（1,460 个 Java 源文件，21 个顶层包）及 `docs/reviews/` 历史验收报告，严格区分**已验证事实**、**代码静态推断**、**待真机验证项**与**路线建议**。
+> **Phase 2.13-B.1 纠偏注记**：已根据 Phase 2.13-B.1 深度核查结果修正第 12 节技术债分级（主线程同步自动保存降级为待测量 P2 风险、`EntityClipSampler:546` 与 `RuntimeProp:234` 确认为已替代遗留代码/注释而非 P0 运行时缺陷），并明确音频系统历史验收与缺失边界（详见 `PHASE_2_13_B1_CROSS_SYSTEM_INTEGRITY_REVIEW.md`）。
 
 ---
 
@@ -74,8 +75,8 @@
 | 体素图形（3D 字体/图片/结构/入场退场/形变/预设） | **`IMPLEMENTED`** | 完整数据模型、渲染器、UI 与导出支持，但无独立专项冻结报告 |
 | 环境控制：世界时间（`TIME`）与季节（`SEASON`） | **`IMPLEMENTED`** | 完整时间线轨道 + 预览/导出一致，但 `MenuBarPanel` 缺失“添加轨道”入口 |
 | 环境控制：天气（`WEATHER`）与云层 | **`PARTIAL`** | 降水/云/闪电闪烁预览与导出一致；但 `WeatherFogController` 禁用（空实现）、`SpecialWeatherType`/`puddleLevel` 无渲染 Pass、雷声音效仅预览不导出 |
-| 音频与音效（`AUDIO`） | **`PARTIAL`** | 仅支持 Minecraft 资源包 `SoundEvent` 瞬时事件与音量包络；**不支持本地外部音频/BGM 导入、无波形、无中途定位试听、无节拍/BPM 网格** |
-| 镜头震动（Camera Shake） | **`PARTIAL`** | 仅通过演员事件或容器落地触发，无独立摄像机轨道震动；且与 `TRUE_ORTHO` 叠加时存在重置投影模式为 `PERSPECTIVE` 的代码缺陷 |
+| 音频与音效（`AUDIO`） | **`PARTIAL`** | Minecraft `SoundEvent`/资源包 OGG 触发、`AudioTimelineClip` 音量包络、离线多轨混音与 FFmpeg 时长裁切已通过 Phase 2.11-E.2（30/30）验收；**本地外部音频（WAV/MP3/OGG）导入、真实 PCM 波形、中途定位试听与 BPM/节拍网格尚未实现** |
+| 镜头震动（Camera Shake） | **`PARTIAL`** | 仅通过演员事件或容器落地触发，无独立摄像机轨道震动；**与 `TRUE_ORTHO` / `SHADER_COMPAT_TELEPHOTO` 叠加导致投影模式重置的问题已于 Phase 2.13-B.1 定向修复** |
 | 粒子系统 | **`PARTIAL`** | 容器/天气/演员事件粒子在视频导出中已实现确定性步进；但无独立粒子发射器轨道，且静帧 PNG 主动禁粒子 |
 | 画面遮罩与构图辅助（Letterbox / Safe Area） | **`PARTIAL`** | 仅编辑期预览叠加，不烘焙至导出成片；无暗角（Vignette）或自定义遮罩 |
 | 跨工程素材与预设复用 | **`PARTIAL`** | `.dirpack` 动作包、个人表演模板、体素资产/预设与方块调色板已支持全局跨工程复用；皮肤、`.bbmodel`、骨架、姿态、路径、容器、摄像机与灯光仍仅限单世界或内置预设 |
@@ -194,24 +195,24 @@
 
 ## 12. 技术债务与维护风险
 
-### P0（运行卡顿 / 明显功能失效或误导按钮）
-1. **主线程 6 域同步自动保存**（已确认代码路径）：`AutoSaveManager.java:35-48` → `TimelineModel.java:313-348`，大型工程每 60s 存在主线程掉帧风险。
-2. **已注册属性面板中的空操作 TODO 按钮**（已确认缺陷）：`TimelineProjectPropertyAdapter.java:365,379,590,603`、`TimelineSequencePropertyAdapter.java:415`、`TimelineTrackPropertyAdapter.java:180` 点击仅打日志不执行。
-3. **演员/道具运行时未实现 TODO**（已确认代码缺口）：`EntityClipSampler.java:546`（`followPath` 未接入路径系统）、`RuntimeProp.java:234`（`setWorldTransform` 未更新渲染对象位置）。
+### P0（崩溃 / 数据丢失 / 核心功能完全不可用）
+- **无已确认 P0 缺陷**（原列于 P0 的同步自动保存缺乏实际性能测量证据，已降级为 P2 待测量性能风险；原列于 P0 的 `EntityClipSampler:546` 与 `RuntimeProp:234` 经 B.1 复核确认为已替代遗留代码/注释，不构成运行时缺陷）。
 
-### P1（状态残留 / 跨系统 Bug / UI 与兼容风险）
-4. **震动覆盖正交投影模式**（已确认潜在 Bug）：`ActorCameraShakeSampler` 与 `WholeContainerCameraShake` 构造 10 参数 `CameraSample` 会丢失 `TRUE_ORTHO` 字段。
-5. **群演/动作面板静态状态懒清理**（已确认风险）：`ActorAnimationAssetPanel.java:1015-1045`、`CrowdStagePanel.java:17-50` 的静态字段（含 `ownerModel`）仅在标签页下次渲染时才重置，跨工程切换时若标签页关闭会持有旧模型引用。
-6. **默认 DockSpace 与面板配置漂移**（已确认）：`LightsPanel` 与 `VoxelGraphicsPanel` 在 `UIConfigurationBuilder.java:369-378` 强制添加但未写入 `DockSpaceLayoutBuilder.buildDefaultLayout()`；4 个已注册面板（`RenderSettingsPanel` 等）被 `ui-config.json` 遮蔽不可达。
-7. **重度 Mixin 与硬编码版本检查**（潜在兼容风险）：84 个 Mixin（含 7 个 Sodium 内部类 Mixin）；`VersionCompatibilityChecker.java:25-30` 硬编码 `MINECRAFT_MAX_VERSION = "1.21.10"` 与 `fabric.mod.json` 脱节。
+### P1（明确影响创作的功能缺陷 / 状态污染 / 跨系统 Bug）
+1. **震动及派生采样覆盖正交投影模式**（**已于 Phase 2.13-B.1 修复**）：`ActorCameraShakeSampler`、`WholeContainerCameraShake`、`ActorAnimationEventEffects`、`CameraRuntime.lerpSamples`、`CustomPathClip` 与 `CameraTrackSampler` 原 10 参数构造路径会丢失 `projectionMode` / `orthoHalfHeight`。
+2. **群演/动作面板静态状态懒清理**（待 B.2 核查）：`ActorAnimationAssetPanel.java:1015-1045`、`CrowdStagePanel.java:17-50` 的静态字段（含 `ownerModel`）仅在标签页下次渲染时才重置，跨工程切换时若标签页关闭可能持有旧模型引用。
 
-### P2（架构债 / 重复与占位代码）
-8. **3 个无领域模型的占位属性适配器**：`ProjectEnvironmentPropertyAdapter`、`PhysicsEnvironmentPropertyAdapter`、`MaterialLibraryPropertyAdapter`。
-9. **包名与类名重复**：`com.director.compat` 与 `com.director.compatibility` 并存；存在两个不同包下的 `SelectionManager`；残留 15 处 `@Deprecated` 兼容桩。
-10. **超大上帝类**：10 个文件超过 2,000 行（`TimelineModelPersistence` 3,380 行、`TimelineClipPropertyUi` 3,171 行、`TimelineClipBlockController` 2,956 行等），维护成本较高。
+### P2（局部功能异常 / 待测量性能风险 / 误导性 UI / 维护风险）
+3. **主线程 6 域同步自动保存（待测量性能风险，转入 B.3 先测后定）**：`AutoSaveManager.java:35-48` → `TimelineModel.java:313-348`，无实际压测数据前不贸然异步化。
+4. **已注册属性面板中的空操作 TODO 按钮（转入 B.4 清理）**：`TimelineProjectPropertyAdapter.java:365,379,590,603`、`TimelineSequencePropertyAdapter.java:415`、`TimelineTrackPropertyAdapter.java:180`。
+5. **默认 DockSpace 与面板配置漂移（转入 B.4）**：`LightsPanel` 与 `VoxelGraphicsPanel` 在 `UIConfigurationBuilder.java:369-378` 强制添加但未写入 `DockSpaceLayoutBuilder.buildDefaultLayout()`；4 个已注册面板被 `ui-config.json` 遮蔽。
+6. **重度 Mixin 与硬编码版本检查（仅记录）**：84 个 Mixin（含 7 个 Sodium 内部类 Mixin）；`VersionCompatibilityChecker.java:25-30` 硬编码 `MINECRAFT_MAX_VERSION = "1.21.10"`。
+7. **3 个无领域模型的占位属性适配器（转入 B.4 核查）**：`ProjectEnvironmentPropertyAdapter`、`PhysicsEnvironmentPropertyAdapter`、`MaterialLibraryPropertyAdapter`。
 
-### P3（轻度 UI 细节）
-11. `MenuBarPanel.java:352-366` 缺少 5 类轨道的“添加轨道”入口；`MenuBarPanel.java:536` 浅色主题菜单永久灰置；`ToolPropertiesPanel` 废弃未移除。
+### P3（轻度 UI 细节 / 已替代遗留注释 / 代码整洁度）
+8. **已替代遗留 TODO（非运行时缺陷）**：`EntityClipSampler.java:546`（`followPath` 已被 `ActorPathClip` 替代且无 UI 创建入口）；`RuntimeProp.java:234`（`setWorldTransform` 零调用方，实际走 `updateSocketTransform`/`setWorldMatrix` → `syncVisual`）。
+9. **包名与类名重复 / 超大类（暂不主动重构）**：`com.director.compat` 与 `com.director.compatibility` 并存；存在两个不同包下的 `SelectionManager`；残留 15 处 `@Deprecated` 兼容桩；10 个文件超过 2,000 行。
+10. `MenuBarPanel.java:352-366` 缺少 5 类轨道的“添加轨道”入口；`MenuBarPanel.java:536` 浅色主题菜单永久灰置；`ToolPropertiesPanel` 废弃未移除。
 
 ---
 

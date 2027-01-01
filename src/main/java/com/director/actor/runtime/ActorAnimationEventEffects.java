@@ -102,9 +102,10 @@ public final class ActorAnimationEventEffects {
         yaw *= (float) norm;
         pitch *= (float) norm;
         roll *= (float) norm;
-        return new CameraSample(sample.position(), sample.yaw() + yaw, sample.pitch() + pitch,
-                sample.roll() + roll, sample.fov(), sample.nearPlane(), sample.farPlane(),
-                sample.depthOfFieldEnabled(), sample.focusDistance(), sample.aperture());
+        return sample.withRotation(
+                sample.yaw() + yaw,
+                Math.clamp(sample.pitch() + pitch, -90f, 90f),
+                sample.roll() + roll);
     }
 
     public void reset() { shakes.clear(); }

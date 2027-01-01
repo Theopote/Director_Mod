@@ -42,8 +42,10 @@ public final class ActorCameraShakeSampler {
         CameraSample withActorShake = base;
         if(count>0) {
             float norm=(float)(1/Math.sqrt(count));
-            withActorShake = new CameraSample(base.position(),base.yaw()+yaw*norm,Math.clamp(base.pitch()+pitch*norm,-90f,90f),base.roll()+roll*norm,
-                    base.fov(),base.nearPlane(),base.farPlane(),base.depthOfFieldEnabled(),base.focusDistance(),base.aperture());
+            withActorShake = base.withRotation(
+                    base.yaw()+yaw*norm,
+                    Math.clamp(base.pitch()+pitch*norm,-90f,90f),
+                    base.roll()+roll*norm);
         }
         return withActorShake;
     }

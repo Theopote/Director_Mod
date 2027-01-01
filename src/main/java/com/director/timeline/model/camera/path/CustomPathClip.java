@@ -299,9 +299,7 @@ public class CustomPathClip extends CameraPathClip {
         if (yaw == base.yaw() && pitch == base.pitch() && roll == base.roll()) {
             return base;
         }
-        return new CameraSample(base.position(), yaw, pitch, roll, base.fov(),
-                base.nearPlane(), base.farPlane(),
-                base.depthOfFieldEnabled(), base.focusDistance(), base.aperture());
+        return base.withRotation(yaw, pitch, roll);
     }
 
     @Override

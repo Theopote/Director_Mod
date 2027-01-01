@@ -794,9 +794,7 @@ public final class CameraTrackSampler {
                         ? new Vec3d(actorTarget.x, actorTarget.y + yOff, actorTarget.z)
                         : actorTarget;
                 float[] yp = CustomPathClip.directionToYawPitch(aimTarget.subtract(shiftedPos), base.yaw(), base.pitch());
-                base = new CameraSample(shiftedPos, yp[0], yp[1], base.roll(), base.fov(),
-                        base.nearPlane(), base.farPlane(),
-                        base.depthOfFieldEnabled(), base.focusDistance(), base.aperture());
+                base = base.withPose(shiftedPos, yp[0], yp[1], base.roll());
             }
         }
         return applyClipProjection(custom, applyFovOverride(custom, base));

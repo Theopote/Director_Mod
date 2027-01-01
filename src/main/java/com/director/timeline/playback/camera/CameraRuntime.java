@@ -298,7 +298,23 @@ public final class CameraRuntime {
                 b.depthOfFieldEnabled(), b.focusDistance(), b.aperture(),
                 t);
 
-        return new CameraSample(pos, yaw, pitch, roll, fov, near, far, dof.enabled(), dof.focus(), dof.aperture());
+        com.director.timeline.model.camera.CameraProjectionMode projectionMode;
+        float orthoHalfHeight;
+        if (a.projectionMode() == b.projectionMode()) {
+            projectionMode = a.projectionMode();
+            orthoHalfHeight = projectionMode == com.director.timeline.model.camera.CameraProjectionMode.TRUE_ORTHO
+                    ? lerpFloat(a.orthoHalfHeight(), b.orthoHalfHeight(), t)
+                    : 0.0f;
+        } else {
+            boolean useA = t < 0.5f;
+            projectionMode = useA ? a.projectionMode() : b.projectionMode();
+            orthoHalfHeight = projectionMode == com.director.timeline.model.camera.CameraProjectionMode.TRUE_ORTHO
+                    ? (useA ? a.orthoHalfHeight() : b.orthoHalfHeight())
+                    : 0.0f;
+        }
+
+        return new CameraSample(pos, yaw, pitch, roll, fov, near, far,
+                dof.enabled(), dof.focus(), dof.aperture(), projectionMode, orthoHalfHeight);
     }
 
     private double lerpDouble(double a, double b, float t) {
