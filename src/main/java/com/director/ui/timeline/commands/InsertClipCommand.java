@@ -68,7 +68,7 @@ public final class InsertClipCommand extends BaseTimelineCommand {
             entityAdded = true;
         }
         if (restoreAudio != null) restoreAudio.run();
-        else initializeAudio.accept(clip);
+        else if (initializeAudio != null) initializeAudio.accept(clip);
     }
     @Override protected void doUndo() {
         if (!added) return;

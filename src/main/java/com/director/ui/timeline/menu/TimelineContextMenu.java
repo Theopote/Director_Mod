@@ -297,6 +297,7 @@ public class TimelineContextMenu {
         
         boolean popupOpen = ImGui.beginPopup(popupId);
         if (popupOpen) {
+            try {
             for (MenuItem item : menuItems) {
                 if (item.isSeparator()) {
                     ImGui.separator();
@@ -307,13 +308,16 @@ public class TimelineContextMenu {
                         displayLabel = item.getIcon() + " " + displayLabel;
                     }
                     if (ImGui.beginMenu(displayLabel, item.isEnabled())) {
-                        // ⭐⭐ 修复：在 beginMenu() 块内直接渲染子菜单的菜单项，而不是调用 render()
-                        // 因为 render() 会创建新的 popup，而 beginMenu() 已经创建了子菜单上下文
-                        TimelineContextMenu submenu = item.getSubmenu();
-                        if (submenu != null) {
-                            renderMenuItems(submenu);
+                        try {
+                            // ⭐⭐ 修复：在 beginMenu() 块内直接渲染子菜单的菜单项，而不是调用 render()
+                            // 因为 render() 会创建新的 popup，而 beginMenu() 已经创建了子菜单上下文
+                            TimelineContextMenu submenu = item.getSubmenu();
+                            if (submenu != null) {
+                                renderMenuItems(submenu);
+                            }
+                        } finally {
+                            ImGui.endMenu();
                         }
-                        ImGui.endMenu();
                     }
                 } else {
                     // 普通菜单项或 checkbox/radio
@@ -348,7 +352,9 @@ public class TimelineContextMenu {
                     }
                 }
             }
-            ImGui.endPopup();
+            } finally {
+                ImGui.endPopup();
+            }
         }
     }
     
@@ -380,8 +386,11 @@ public class TimelineContextMenu {
                     displayLabel = "    " + displayLabel;
                 }
                 if (ImGui.beginMenu(displayLabel, item.isEnabled())) {
-                    renderMenuItems(item.getSubmenu());
-                    ImGui.endMenu();
+                    try {
+                        renderMenuItems(item.getSubmenu());
+                    } finally {
+                        ImGui.endMenu();
+                    }
                 }
             } else {
                 // 普通菜单项或 checkbox/radio

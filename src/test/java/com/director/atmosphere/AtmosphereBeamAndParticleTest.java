@@ -241,8 +241,16 @@ class AtmosphereBeamAndParticleTest {
         TimelineTrack particleTrack = new TimelineTrack("粒子特效", TrackType.PARTICLE);
         TimelineTrack containerTrack = new TimelineTrack("容器轨道", TrackType.CONTAINER);
         assertFalse(containerTrack.canAddClip(clip), "ParticleEmitterClip must be rejected by non-PARTICLE track");
-        assertTrue(particleTrack.addClip(clip));
         modelOut.addTrack(particleTrack);
+
+        // InsertClipCommand with null audio initializer must succeed and support undo/redo
+        var insertCmd = new com.director.ui.timeline.commands.InsertClipCommand(modelOut, particleTrack, clip, null, null);
+        insertCmd.execute();
+        assertEquals(1, particleTrack.getClips().size());
+        insertCmd.undo();
+        assertTrue(particleTrack.getClips().isEmpty());
+        insertCmd.execute();
+        assertEquals(1, particleTrack.getClips().size());
 
         // Copy preserves full config
         com.director.timeline.model.TimelineClip copied = com.director.timeline.model.TimelineClipCopies.copy(clip);

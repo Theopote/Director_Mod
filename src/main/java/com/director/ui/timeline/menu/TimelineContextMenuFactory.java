@@ -685,7 +685,7 @@ public class TimelineContextMenuFactory {
         var cfg = com.director.atmosphere.ParticleEmitterConfig.defaults(preset, pos.x, pos.y, pos.z, seed);
         float endTime = startTime + preset.defaultDuration();
         var clip = new com.director.atmosphere.ParticleEmitterClip(preset.displayName(), startTime, endTime, cfg);
-        var cmd = new com.director.ui.timeline.commands.InsertClipCommand(model, track, clip, null, null);
+        var cmd = new com.director.ui.timeline.commands.InsertClipCommand(model, track, clip, ignored -> {}, null);
         var res = commandHistory != null
                 ? commandHistory.executeCommand(cmd)
                 : (track.addClip(clip)
