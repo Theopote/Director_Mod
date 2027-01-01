@@ -135,6 +135,24 @@ public class BatchDeleteSelectionCommand extends BaseTimelineCommand {
                 } else {
                     cmd = new RemoveAutomationKeyframeCommand(model, track, selectable);
                 }
+            } else if (selectable instanceof com.director.timeline.model.camera.path.OrthoPathClip.OrthoKeyframe orthoKf) {
+                var orthoClip = track.findOrthoPathClipForKeyframe(orthoKf);
+                if (orthoClip == null) continue;
+                var before = orthoClip.copy();
+                var after = orthoClip.copy();
+                if (!after.removeKeyframe(orthoKf.getId())) continue;
+                cmd = new StateChangeCommand(
+                        model,
+                        "Remove Ortho Keyframe",
+                        () -> {
+                            orthoClip.setKeyframes(before.getKeyframes());
+                            com.director.timeline.playback.camera.TimelineCameraController.getInstance().previewAt(model.getCurrentTime());
+                        },
+                        () -> {
+                            orthoClip.setKeyframes(after.getKeyframes());
+                            com.director.timeline.playback.camera.TimelineCameraController.getInstance().previewAt(model.getCurrentTime());
+                        }
+                );
             } else {
                 cmd = new RemoveAutomationKeyframeCommand(model, track, selectable);
             }
@@ -229,6 +247,10 @@ public class BatchDeleteSelectionCommand extends BaseTimelineCommand {
             }
             if (keyframe instanceof com.director.timeline.model.camera.CameraKeyframe cameraKeyframe
                     && t.findCustomPathClipForKeyframe(cameraKeyframe) != null) {
+                return t;
+            }
+            if (keyframe instanceof com.director.timeline.model.camera.path.OrthoPathClip.OrthoKeyframe orthoKf
+                    && t.findOrthoPathClipForKeyframe(orthoKf) != null) {
                 return t;
             }
         }

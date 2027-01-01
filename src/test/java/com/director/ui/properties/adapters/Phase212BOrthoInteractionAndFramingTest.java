@@ -166,6 +166,24 @@ class Phase212BOrthoInteractionAndFramingTest {
         TimelineTrack lockedTrack = new TimelineTrack("LockedCam", TrackType.CAMERA);
         lockedTrack.setLocked(true);
         assertTrue(CameraInspectorSupport.isEditingDisabled(lockedTrack));
+
+        // Delete key (BatchDeleteSelectionCommand) removes selected OrthoKeyframe and restores on Undo
+        var model = new com.director.timeline.model.TimelineModel(new com.director.timeline.model.TimelineViewportState(), false);
+        model.setSuppressPersistenceWrites(true);
+        TimelineTrack orthoTrack = new TimelineTrack("OrthoCam", TrackType.CAMERA);
+        model.addTrack(orthoTrack);
+        var orthoClip = new com.director.timeline.model.camera.path.OrthoPathClip("Ortho", 0f, 10f);
+        orthoClip.upsertKeyframeFromState(2.0f, Vec3d.ZERO, 45f, 35f, 16f, false, 0.1f, 1000f);
+        orthoClip.upsertKeyframeFromState(6.0f, new Vec3d(10, 0, 0), 45f, 35f, 24f, false, 0.1f, 1000f);
+        orthoTrack.addCameraPathClip(orthoClip);
+        var kfToDelete = orthoClip.getKeyframes().get(0);
+        model.selectItem(kfToDelete, false);
+
+        var delCmd = new com.director.ui.timeline.commands.BatchDeleteSelectionCommand(model, List.of(kfToDelete));
+        assertEquals(com.director.ui.timeline.commands.TimelineCommand.Result.APPLIED, delCmd.executeResult());
+        assertEquals(1, orthoClip.getKeyframes().size(), "Delete command must remove selected OrthoKeyframe");
+        assertEquals(com.director.ui.timeline.commands.TimelineCommand.Result.APPLIED, delCmd.undoResult());
+        assertEquals(2, orthoClip.getKeyframes().size(), "Undo must restore deleted OrthoKeyframe");
     }
 
     @Test
