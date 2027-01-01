@@ -161,41 +161,44 @@ public final class DialogueBubbleRenderer {
 
             float borderW = cfg.style() == SpeechBubbleStyle.SHOUT ? 2.2f : 1.3f;
 
-            // 1. 外描边圆角框（z = 0）
-            emitRoundedRect(consumer, mat,
-                    -halfW - borderW, topY - borderW,
-                    halfW + borderW, bottomY + borderW,
-                    2.0f, 0.0f, bdR, bdG, bdB, borderA);
+            // 注意：相机沿 -Z 观察，在本地空间中 +Z 更靠近相机。
+            // 仅在背景不透明度 > 1% 时绘制外框、半透明底板与尖角（设为 0% 时为纯悬浮文字）
+            if (cfg.bgOpacity() > 0.01f) {
+                // 1. 镂空外描边（中间不填实心，确保半透明底板能真正透出背后世界）
+                emitHollowBorder(consumer, mat,
+                        -halfW, topY, halfW, bottomY,
+                        borderW, 0.02f, bdR, bdG, bdB, borderA * Math.min(1.0f, cfg.bgOpacity() * 1.4f));
 
-            // 2. 气泡主底板（微偏 -0.06 面向相机防 Z-fighting）
-            emitRoundedRect(consumer, mat,
-                    -halfW, topY,
-                    halfW, bottomY,
-                    1.5f, -0.06f, bgR, bgG, bgB, bgA);
+                // 2. 半透明圆角主底板（z = +0.06 位于描边前方）
+                emitRoundedRect(consumer, mat,
+                        -halfW, topY,
+                        halfW, bottomY,
+                        1.5f, 0.06f, bgR, bgG, bgB, bgA);
 
-            // 3. 底部指针（普通/喊叫为三角形尖角，思考为递减小圆点）
-            if (cfg.style() == SpeechBubbleStyle.THOUGHT) {
-                emitQuad(consumer, mat, -2.2f, bottomY + 1.6f, 2.2f, bottomY + 4.8f, -0.04f, bdR, bdG, bdB, borderA);
-                emitQuad(consumer, mat, -1.4f, bottomY + 2.2f, 1.4f, bottomY + 4.2f, -0.08f, bgR, bgG, bgB, bgA);
-                emitQuad(consumer, mat, -1.3f, bottomY + 5.6f, 1.3f, bottomY + 7.6f, -0.04f, bdR, bdG, bdB, borderA);
-                emitQuad(consumer, mat, -0.7f, bottomY + 6.0f, 0.7f, bottomY + 7.2f, -0.08f, bgR, bgG, bgB, bgA);
-            } else {
-                // 尖角描边
-                emitTriangle(consumer, mat,
-                        -5.2f, bottomY + borderW * 0.5f,
-                        5.2f, bottomY + borderW * 0.5f,
-                        0.0f, 0.8f,
-                        0.0f, bdR, bdG, bdB, borderA);
-                // 尖角内部填充
-                emitTriangle(consumer, mat,
-                        -3.8f, bottomY - 0.3f,
-                        3.8f, bottomY - 0.3f,
-                        0.0f, -0.7f,
-                        -0.08f, bgR, bgG, bgB, bgA);
+                // 3. 底部指针（普通/喊叫为三角形尖角，思考为递减小圆点）
+                if (cfg.style() == SpeechBubbleStyle.THOUGHT) {
+                    emitQuad(consumer, mat, -2.2f, bottomY + 1.6f, 2.2f, bottomY + 4.8f, 0.02f, bdR, bdG, bdB, borderA * cfg.bgOpacity());
+                    emitQuad(consumer, mat, -1.4f, bottomY + 2.2f, 1.4f, bottomY + 4.2f, 0.07f, bgR, bgG, bgB, bgA);
+                    emitQuad(consumer, mat, -1.3f, bottomY + 5.6f, 1.3f, bottomY + 7.6f, 0.02f, bdR, bdG, bdB, borderA * cfg.bgOpacity());
+                    emitQuad(consumer, mat, -0.7f, bottomY + 6.0f, 0.7f, bottomY + 7.2f, 0.07f, bgR, bgG, bgB, bgA);
+                } else {
+                    // 尖角描边
+                    emitTriangle(consumer, mat,
+                            -5.2f, bottomY + borderW * 0.4f,
+                            5.2f, bottomY + borderW * 0.4f,
+                            0.0f, 0.8f,
+                            0.02f, bdR, bdG, bdB, borderA * Math.min(1.0f, cfg.bgOpacity() * 1.4f));
+                    // 尖角内部填充
+                    emitTriangle(consumer, mat,
+                            -3.8f, bottomY - 0.3f,
+                            3.8f, bottomY - 0.3f,
+                            0.0f, -0.7f,
+                            0.07f, bgR, bgG, bgB, bgA);
+                }
             }
 
-            // 4. 文字层（微偏 -0.14 面向相机，绝对不与底板闪烁）
-            matrices.translate(0.0f, 0.0f, -0.14f);
+            // 4. 文字层（z = +0.20 最靠近相机，永不被底板或描边遮挡）
+            matrices.translate(0.0f, 0.0f, 0.20f);
             Matrix4f textMat = matrices.peek().getPositionMatrix();
             int textAlpha = Math.clamp(Math.round(alphaMul * 255.0f), 4, 255);
             int textArgb = (textAlpha << 24) | (cfg.textColorRgb() & 0xFFFFFF);
@@ -219,6 +222,20 @@ public final class DialogueBubbleRenderer {
         } finally {
             matrices.pop();
         }
+    }
+
+    /** 绘制中空四边边框，避免挡住半透明底板的透视背景。 */
+    private static void emitHollowBorder(
+            VertexConsumer c, Matrix4f m,
+            float x0, float y0, float x1, float y1,
+            float bw, float z,
+            float cr, float cg, float cb, float ca) {
+        // 上边 & 下边
+        emitQuad(c, m, x0 - bw * 0.5f, y0 - bw, x1 + bw * 0.5f, y0, z, cr, cg, cb, ca);
+        emitQuad(c, m, x0 - bw * 0.5f, y1, x1 + bw * 0.5f, y1 + bw, z, cr, cg, cb, ca);
+        // 左边 & 右边
+        emitQuad(c, m, x0 - bw, y0 - bw * 0.5f, x0, y1 + bw * 0.5f, z, cr, cg, cb, ca);
+        emitQuad(c, m, x1, y0 - bw * 0.5f, x1 + bw, y1 + bw * 0.5f, z, cr, cg, cb, ca);
     }
 
     /** 用三段阶梯矩形拼出精致圆角底板（零贴图、无锯齿）。 */

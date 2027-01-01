@@ -126,14 +126,14 @@ public final class EntityDialogueClipPropertyAdapter implements IPropertyAdapter
 
                 float halfW = (ImGui.getContentRegionAvailX() - 6f) * 0.5f;
                 if (ImGui.button("深色电影风##adlg_dark", halfW, 0)) {
-                    DialogueConfig nextCfg = cfg.withColors(0x1E222C, 0xFFFFFF, 0xDCE3F0, 0.86f);
+                    DialogueConfig nextCfg = cfg.withColors(0x1E222C, 0xFFFFFF, 0xDCE3F0, 0.78f);
                     commitConfigChange(model, spawnOwner, clip, cfg, nextCfg, "应用深色气泡配色", false);
                     cfg = nextCfg;
                     modified = true;
                 }
                 ImGui.sameLine(0, 6f);
                 if (ImGui.button("经典白底黑字##adlg_light", halfW, 0)) {
-                    DialogueConfig nextCfg = cfg.withColors(0xFAFBFD, 0x1A1D24, 0x3A4150, 0.94f);
+                    DialogueConfig nextCfg = cfg.withColors(0xFAFBFD, 0x1A1D24, 0x3A4150, 0.88f);
                     commitConfigChange(model, spawnOwner, clip, cfg, nextCfg, "应用白底黑字配色", false);
                     cfg = nextCfg;
                     modified = true;
@@ -199,8 +199,10 @@ public final class EntityDialogueClipPropertyAdapter implements IPropertyAdapter
 
                 PropertyRow.field("背景不透明度");
                 ImGui.setNextItemWidth(-1);
-                if (ImGui.sliderFloat("##adlg_alpha", opacityBuf, 0.2f, 1.0f, "%.0f%%")) {
+                float[] opacityPct = { opacityBuf[0] * 100.0f };
+                if (ImGui.sliderFloat("##adlg_alpha", opacityPct, 0.0f, 100.0f, "%.0f%%")) {
                     beginDragIfNeeded(cfg, "调整气泡透明度");
+                    opacityBuf[0] = Math.clamp(opacityPct[0] / 100.0f, 0.0f, 1.0f);
                     clip.setConfig(cfg.withColors(cfg.bgColorRgb(), cfg.textColorRgb(), cfg.borderColorRgb(), opacityBuf[0]));
                     cfg = clip.getConfig();
                     modified = true;

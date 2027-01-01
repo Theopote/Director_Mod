@@ -38,7 +38,7 @@ public record DialogueConfig(
         bgColorRgb = bgColorRgb < 0 ? style.defaultBgRgb() : (bgColorRgb & 0xFFFFFF);
         textColorRgb = textColorRgb < 0 ? style.defaultTextRgb() : (textColorRgb & 0xFFFFFF);
         borderColorRgb = borderColorRgb < 0 ? style.defaultBorderRgb() : (borderColorRgb & 0xFFFFFF);
-        bgOpacity = Float.isFinite(bgOpacity) ? Math.clamp(bgOpacity, 0.15f, 1.0f) : 0.86f;
+        bgOpacity = Float.isFinite(bgOpacity) ? Math.clamp(bgOpacity, 0.0f, 1.0f) : 0.78f;
     }
 
     public static DialogueConfig defaults(UUID actorId, String text, SpeechBubbleStyle style, double x, double y, double z) {
@@ -56,7 +56,7 @@ public record DialogueConfig(
                 safe.defaultBgRgb(),
                 safe.defaultTextRgb(),
                 safe.defaultBorderRgb(),
-                0.86f);
+                0.78f);
     }
 
     public DialogueConfig withActorId(UUID nextActorId) {
