@@ -431,6 +431,12 @@ public final class CameraTrackSampler {
         CameraSample cachedKeyframeSample = null;
 
         if (activePathClip != null) {
+            com.director.client.camera.CameraRenderOverride.publishHideClouds(activePathClip.isHideClouds());
+        } else {
+            com.director.client.camera.CameraRenderOverride.publishHideClouds(false);
+        }
+
+        if (activePathClip != null) {
             if (activePathClip instanceof RecordedPathClip recorded) {
                 lastActivePathClip = recorded;
                 lastSample = applyClipProjection(recorded,

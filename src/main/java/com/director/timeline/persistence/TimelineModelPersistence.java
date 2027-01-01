@@ -654,6 +654,7 @@ public class TimelineModelPersistence {
         public Float orthoSectionNearOffset;
         public Boolean orthoWaterFillEnabled;
         public Float orthoWaterFillOpacity;
+        public Boolean hideClouds;
         public Boolean orthoManualClipping;
         public Float orthoNearPlane;
         public Float orthoFarPlane;
@@ -1077,6 +1078,9 @@ public class TimelineModelPersistence {
                 if (pathClip.getLookAtGroupId() != null)
                     pathClipDTO.lookAtGroupId = pathClip.getLookAtGroupId().toString();
                 pathClipDTO.fovOverride = pathClip.getFovOverride();
+                if (pathClip.isHideClouds()) {
+                    pathClipDTO.hideClouds = true;
+                }
                 if (pathClip.getProjectionMode() != com.director.timeline.model.camera.CameraProjectionMode.PERSPECTIVE) {
                     pathClipDTO.orthoProjectionMode = pathClip.getProjectionMode().name();
                     pathClipDTO.orthoHalfHeight = pathClip.getOrthoHalfHeight();
@@ -2042,6 +2046,9 @@ public class TimelineModelPersistence {
                             }
                             if (pathClipDTO.fovOverride != null && Float.isFinite(pathClipDTO.fovOverride)) {
                                 pathClip.setFovOverride(pathClipDTO.fovOverride);
+                            }
+                            if (pathClipDTO.hideClouds != null) {
+                                pathClip.setHideClouds(pathClipDTO.hideClouds);
                             }
                             if (!(pathClip instanceof com.director.timeline.model.camera.path.OrthoPathClip)) {
                                 if (pathClipDTO.orthoProjectionMode != null) {

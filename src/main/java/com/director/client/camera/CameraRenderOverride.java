@@ -18,6 +18,8 @@ public final class CameraRenderOverride {
     private volatile CameraSample sample = CameraSample.EMPTY;
     /** 播放或 scrubbing 中（用于输入 Mixin 判断是否应释放时间线接管） */
     private volatile boolean timelineActive;
+    /** 当前激活摄像机片段是否请求隐藏云层（仅 timelineOwner=true 时生效） */
+    private volatile boolean hideClouds;
 
     private CameraRenderOverride() {
     }
@@ -43,15 +45,26 @@ public final class CameraRenderOverride {
         return timelineActive;
     }
 
+    public boolean shouldHideClouds() {
+        return timelineOwner && hideClouds;
+    }
+
     // ==================== Publish (playback layer) ====================
 
     public static void publish(boolean timelineOwner, CameraSample sample) {
         CameraRenderOverride state = INSTANCE;
         state.timelineOwner = timelineOwner;
         state.sample = sample != null ? sample : CameraSample.EMPTY;
+        if (!timelineOwner) {
+            state.hideClouds = false;
+        }
         if (timelineOwner) {
             com.director.client.focus.WorldFocusService.getInstance().onShootingCameraActivated();
         }
+    }
+
+    public static void publishHideClouds(boolean hide) {
+        INSTANCE.hideClouds = hide;
     }
 
     public static void publishTimelineActive(boolean active) {

@@ -501,6 +501,16 @@ final class CameraInspectorSupport {
                     }
                 }
 
+                // 隐藏云层开关（正俯视平面图避免云层遮挡）
+                var hideCloudsCheck = new imgui.type.ImBoolean(clip.isHideClouds());
+                if (imgui.ImGui.checkbox(
+                        com.director.i18n.CameraPropertyAdapterI18n.tr("gui.director.camera.ortho.hide_clouds") + "##hc_" + cardId,
+                        hideCloudsCheck)) {
+                    clip.setHideClouds(hideCloudsCheck.get());
+                    editing = true;
+                    committed = true;
+                }
+
                 // 自动构图：适配当前选中对象（容器 / 体素图形 / 演员 / 演员组 / 选区）
                 com.director.ui.theme.UITheme.spacingSmall();
                 var targetBoxOpt = resolveAutoFramingTargetBounds();
@@ -814,6 +824,7 @@ final class CameraInspectorSupport {
         private final Float fovOverride;
         private final com.director.timeline.model.camera.CameraProjectionMode projectionMode;
         private final float orthoHalfHeight;
+        private final boolean hideClouds;
         private final CameraKeyframe.TimeEasing motionEasing;
         private final boolean keepLevelHorizon;
 
@@ -895,6 +906,7 @@ final class CameraInspectorSupport {
             this.fovOverride = clip.getFovOverride();
             this.projectionMode = clip.getProjectionMode();
             this.orthoHalfHeight = clip.getOrthoHalfHeight();
+            this.hideClouds = clip.isHideClouds();
             this.motionEasing = clip.getMotionEasing();
             this.keepLevelHorizon = clip.isKeepLevelHorizon();
 
@@ -986,6 +998,7 @@ final class CameraInspectorSupport {
             clip.setFovOverride(fovOverride);
             clip.setProjectionMode(projectionMode);
             clip.setOrthoHalfHeight(orthoHalfHeight);
+            clip.setHideClouds(hideClouds);
             clip.setMotionEasing(motionEasing);
             clip.setKeepLevelHorizon(keepLevelHorizon);
 

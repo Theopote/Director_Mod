@@ -56,6 +56,7 @@ public final class OrthoPathClipPropertyAdapter implements IPropertyAdapter<Orth
     private final ImInt exportResIdx = new ImInt(0);
     private final ImBoolean manualClipping = new ImBoolean(false);
     private final ImBoolean waterFillEnabled = new ImBoolean(false);
+    private final ImBoolean hideCloudsBox = new ImBoolean(false);
     private final ImBoolean bpEnabled = new ImBoolean(true);
     private final ImBoolean bpBorder = new ImBoolean(true);
     private final ImBoolean bpScaleBar = new ImBoolean(true);
@@ -470,6 +471,14 @@ public final class OrthoPathClipPropertyAdapter implements IPropertyAdapter<Orth
                         modified = true;
                     }
                 }
+
+                hideCloudsBox.set(clip.isHideClouds());
+                if (ImGui.checkbox(tr("gui.director.camera.ortho.hide_clouds"), hideCloudsBox)) {
+                    OrthoPathClip before = clip.copy();
+                    clip.setHideClouds(hideCloudsBox.get());
+                    commitSnapshot(model, clip, before, "Toggle Ortho Hide Clouds");
+                    modified = true;
+                }
             } finally {
                 ImGui.endDisabled();
             }
@@ -782,6 +791,7 @@ public final class OrthoPathClipPropertyAdapter implements IPropertyAdapter<Orth
         dst.setSectionNearOffset(src.getSectionNearOffset());
         dst.setWaterSectionFillEnabled(src.isWaterSectionFillEnabled());
         dst.setWaterSectionFillOpacity(src.getWaterSectionFillOpacity());
+        dst.setHideClouds(src.isHideClouds());
         dst.setManualClippingPlanes(src.isManualClippingPlanes());
         dst.setNearPlane(src.getNearPlane());
         dst.setFarPlane(src.getFarPlane());

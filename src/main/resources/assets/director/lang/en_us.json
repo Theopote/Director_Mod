@@ -5368,6 +5368,7 @@
   "gui.director.camera.ortho.section_offset": "Section Near Offset",
   "gui.director.camera.ortho.water_fill": "Elevation / Section Water Fill",
   "gui.director.camera.ortho.water_fill_opacity": "Water Fill Opacity",
+  "gui.director.camera.ortho.hide_clouds": "Hide Clouds",
   "gui.director.camera.ortho.section.keyframes": "Keyframes Animation",
   "gui.director.camera.ortho.kf.capture_view": "Capture Player View",
   "gui.director.camera.ortho.kf.add_current": "Add Keyframe at Playhead",

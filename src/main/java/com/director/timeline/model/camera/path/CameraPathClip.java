@@ -49,6 +49,8 @@ public abstract class CameraPathClip implements TimelineSelectable {
             com.director.timeline.model.camera.CameraProjectionMode.PERSPECTIVE;
     /** 正交垂直半高（单位：Minecraft 方块 / 米；垂直总视野高度 H = 2 * orthoHalfHeight，默认 32 格）。 */
     private float orthoHalfHeight = com.director.client.camera.CameraProjectionMath.DEFAULT_ORTHO_HALF_HEIGHT;
+    /** 可选：在该摄像机片段激活时隐藏云层（适用于正俯视建筑平面图，避免云层遮挡画面）。 */
+    private boolean hideClouds = false;
     private com.director.timeline.model.camera.CameraKeyframe.TimeEasing motionEasing =
             com.director.timeline.model.camera.CameraKeyframe.TimeEasing.LINEAR;
     private boolean keepLevelHorizon = false;
@@ -88,10 +90,19 @@ public abstract class CameraPathClip implements TimelineSelectable {
         }
     }
 
+    public boolean isHideClouds() {
+        return hideClouds;
+    }
+
+    public void setHideClouds(boolean hideClouds) {
+        this.hideClouds = hideClouds;
+    }
+
     protected final void copyProjectionTo(CameraPathClip target) {
         if (target == null) return;
         target.setProjectionMode(getProjectionMode());
         target.setOrthoHalfHeight(getOrthoHalfHeight());
+        target.setHideClouds(isHideClouds());
     }
 
     public com.director.timeline.model.camera.CameraKeyframe.TimeEasing getMotionEasing() {

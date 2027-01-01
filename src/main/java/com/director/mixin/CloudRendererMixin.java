@@ -49,10 +49,15 @@ public abstract class CloudRendererMixin {
 
     @Inject(
         method = "renderClouds(ILnet/minecraft/client/option/CloudRenderMode;FLnet/minecraft/util/math/Vec3d;F)V",
-        at = @At("HEAD")
+        at = @At("HEAD"),
+        cancellable = true
     )
     private void director$applyCloudCoverage(int tickCount, CloudRenderMode mode, float cloudHeight, Vec3d cameraPos,
                                                  float cloudPhase, CallbackInfo ci) {
+        if (com.director.client.camera.CameraRenderOverride.get().shouldHideClouds()) {
+            ci.cancel();
+            return;
+        }
         if (this.cells == null) {
             return;
         }

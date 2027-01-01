@@ -526,6 +526,7 @@ public class OrthoPathClip extends CameraPathClip {
         copy.setFovOverride(getFovOverride());
         copy.setMotionEasing(getMotionEasing());
         copy.setKeepLevelHorizon(isKeepLevelHorizon());
+        copy.setHideClouds(isHideClouds());
         copy.projectionMode = this.projectionMode;
         copy.viewPreset = this.viewPreset;
         copy.targetCenter = this.targetCenter;
