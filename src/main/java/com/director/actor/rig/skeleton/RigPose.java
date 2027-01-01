@@ -18,9 +18,10 @@ public final class RigPose {
     private LimbBendMode limbBendMode=LimbBendMode.SMOOTH;
     public LimbBendMode limbBendMode() { return limbBendMode; }
     public void setLimbBendMode(LimbBendMode value) { limbBendMode=Objects.requireNonNull(value); }
-    private final BoneTransform[] localTransforms;
-    private final BitSet authoredBones;
-    private final int[] authoredChannels;
+    private BoneTransform[] localTransforms;
+    private BitSet authoredBones;
+    private int[] authoredChannels;
+    private boolean shared;
 
     public RigPose(RigDefinition rig) {
         this.rig = Objects.requireNonNull(rig, "rig");
@@ -59,6 +60,7 @@ public final class RigPose {
         Objects.requireNonNull(transform, "transform");
         if ((channels & ~ALL_CHANNELS) != 0) throw new IllegalArgumentException("Unknown pose channels");
         if (channels == 0) return;
+        detachIfShared();
         BoneTransform current = localTransforms[index];
         localTransforms[index] = new BoneTransform(
                 (channels & TRANSLATION) != 0 ? transform.translation() : current.translation(),
@@ -74,6 +76,7 @@ public final class RigPose {
         int channels = (translation == null ? 0 : TRANSLATION)
                 | (rotation == null ? 0 : ROTATION) | (scale == null ? 0 : SCALE);
         if (channels == 0) return;
+        detachIfShared();
         localTransforms[index] = new BoneTransform(localTransforms[index], translation, rotation, scale);
         authoredBones.set(index);
         authoredChannels[index] |= channels;
@@ -93,6 +96,23 @@ public final class RigPose {
 
     public int authoredChannels(int boneIndex) {
         return authoredChannels[checkedIndex(boneIndex)];
+    }
+
+    /** Same-thread snapshot for read-mostly drafts. Either side can be edited independently. */
+    public RigPose copyOnWrite() {
+        RigPose result = new RigPose(rig, localTransforms, authoredBones, authoredChannels);
+        result.limbBendMode = limbBendMode;
+        result.shared = true;
+        shared = true;
+        return result;
+    }
+
+    private void detachIfShared() {
+        if (!shared) return;
+        localTransforms = localTransforms.clone();
+        authoredBones = (BitSet) authoredBones.clone();
+        authoredChannels = authoredChannels.clone();
+        shared = false;
     }
 
     public RigPose copy() {

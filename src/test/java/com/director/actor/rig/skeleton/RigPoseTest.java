@@ -10,6 +10,31 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class RigPoseTest {
     @Test
+    void heldPoseAndMultipleReadersDetachOnEitherWritePath() {
+        var rig = HumanoidRig.DEFINITION;
+        int head = rig.requireBoneIndex(HumanoidRig.HEAD);
+        int arm = rig.requireBoneIndex(HumanoidRig.RIGHT_ARM);
+        var source = new RigPose(rig);
+        source.applySample(head, new Vector3f(1), null, null);
+        var first = source.copyOnWrite();
+        var second = first.copyOnWrite();
+        source.setLocalTransform(arm, BoneTransform.identity());
+        first.applySample(head, null, null, new Vector3f(2));
+        first.setLimbBendMode(LimbBendMode.SHARP);
+        assertFalse(first.isAuthored(arm));
+        assertFalse(second.isAuthored(arm));
+        assertEquals(0, second.authoredChannels(arm));
+        assertEquals(RigPose.TRANSLATION, second.authoredChannels(head));
+        assertEquals(RigPose.TRANSLATION, source.authoredChannels(head));
+        assertEquals(new Vector3f(1), second.localTransform(head).scale());
+        assertEquals(LimbBendMode.SMOOTH, second.limbBendMode());
+        second.setLocalTransform(head, BoneTransform.identity());
+        assertEquals(new Vector3f(1), source.localTransform(head).translation());
+        assertEquals(new Vector3f(2), first.localTransform(head).scale());
+        assertEquals(RigPose.TRANSLATION | RigPose.SCALE, first.authoredChannels(head));
+    }
+
+    @Test
     void calculatesModelSpaceThroughParentHierarchy() {
         RigPose pose = new RigPose(HumanoidRig.DEFINITION);
 

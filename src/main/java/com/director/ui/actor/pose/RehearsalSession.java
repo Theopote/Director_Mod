@@ -37,8 +37,8 @@ abstract class RehearsalSession {
         } else if (metrics.isEnabled()) {
             metrics.rehearsalHits.incrementAndGet();
         }
-        // Runtime layers can mutate a pose. Only immutable bone transforms are shared.
-        return entry.pose().copy();
+        // Avoid cloning three buffers for every actor at each intermediate slider position.
+        return entry.pose().copyOnWrite();
     }
 
     RehearsalSession(TimelineModel model,LongSupplier clock) {
