@@ -11,7 +11,11 @@ import com.director.timeline.playback.entity.EntityClipSampler;
 import com.director.timeline.playback.entity.EntitySample;
 
 /** One editor-only actor pass. No temporary clips are attached to the project. */
-public record ActorRehearsalFrame(float time, Map<TimelineTrack, Layer> layers) {
+public record ActorRehearsalFrame(float time, Map<TimelineTrack, Layer> layers, List<Cue> cues) {
+    public record Cue(TimelineTrack track, float time, com.director.timeline.playback.entity.EntityActionEvent action) {}
+    public ActorRehearsalFrame(float time, Map<TimelineTrack, Layer> layers) {
+        this(time,layers,List.of());
+    }
     public record Layer(List<ActorRouteClip> routes, List<EntityLookAtClip> looks,
                         List<? extends EntityClip> stagedClips, ActorAnimationDraftView pose,
                         Set<EntityClip> excluded) {

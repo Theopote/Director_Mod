@@ -25,8 +25,12 @@ public final class ActorCameraShakeSampler {
                 if(previous==null || previous.time()<=event.time()) active.put(key,event);
             }
         }
+        return com.director.core.animation.WholeContainerCameraShake.apply(source, apply(base,time,active.values()), time);
+    }
+
+    public static CameraSample apply(CameraSample base,float time,Collection<ActorEventSources.Occurrence> events) {
         float yaw=0,pitch=0,roll=0;int count=0;
-        for(var event:active.values()) {
+        for(var event:events) {
             var p=event.action().params();float duration=Math.clamp(number(p,"duration",.35f),.01f,10);
             float age=time-event.time();if(age<0 || age>duration) continue;
             float fade=1-age/duration,amount=number(p,"intensity",.25f)*fade*fade;
@@ -41,7 +45,7 @@ public final class ActorCameraShakeSampler {
             withActorShake = new CameraSample(base.position(),base.yaw()+yaw*norm,Math.clamp(base.pitch()+pitch*norm,-90f,90f),base.roll()+roll*norm,
                     base.fov(),base.nearPlane(),base.farPlane(),base.depthOfFieldEnabled(),base.focusDistance(),base.aperture());
         }
-        return com.director.core.animation.WholeContainerCameraShake.apply(source, withActorShake, time);
+        return withActorShake;
     }
     private static float number(Map<String,Object> p,String key,float fallback) {
         return p.get(key) instanceof Number n && Float.isFinite(n.floatValue())?n.floatValue():fallback;

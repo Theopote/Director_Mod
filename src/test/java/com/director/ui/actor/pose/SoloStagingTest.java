@@ -1115,6 +1115,49 @@ class SoloStagingTest {
         }
     }
 
+    @Test void rehearsalShakeUsesPausedCursorAndCanSeekBack() {
+        motion.addMarker(com.director.actor.animation.asset.AnimationMarker.event(.25f,"Shake",
+                new com.director.timeline.playback.entity.EntityActionEvent(
+                        com.director.timeline.model.entity.EntityActionClip.ActionType.CAMERA_SHAKE,java.util.Map.of())));
+        var session=new SoloRehearsal(model,first.getActorTrackPayload().getActorId(),
+                motion,1,PLAYHEAD,null,false,()->0L);
+        var base=new com.director.timeline.playback.camera.CameraSample(
+                net.minecraft.util.math.Vec3d.ZERO,10,-5,2,70,.1f,1000,false,10,2.8f);
+        session.seek(.3f,true);
+        assertTrue(session.sample(model).cues().isEmpty());
+        var shaken=session.camera(base);
+        assertNotEquals(base.pitch(),shaken.pitch());
+        session.seek(.1f,true);
+        session.sample(model);
+        assertSame(base,session.camera(base));
+        session.seek(.3f,true);
+        session.sample(model);
+        assertEquals(shaken.pitch(),session.camera(base).pitch());
+    }
+
+    @Test void rehearsalSoundsCrossOnceAndSeekIsSilent() {
+        var clock=new java.util.concurrent.atomic.AtomicLong();
+        var sound=new com.director.actor.animation.asset.AnimationMarker.Sound("minecraft:entity.player.levelup",1,1);
+        for (float at:new float[]{0,.25f})
+            motion.addMarker(new com.director.actor.animation.asset.AnimationMarker(at,"Cue",sound));
+        var session=new SoloRehearsal(model,first.getActorTrackPayload().getActorId(),
+                motion,1,PLAYHEAD,null,false,clock::get);
+        assertEquals(1,session.sample(model).cues().size());
+        assertTrue(session.sample(model).cues().isEmpty());
+        clock.set(250_000_000L);
+        assertEquals(1,session.sample(model).cues().size());
+        session.seek(.25f,true);
+        assertTrue(session.sample(model).cues().isEmpty());
+        session.seek(.25f,false);
+        assertTrue(session.sample(model).cues().isEmpty());
+        session.seek(session.duration()-.1f,false);
+        clock.addAndGet(150_000_000L);
+        assertEquals(1,session.sample(model).cues().size());
+        session.seek(0,true);
+        session.restart();
+        assertEquals(1,session.sample(model).cues().size());
+    }
+
     @Test void rehearsalTransportIsIndependentAndExcludedFromExport() {
         var clock=new java.util.concurrent.atomic.AtomicLong();
         var session=new SoloRehearsal(model,first.getActorTrackPayload().getActorId(),

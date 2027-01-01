@@ -271,7 +271,7 @@ public enum ActorPerformance {
                 return;
             }
             if (step.embedded()!=null) {
-                if (step.embedded().extras()!=null) step.embedded().extras().appendProps(markers,recipe,step,time);
+                if (step.embedded().extras()!=null) step.embedded().extras().appendEvents(markers,recipe,step,time);
                 step.embedded().append(asset,bones,time,step,amplitude,recipe.mirror());
                 return;
             }

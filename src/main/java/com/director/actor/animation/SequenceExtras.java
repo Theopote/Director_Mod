@@ -7,7 +7,7 @@ import com.director.timeline.playback.entity.EntityActionEvent;
 import org.joml.Vector3f;
 import java.util.*;
 
-/** Sparse local offsets from the source bind pose, scale factors and timed prop actions. */
+/** Sparse local offsets, scale factors and timed effects. Keep the original props field on disk. */
 public record SequenceExtras(Map<String,List<VectorKey>> translations,Map<String,List<VectorKey>> scales,
                              List<AnimationMarker> props) {
     public record VectorKey(float time,float x,float y,float z,InterpolationMode mode,BezierEase ease) {
@@ -21,12 +21,17 @@ public record SequenceExtras(Map<String,List<VectorKey>> translations,Map<String
         translations=freeze(translations,false);
         scales=freeze(scales,true);
         props=List.copyOf(props);
-        if (props.size()>256) throw new IllegalArgumentException("道具事件过多");
+        if (props.size()>256) throw new IllegalArgumentException("动作事件过多");
         for (var marker:props) {
-            var action=marker.action();
-            if (marker.sound()!=null || action==null || !PropEventParameters.supports(action.type()))
-                throw new IllegalArgumentException("序列事件仅支持道具动作");
-            PropEventParameters.validate(action.type(),action.params());
+            var action=marker.resolvedAction();
+            if (action==null || action.type()==null || marker.action()!=null && marker.sound()!=null)
+                throw new IllegalArgumentException("每个序列标记需要一个有效事件");
+            if (PropEventParameters.supports(action.type())) PropEventParameters.validate(action.type(),action.params());
+            else switch (action.type()) {
+                case PLAY_SOUND, SPAWN_PARTICLE, CAMERA_SHAKE ->
+                        com.director.actor.prop.AnimationEventParameters.validateActor(null,action.type(),action.params());
+                default -> throw new IllegalArgumentException("序列仅支持道具、音效、粒子和镜头震动");
+            }
         }
     }
 
@@ -49,7 +54,7 @@ public record SequenceExtras(Map<String,List<VectorKey>> translations,Map<String
 
     int count(float duration) {
         int total=props.size();
-        for (var marker:props) if (marker.time()>duration) throw new IllegalArgumentException("道具事件超出动作时长");
+        for (var marker:props) if (marker.time()>duration) throw new IllegalArgumentException("事件超出动作时长");
         for (var map:List.of(translations,scales)) for (var keys:map.values()) {
             if (keys.getLast().time>duration) throw new IllegalArgumentException("关键帧超出动作时长");
             total+=keys.size();
@@ -109,11 +114,15 @@ public record SequenceExtras(Map<String,List<VectorKey>> translations,Map<String
         }
     }
 
-    void appendProps(List<AnimationMarker> out,ActorPerformance.Recipe recipe,ActorPerformance.Step step,float start) {
+    void appendEvents(List<AnimationMarker> out,ActorPerformance.Recipe recipe,ActorPerformance.Step step,float start) {
         for (var marker:props) {
             var action=marker.action();
             float time=recipe.mapped(start+marker.time()/step.speed());
-            if (recipe.mirror()) {
+            if (marker.sound()!=null) {
+                out.add(new AnimationMarker(time,marker.name(),marker.sound()));
+                continue;
+            }
+            if (recipe.mirror() && PropEventParameters.supports(action.type())) {
                 var p=new LinkedHashMap<>(action.params());
                 for (String slot:List.of("slot","oldSlot","newSlot")) {
                     if ("MAIN_HAND".equals(p.get(slot))) p.put(slot,"OFF_HAND");

@@ -151,6 +151,8 @@ final class EnsembleRehearsal extends RehearsalSession {
         length=members.stream().map(Member::end).max(Float::compare).orElseThrow()
                 +(formation==null?0:formation.settings().exit())-origin;
         if (!(length>0 && Float.isFinite(length))) throw new IllegalArgumentException("无效的试演时长");
+        for (var member:members) if (member.motion()!=null)
+            schedule(member.track(),member.motion(),member.start()-origin,member.speed());
         seek(0,false);
     }
 
@@ -158,7 +160,7 @@ final class EnsembleRehearsal extends RehearsalSession {
 
     @Override ActorRehearsalFrame sample(ActorTimelineSource source) {
         if (!valid(source)) return null;
-        float time=origin+seconds();
+        float time=origin+sampleSeconds();
         var layers=new HashMap<TimelineTrack,Layer>();
         Map<UUID,TimelineTrack> owners=null;
         for (var member:members) {
@@ -187,6 +189,6 @@ final class EnsembleRehearsal extends RehearsalSession {
             }
             layers.put(track,member.at(this,time));
         }
-        return new ActorRehearsalFrame(time,layers);
+        return staged(time,layers);
     }
 }

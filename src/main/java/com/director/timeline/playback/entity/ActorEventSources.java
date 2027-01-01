@@ -55,13 +55,13 @@ public final class ActorEventSources {
             if (animation.isMuted() || animation.getEndTime() < from || animation.getStartTime() > to) continue;
             var asset=animation.hasAnimation()?com.director.actor.animation.asset.AnimationAssetLibrary
                     .getInstance().find(animation.getAnimationId()).orElse(null):null;
-            boolean sequenceProps=asset!=null && asset.duration()>0 && !asset.markers().isEmpty()
+            boolean sequenceEvents=asset!=null && asset.duration()>0 && !asset.markers().isEmpty()
                     && asset.recipe()!=null && asset.recipe().sequence().stream().anyMatch(step->
                     step.embedded()!=null && step.embedded().extras()!=null && !step.embedded().extras().props().isEmpty());
-            if (!animation.hasEvents() && !sequenceProps) continue;
+            if (!animation.hasEvents() && !sequenceEvents) continue;
             var clock = AnimationEventClock.projection(track, animation, from, to);
             var selectionAtTime = new HashMap<Float, Boolean>();
-            Set<TimedAction> explicit=sequenceProps && animation.hasEvents()?new HashSet<>():null;
+            Set<TimedAction> explicit=sequenceEvents && animation.hasEvents()?new HashSet<>():null;
             int index = 0;
             for (var marker : animation.getEvents()) {
                 if (types.test(marker.getAction().type())) for (float at : clock.times(marker)) {
@@ -73,17 +73,16 @@ public final class ActorEventSources {
                 }
                 index++;
             }
-            if (sequenceProps) {
+            if (sequenceEvents) {
                 int markerIndex=0;
                 for (var marker:asset.markers()) {
-                    var action=marker.action();
+                    var action=marker.resolvedAction();
                     int ordinal=markerIndex++;
-                    if (action==null || !com.director.actor.prop.PropEventParameters.supports(action.type())
-                            || !types.test(action.type())) continue;
+                    if (action==null || !types.test(action.type())) continue;
                     for (float at:clock.times(marker.time()/asset.duration())) {
                         if (explicit!=null && explicit.contains(new TimedAction(at,action))) continue;
                         if (selectionAtTime.computeIfAbsent(at,time->selected(track,animation,time)))
-                            result.add(new Occurrence(animation.getId()+":prop:"+ordinal+":"+at,at,action));
+                            result.add(new Occurrence(animation.getId()+":sequence:"+ordinal+":"+at,at,action));
                     }
                 }
             }

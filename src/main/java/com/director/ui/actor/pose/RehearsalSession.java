@@ -4,6 +4,8 @@ import com.director.actor.rig.skeleton.*;
 import com.director.actor.animation.asset.AnimationAsset;
 import com.director.actor.animation.asset.AnimationLoopMode;
 import java.util.IdentityHashMap;
+import com.director.timeline.playback.camera.CameraSample;
+import com.director.timeline.playback.entity.ActorEventSources.Occurrence;
 import com.director.actor.runtime.*;
 import com.director.timeline.actor.ActorTimelineSource;
 import com.director.timeline.model.*;
@@ -76,14 +78,84 @@ abstract class RehearsalSession {
                 && model.getEditRevision()==revision && model.getActorEditContextRevision()==context;
     }
 
+    private final java.util.List<ActorRehearsalFrame.Cue> schedule=new java.util.ArrayList<>();
+    private final java.util.List<ActorRehearsalFrame.Cue> shakes=new java.util.ArrayList<>();
+    private float sampledCursor;
+    final CameraSample camera(CameraSample base) {
+        if (shakes.isEmpty()) return base;
+        var active=new java.util.LinkedHashMap<TimelineTrack,Occurrence>();
+        for (var cue:shakes) {
+            float age=sampledCursor-cue.time();
+            float duration=cue.action().params().get("duration") instanceof Number n ? n.floatValue() : .35f;
+            if (age<0 || age>duration || cue.track().isMuted()) continue;
+            var old=active.get(cue.track());
+            if (old==null || old.time()<=cue.time())
+                active.put(cue.track(),new Occurrence("preview",cue.time(),cue.action()));
+        }
+        return ActorCameraShakeSampler.apply(base,sampledCursor,active.values());
+    }
+    private double previous=-1;
+    private double elapsed() {
+        return position+Math.max(0L,clock.getAsLong()-epoch)*1e-9;
+    }
+
+    final void schedule(TimelineTrack track,AnimationAsset motion,float offset,float speed) {
+        for (var marker:motion.markers()) {
+            var action=marker.resolvedAction();
+            if (action==null) continue;
+            switch (action.type()) {
+                case CAMERA_SHAKE ->
+                    shakes.add(new ActorRehearsalFrame.Cue(track,offset+marker.time()/speed,action));
+                case PLAY_SOUND, SPAWN_PARTICLE ->
+                    schedule.add(new ActorRehearsalFrame.Cue(track,offset+marker.time()/speed,action));
+                default -> { }
+            }
+        }
+        schedule.sort(java.util.Comparator.comparingDouble(ActorRehearsalFrame.Cue::time));
+    }
+
+    final ActorRehearsalFrame staged(float time,java.util.Map<TimelineTrack,ActorRehearsalFrame.Layer> layers) {
+        if (paused || schedule.isEmpty()) return new ActorRehearsalFrame(time,layers);
+        double now=sampleElapsed;
+        double length=duration(), base=Math.floor(now/length)*length;
+        var due=new java.util.ArrayList<ActorRehearsalFrame.Cue>();
+        // Retain at most one cycle after a stall. Process the old tail before the new head.
+        double from=Math.max(previous,now-length);
+        for (double cycle : new double[]{base-length,base}) {
+            if (cycle<0 || cycle+length<=from) continue;
+            for (var cue:schedule) {
+                double at=cycle+cue.time();
+                if (at>from && at<=now && layers.containsKey(cue.track())) due.add(cue);
+            }
+        }
+        previous=now;
+        return new ActorRehearsalFrame(time,layers,java.util.List.copyOf(due));
+    }
+
+    private double sampleElapsed;
+    final float sampleSeconds() {
+        if (paused) sampledCursor=position;
+        else {
+            sampleElapsed=elapsed();
+            sampledCursor=(float)(sampleElapsed%duration());
+        }
+        return sampledCursor;
+    }
+
     float seconds() {
         if (paused) return position;
         return (float)((position+Math.max(0L,clock.getAsLong()-epoch)*1e-9)%duration());
     }
+    void restart() {
+        seek(0,false);
+        previous=-1;
+    }
+
     void seek(float value,boolean pause) {
         if (!Float.isFinite(value)) return;
         float next=Math.clamp(value,0,duration());
         if (!pause) held.clear();
+        previous=!pause && next==0 && !paused ? -1 : next;
         position=next;
         epoch=clock.getAsLong();
         paused=pause;

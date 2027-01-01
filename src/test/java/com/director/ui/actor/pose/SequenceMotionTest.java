@@ -18,6 +18,40 @@ import java.util.List;
 import static org.junit.jupiter.api.Assertions.*;
 
 class SequenceMotionTest {
+    @Test void effectsKeepTheirTimingAcrossTemplateAndPack(@TempDir Path root) throws Exception {
+        var original=source();
+        original.addMarker(new AnimationMarker(.25f,"Step",new AnimationMarker.Sound("minecraft:entity.player.levelup",.6f,1)));
+        original.addMarker(AnimationMarker.event(.5f,"Dust",new EntityActionEvent(
+                EntityActionClip.ActionType.SPAWN_PARTICLE,java.util.Map.of("count",3))));
+        original.addMarker(AnimationMarker.event(.75f,"Impact",new EntityActionEvent(
+                EntityActionClip.ActionType.CAMERA_SHAKE,java.util.Map.of("duration",.4))));
+        var step=new Step("embedded",2,1,0,.25f,SequenceMotion.capture(original));
+        var recipe=new ActorPerformance.Recipe(ActorPerformance.GREETING,1,2,true,0,0,0,List.of(step));
+        var template=SequenceTemplate.decode(new SequenceTemplate(recipe,1).encode());
+        var asset=template.recipe().bake("test:effects","Effects",HumanoidRig.DEFINITION);
+        var file=root.resolve("effects.dirpack");
+        AnimationPackIO.exportPack(file,"effects","Effects","A","1","","",List.of(),List.of(asset));
+        var imported=new AnimationAssetLibrary();
+        AnimationPackIO.importPack(file,imported,AnimationPackIO.ConflictPolicy.RENAME);
+        var restored=imported.find(asset.id()).orElseThrow();
+        assertEquals(6,restored.markers().size());
+        var library=AnimationAssetLibrary.getInstance();
+        assertTrue(library.addIfAbsent(restored));
+        try {
+            var track=new ActorTrack("Effects");
+            var clip=new EntityAnimationClip("Effects",1,3);
+            clip.setAnimationId(restored.id());
+            clip.setLoop(false);
+            track.addClip(clip);
+            var events=ActorEventSources.collect(track,0,4,type->true,true);
+            assertEquals(6,events.size());
+            for (int i=0;i<6;i++) {
+                assertEquals(1+i/3+(1+i%3)*.125f,events.get(i).time(),.0001f);
+                assertEquals(original.markers().get(i%3).resolvedAction().type(),events.get(i).action().type());
+            }
+        } finally { library.remove(restored.id()); }
+    }
+
     private AnimationAsset source() {
         return new AnimationAsset("project:hand","Hand",HumanoidRig.DEFINITION,2,AnimationLoopMode.ONCE);
     }

@@ -57,6 +57,7 @@ public final class SoloRehearsal extends RehearsalSession {
             looks=windows.stream().map(gaze::create).toList();
         }
         trackRevision=payload.samplingRevision();
+        schedule(track,motion,0,plan.speed());
     }
 
     float duration() { return plan.end()-plan.start(); }
@@ -67,11 +68,15 @@ public final class SoloRehearsal extends RehearsalSession {
                 || track.getActorTrackPayload().samplingRevision()!=trackRevision) return null;
         var bound=ActorRegistryManager.getInstance().getActor(actor).orElse(null);
         if (bound==null || !ActorRigCompatibility.acceptsForPlayback(bound,motion.rig())) return null;
-        float cursor=seconds();
+        float cursor=sampleSeconds();
         float time=Math.min(plan.start()+cursor,plan.end());
         if (ActorTrackOwnership.resolveOwnerTrack(model.getTracks(),actor,time)!=track) return null;
         var pose=sampleMotion(motion,cursor,plan.speed());
-        return new ActorRehearsalFrame(time,Map.of(track,new ActorRehearsalFrame.Layer(routes,looks,List.of(),new Draft(motion.rig(),pose))));
+        return staged(time,Map.of(track,new ActorRehearsalFrame.Layer(routes,looks,List.of(),new Draft(motion.rig(),pose))));
+    }
+
+    public static com.director.timeline.playback.camera.CameraSample rehearsalCamera(com.director.timeline.actor.ActorTimelineSource source, com.director.timeline.playback.camera.CameraSample base) {
+        return active!=null && active.valid(source) ? active.camera(base) : base;
     }
 
     public static ActorRehearsalFrame frame(ActorTimelineSource source) {
@@ -136,7 +141,7 @@ public final class SoloRehearsal extends RehearsalSession {
         int action=ActorAssetNavigation.row("rehearsalControls",-1,new String[]{
                 label(session.paused?"sequence_play":"sequence_pause"),label("rehearse_restart"),label("rehearse_stop")});
         if (action==0) session.seek(session.seconds(),!session.paused);
-        if (action==1) session.seek(0,false);
+        if (action==1) session.restart();
         if (action==2) { stop(); return false; }
         float[] cursor={session.seconds()};
         ImGui.setNextItemWidth(-1);

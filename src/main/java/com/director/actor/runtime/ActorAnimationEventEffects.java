@@ -77,7 +77,11 @@ public final class ActorAnimationEventEffects {
 
     /** Samples the bound timeline in every mode; unbound preview uses dispatched shakes. */
     public CameraSample decorate(CameraSample sample, float timelineTime) {
-        if(source!=null) return ActorCameraShakeSampler.sample(source,sample,timelineTime);
+        if(source!=null) {
+            var base=ActorCameraShakeSampler.sample(source,sample,timelineTime);
+            return base!=null && TimelineSamplingContext.current().isPreview()
+                    ? ActorEditorOverrides.get().rehearsalCamera(source,base) : base;
+        }
         if (sample == null || !TimelineSamplingContext.current().isPreview()) return sample;
         // Querying another time must not destroy events needed when seeking back.
         var active = shakes.stream().filter(s -> timelineTime >= s.start()

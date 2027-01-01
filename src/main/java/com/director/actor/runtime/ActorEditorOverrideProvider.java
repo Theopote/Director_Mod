@@ -13,6 +13,7 @@ import java.util.UUID;
 public interface ActorEditorOverrideProvider {
     ActorEditorOverrideProvider NONE = new ActorEditorOverrideProvider() {};
 
+    default com.director.timeline.playback.camera.CameraSample rehearsalCamera(com.director.timeline.actor.ActorTimelineSource source, com.director.timeline.playback.camera.CameraSample base) { return base; }
     default ActorRehearsalFrame rehearsal(com.director.timeline.actor.ActorTimelineSource source) { return null; }
     default boolean isDraggingActor(UUID actorId) { return false; }
     default boolean isDraggingBone(UUID actorId) { return false; }

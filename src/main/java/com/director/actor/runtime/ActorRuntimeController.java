@@ -1072,6 +1072,13 @@ public final class ActorRuntimeController {
                 previewResources.removeProps(actor.getActorId());
             }
             if (rehearsal==null) applyActionEvents(sample, !windows.isEmpty());
+            else if (spawned && !rehearsal.cues().isEmpty()) {
+                var preview=ActorPreviewManager.getInstance().getPreview(actor.getActorId());
+                if (preview!=null) for (var cue:rehearsal.cues()) {
+                    if (cue.track()==ownerTrack) ActorAnimationEventEffects.getInstance()
+                            .dispatch(preview,cue.action(),cue.time(),actor.getActorId());
+                }
+            }
             lastSample = sample;
             lastTime = time;
         }

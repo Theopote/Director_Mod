@@ -69,6 +69,11 @@ public final class UiActorEditorOverrideProvider implements ActorEditorOverrideP
     }
 
     @Override
+    public com.director.timeline.playback.camera.CameraSample rehearsalCamera(com.director.timeline.actor.ActorTimelineSource source, com.director.timeline.playback.camera.CameraSample base) {
+        return com.director.ui.actor.pose.SoloRehearsal.rehearsalCamera(source,base);
+    }
+
+    @Override
     public com.director.actor.runtime.ActorRehearsalFrame rehearsal(com.director.timeline.actor.ActorTimelineSource source) {
         return com.director.ui.actor.pose.SoloRehearsal.frame(source);
     }
