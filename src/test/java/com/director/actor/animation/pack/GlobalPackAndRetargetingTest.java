@@ -144,5 +144,31 @@ class GlobalPackAndRetargetingTest {
         assertEquals(0.5f, marker.time(), 1e-4f); // 2.0s - 1.5s clipStart
         assertEquals(EntityActionClip.ActionType.ATTACH_PROP, marker.action().type());
         assertEquals("iron_axe", marker.action().params().get("propId"));
+
+        anim.setSourceClock(.25f, 4f);
+        anim.setSpeed(2);
+        var trimmed = ActorActionPackExporter.extractCurrentActorAction(
+                model, library, actorId, "Trim", "", "", List.of());
+        assertEquals(1.5f, trimmed.asset().markers().getFirst().time());
+
+        anim.setSourceClock(1.25f, 5f);
+        anim.setLoop(true);
+        sourceAsset.setLoopMode(AnimationLoopMode.LOOP);
+        var looped = ActorActionPackExporter.extractCurrentActorAction(
+                model, library, actorId, "Loop", "", "", List.of());
+        assertEquals(.5f, looped.asset().markers().getFirst().time());
+        sourceAsset.setLoopMode(AnimationLoopMode.PING_PONG);
+        var returning = ActorActionPackExporter.extractCurrentActorAction(
+                model, library, actorId, "Return", "", "", List.of());
+        assertEquals(2.5f, returning.asset().markers().getFirst().time());
+
+        model.setCurrentTime(1.25f);
+        spawn.setSourceClock(.5f, 6f);
+        spawn.setPreset(new com.director.timeline.model.entity.ActorPresetBinding(sourceAsset.id(), false, .5f,
+                com.director.actor.rig.skeleton.PoseBlendSettings.DEFAULT));
+        var preset = ActorActionPackExporter.extractCurrentActorAction(
+                model, library, actorId, "Preset", "", "", List.of());
+        assertEquals(.75f, preset.asset().markers().getFirst().time());
+        assertTrue(sourceAsset.markers().isEmpty());
     }
 }

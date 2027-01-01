@@ -4,6 +4,7 @@ import com.director.actor.animation.asset.AnimationAsset;
 import com.director.actor.animation.asset.AnimationAssetLibrary;
 import com.director.actor.animation.asset.AnimationAssetPersistence;
 import com.director.actor.animation.asset.AnimationMarker;
+import com.director.actor.animation.asset.AnimationLoopMode;
 import com.director.timeline.model.TimelineModel;
 import com.director.timeline.model.TimelineTrack;
 import com.director.timeline.model.entity.EntityActionClip;
@@ -53,23 +54,26 @@ public final class ActorActionPackExporter {
 
         float playhead = model.getCurrentTime();
         AnimationAsset sourceAsset = null;
-        float clipStart = 0f;
-        float clipEnd = 0f;
+        EntityClip owner = null;
+        float speed = 1f;
+        boolean loop = false;
 
         // 1. Prefer active EntityAnimationClip (including embedded bone animation on Spawn)
         EntityAnimationClip activeAnim = ActorAnimationTarget.resolve(model, track);
         if (activeAnim != null && activeAnim.getAnimationId() != null) {
             sourceAsset = library.find(activeAnim.getAnimationId()).orElse(null);
-            clipStart = activeAnim.getStartTime();
-            clipEnd = activeAnim.getEndTime();
+            owner = activeAnim;
+            speed = activeAnim.getSpeed();
+            loop = activeAnim.isLoop();
         }
         // 2. Fallback to active SpawnClip's primary preset if it references a project/global AnimationAsset
         if (sourceAsset == null) {
             EntitySpawnClip spawn = payload.findSpawnClipAt(playhead);
             if (spawn != null && spawn.getPreset() != null) {
                 sourceAsset = library.find(spawn.getPreset().animationId()).orElse(null);
-                clipStart = spawn.getStartTime();
-                clipEnd = spawn.getEndTime();
+                owner = spawn;
+                speed = spawn.getPreset().speed();
+                loop = spawn.getPreset().loop();
             }
         }
         if (sourceAsset == null) {
@@ -97,13 +101,15 @@ public final class ActorActionPackExporter {
 
         // Capture overlapping EntityActionClip prop events on this actor's track as AnimationMarkers
         int propEventsAdded = 0;
-        float span = Math.max(0.05f, clipEnd - clipStart);
+        float clipStart = owner.getStartTime();
+        float clipEnd = owner.getEndTime();
+        var mode = loop ? copy.loopMode() : AnimationLoopMode.ONCE;
         for (EntityClip clip : payload.getClips()) {
             if (!(clip instanceof EntityActionClip actionClip) || actionClip.isMuted()) continue;
             if (actionClip.getStartTime() < clipStart - 1e-4f || actionClip.getStartTime() > clipEnd + 1e-4f) continue;
             if (actionClip.getActionType() == null) continue;
-            float relTime = Math.clamp(actionClip.getStartTime() - clipStart, 0f, copy.duration());
-            if (span <= 0f) relTime = 0f;
+            // Markers live on the original asset clock, including a trimmed clip's source offset.
+            float relTime = copy.normalizeScaledTime(owner.sourceTime(actionClip.getStartTime()), speed, mode);
             Map<String, Object> paramsCopy = new LinkedHashMap<>(actionClip.getParams());
             String label = actionClip.getName() != null && !actionClip.getName().isBlank()
                     ? actionClip.getName()

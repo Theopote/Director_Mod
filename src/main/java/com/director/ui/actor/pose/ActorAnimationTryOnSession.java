@@ -53,6 +53,14 @@ public final class ActorAnimationTryOnSession {
     private double offset;
     private float speed=1;
     private boolean paused;
+    private boolean holdingSeek;
+
+    /** Explicit scrubbing includes the end pose. Ordinary playback wraps at the boundary. */
+    public synchronized float cursor(float duration) {
+        if (!(duration>0 && Float.isFinite(duration))) return 0;
+        float time=seconds();
+        return holdingSeek ? Math.min(time,duration) : time%duration;
+    }
 
     public synchronized boolean paused() { return paused; }
 
@@ -70,12 +78,15 @@ public final class ActorAnimationTryOnSession {
         offset=elapsed(now);
         startedAtNanos=now;
         paused=pause;
+        if (!pause) holdingSeek=false;
         speed=rate;
     }
 
     public synchronized void seek(float seconds) {
         if (animationId==null || !Float.isFinite(seconds)) return;
         offset=Math.max(0,seconds);
+        paused=true;
+        holdingSeek=true;
         startedAtNanos=nanoClock.getAsLong();
     }
 
@@ -114,6 +125,7 @@ public final class ActorAnimationTryOnSession {
         this.animationId = animationId;
         offset=0;
         paused=false;
+        holdingSeek=false;
         speed=1;
         this.startedAtNanos = nanoClock.getAsLong();
         return true;
@@ -127,6 +139,7 @@ public final class ActorAnimationTryOnSession {
         this.animationId = null;
         this.startedAtNanos = 0L;
         paused=false;
+        holdingSeek=false;
         offset=0;
         speed=1;
     }
@@ -179,11 +192,11 @@ public final class ActorAnimationTryOnSession {
         float elapsedSeconds = seconds();
         AnimationAsset asset = AnimationAssetLibrary.getInstance().find(animationId).orElse(null);
         if (asset != null) {
-            RigPose sampled = asset.sampleScaled(elapsedSeconds, 1.0f, AnimationLoopMode.LOOP);
+            RigPose sampled = asset.sampleScaled(elapsedSeconds, 1.0f, holdingSeek ? AnimationLoopMode.ONCE : AnimationLoopMode.LOOP);
             RigPose mapped = RigPoseComposer.promoteByBoneId(sampled, targetRig);
             return new TryOnDraftView(asset.id(), targetRig, mapped);
         }
-        RigPose builtinPose = AnimationDataSampler.sampleRig(animationId, targetRig, elapsedSeconds, true, 1.0f);
+        RigPose builtinPose = AnimationDataSampler.sampleRig(animationId, targetRig, elapsedSeconds, !holdingSeek, 1.0f);
         if (builtinPose == null) {
             stop();
             return null;

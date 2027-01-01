@@ -964,8 +964,8 @@ public final class ActorAnimationAssetPanel {
                         tryOn.transport(rate[0],!tryOn.paused());
                     ImGui.sameLine();
                     ImGui.setNextItemWidth(-1);
-                    float[] cursor={tryOn.seconds()%duration};
-                    if (ImGui.sliderFloat("##auditionTime",cursor,0,duration,"%.2f s")) tryOn.seek(cursor[0]);
+                    float[] cursor={tryOn.cursor(duration)};
+                    if (ImGui.sliderFloat("##auditionTime",cursor,0,duration,"%.2f s",imgui.flag.ImGuiSliderFlags.AlwaysClamp)) tryOn.seek(cursor[0]);
                 }
                 String insert=label("insert_motion")+String.format(java.util.Locale.ROOT,"  %.2f s",Math.max(.05f,duration/rate[0]));
                 if (ImGui.button(insert+"##insertMotion",-1,btnH))

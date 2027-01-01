@@ -102,6 +102,32 @@ class Phase28F2RAnimationTryOnCompatibilityTest {
 
     // ==================== Cross-rig matrix & transform/channel fidelity ====================
 
+    @Test void scrubbingHoldsFinalPoseAndResumingRestoresLoop() {
+        var actor=new Actor("Player",ActorType.PLAYER);
+        ActorRegistryManager.getInstance().registerActor(actor);
+        var id=actor.getActorId();
+        var asset=createKeyframedAsset("test:hold_end",ArticulatedPlayerRig.DEFINITION);
+        assertTrue(tryOn.start(model,id,asset.id()));
+        clockNanos.addAndGet(5_000_000_000L);
+        tryOn.transport(1,true);
+        assertEquals(1f,tryOn.cursor(asset.duration()));
+        tryOn.transport(1,false);
+        tryOn.seek(asset.duration());
+        assertTrue(tryOn.paused());
+        tryOn.transport(2,true);
+        clockNanos.addAndGet(1_000_000_000L);
+        assertEquals(asset.duration(),tryOn.cursor(asset.duration()));
+        assertEquals(asset.sample(2,AnimationLoopMode.ONCE).localTransform("head").translation(),
+                tryOn.previewDraft(id).authoredPose().localTransform("head").translation());
+        tryOn.transport(2,false);
+        assertEquals(0f,tryOn.cursor(asset.duration()));
+        assertEquals(asset.sample(0).localTransform("head").translation(),
+                tryOn.previewDraft(id).authoredPose().localTransform("head").translation());
+        clockNanos.addAndGet(250_000_000);
+        assertEquals(.5f,tryOn.cursor(asset.duration()));
+        assertEquals(1f,model.getCurrentTime());
+    }
+
     @Test void changingSpeedPauseAndSeekDoNotMoveTheTimeline() {
         var player=new Actor("P1",ActorType.PLAYER);
         ActorRegistryManager.getInstance().registerActor(player);
