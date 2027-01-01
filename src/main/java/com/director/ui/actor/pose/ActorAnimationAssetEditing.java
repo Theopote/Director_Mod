@@ -80,6 +80,22 @@ public final class ActorAnimationAssetEditing {
                 () -> applyMarkers(model, library, asset, after)));
     }
 
+    static void restoreEvents(TimelineModel model, AnimationAssetLibrary library, AnimationAsset asset,
+                              PerformanceEventEdits.Selection selection) {
+        requireEditing(model);
+        requireIdentity(library,asset);
+        if (!selection.review().matches(asset,asset.recipe()))
+            throw new IllegalArgumentException("事件已改变，请重新选择");
+        var before=java.util.List.copyOf(asset.markers());
+        var after=selection.review().resolve(selection.restore());
+        if (before.equals(after)) return;
+        if (after.stream().anyMatch(marker->marker.time()>asset.duration()))
+            throw new IllegalArgumentException("来源事件超出当前动作时长");
+        TimelineCommandBridge.execute(new StateChangeCommand(model,"Restore performance events",
+                ()->applyMarkers(model,library,asset,before),
+                ()->applyMarkers(model,library,asset,after)));
+    }
+
     private static void applyMarkers(TimelineModel model, AnimationAssetLibrary library, AnimationAsset asset,
                                      java.util.List<com.director.actor.animation.asset.AnimationMarker> markers) {
         requireIdentity(library, asset);

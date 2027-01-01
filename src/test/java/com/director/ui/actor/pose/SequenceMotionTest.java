@@ -112,6 +112,19 @@ class SequenceMotionTest {
         var next=new ActorPerformance.Recipe(ActorPerformance.GREETING,1,1,false,0,0,0,List.of(b,updated));
         var encoded=SequenceTemplate.decode(new SequenceTemplate(next,1).encode());
         var result=encoded.recipe().bake("project:after","After",original.rig());
+        var review=PerformanceEventEdits.review(restored,result.recipe());
+        var rows=review.rows();
+        assertEquals(1,rows.stream().filter(r->r.kind()==PerformanceEventEdits.Kind.OVERRIDE).count());
+        assertEquals(1,rows.stream().filter(r->r.kind()==PerformanceEventEdits.Kind.SUPPRESSED).count());
+        assertEquals(2,rows.stream().filter(r->r.kind()==PerformanceEventEdits.Kind.MOVE).count());
+        int suppressed=rows.indexOf(rows.stream().filter(r->r.kind()==PerformanceEventEdits.Kind.SUPPRESSED).findFirst().orElseThrow());
+        int override=rows.indexOf(rows.stream().filter(r->r.kind()==PerformanceEventEdits.Kind.OVERRIDE).findFirst().orElseThrow());
+        assertEquals(List.of("A","B","Override","A2"),review.resolve(java.util.Set.of(suppressed))
+                .stream().map(AnimationMarker::name).toList());
+        assertEquals(List.of("A","B","Renamed"),review.resolve(java.util.Set.of(override))
+                .stream().map(AnimationMarker::name).toList());
+        assertEquals(result.markers(),review.resolve(java.util.Set.of(suppressed,override)));
+        assertEquals(3,restored.markers().size());
         PerformanceEventEdits.preserve(restored,result);
         assertEquals(List.of("A","B","Override"),result.markers().stream().map(AnimationMarker::name).toList());
         assertEquals(markers.get(2).eventId(),result.markers().getFirst().eventId());
@@ -137,6 +150,28 @@ class SequenceMotionTest {
         PerformanceEventEdits.preserve(before,after);
         assertEquals(1,after.markers().size());
         assertEquals(.75f,after.markers().getFirst().time(),.0001f);
+    }
+
+    @Test void reviewDistinguishesReplacementRemovalAndNewSourceEvents() {
+        var input=source();
+        var sound=new AnimationMarker.Sound("minecraft:entity.player.levelup",.6f,1);
+        var id=java.util.UUID.randomUUID();
+        input.addMarker(new AnimationMarker(.2f,"Original",sound).identified(id));
+        input.addMarker(new AnimationMarker(.3f,"Removed",sound).identified(java.util.UUID.randomUUID()));
+        var step=new Step(SequenceMotion.capture(input)).independentCopy();
+        var old=new ActorPerformance.Recipe(ActorPerformance.GREETING,1,1,false,0,0,0,List.of(step))
+                .bake("project:before","Before",input.rig());
+        input.setMarkers(List.of(new AnimationMarker(.2f,"Replacement",sound).identified(id),
+                new AnimationMarker(.4f,"Added",sound).identified(java.util.UUID.randomUUID())));
+        var updated=new Step("embedded",1,1,0,.25f,SequenceMotion.capture(input),null,step.stepId());
+        var next=new ActorPerformance.Recipe(ActorPerformance.GREETING,1,1,false,0,0,0,List.of(updated));
+        var review=PerformanceEventEdits.review(old,next);
+        assertEquals(List.of(PerformanceEventEdits.Kind.REPLACE,PerformanceEventEdits.Kind.REMOVE,
+                PerformanceEventEdits.Kind.ADD),review.rows().stream().map(PerformanceEventEdits.Row::kind).toList());
+        var baked=next.bake("project:after","After",input.rig());
+        assertEquals(baked.markers(),review.resolve(java.util.Set.of()));
+        old.setMarkers(List.of());
+        assertThrows(IllegalArgumentException.class,()->review.apply(old,baked,java.util.Set.of()));
     }
 
     private AnimationAsset source() {

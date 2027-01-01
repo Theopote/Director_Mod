@@ -90,6 +90,7 @@ public final class ActorAnimationAssetPanel {
     private static int soloSection;
     private static ActorPerformance.Recipe loadedTiming;
     private static String eventSourceId;
+    private static final EventReviewPanel eventReview=new EventReviewPanel();
     private static ActorPerformance performanceChoice=ActorPerformance.GREETING;
     private static final ImString performanceSearch=new ImString(128);
     private static final float[] magnitude={1}, tempo={1};
@@ -291,6 +292,8 @@ public final class ActorAnimationAssetPanel {
         boolean add=trial && ImGui.button(label(staging.timing()==SoloStaging.Timing.PLAYHEAD?"performance_add":"solo_insert"),-1,0);
         ImGui.endDisabled();
         if (trial && target!=null) ImGui.textWrapped(label("update_hint")+" · "+target.getName());
+        if (!trial || target==null) eventReview.clear();
+        var selection=trial && target!=null?eventReview.draw(target,library.find(target.getAnimationId()).orElseThrow(),recipe):null;
         boolean update=trial && target!=null && ImGui.button(label("update_clip"),-1,0);
         ImGui.endDisabled();
         if (soloSection==0 && sequence.active()) {
@@ -305,7 +308,7 @@ public final class ActorAnimationAssetPanel {
             if (save) ActorAnimationAssetEditing.savePerformanceAsset(model,library,motion);
             else {
                 var track=ActorAnimationAssetEditing.resolveActorTrack(model,actorId);
-                if (update) ActorMotionDrop.savePerformance(model,track,target.getStartTime(),library,motion,tempo[0],target);
+                if (update) ActorMotionDrop.updateReviewed(model,track,library,motion,tempo[0],target,selection);
                 else ActorMotionDrop.stage(model,track,model.getCurrentTime(),library,motion,tempo[0],null,
                         staging.timing(),staging.gaze(),staging.atStops());
             }
@@ -792,6 +795,7 @@ public final class ActorAnimationAssetPanel {
         conflictChoice.set(0);
         catalogCache=new ActorAnimationCatalog.Cache();
         eventEditor.reset();
+        eventReview.clear();
         CrowdStagePanel.resetProject();
         CrowdFormationPanel.load(null);
     }

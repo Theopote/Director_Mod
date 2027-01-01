@@ -22,62 +22,106 @@ final class PerformanceEventEdits {
             if (!source.markers().equals(baked.markers())) baked.setMarkers(source.markers());
             return;
         }
+        review(source,baked.recipe()).apply(source,baked,Set.of());
+    }
+
+    record Selection(Review review,Set<Integer> restore) {
+        Selection { restore=Set.copyOf(restore); }
+    }
+
+    enum Kind { KEEP, MOVE, ADD, REMOVE, REPLACE, OVERRIDE, SUPPRESSED }
+    record Row(AnimationMarker before, AnimationMarker after, AnimationMarker original, Kind kind) {
+        boolean restorable() { return kind==Kind.OVERRIDE || kind==Kind.SUPPRESSED; }
+    }
+
+    record Review(AnimationAsset source,long revision,Recipe recipe,List<Row> rows) {
+        boolean matches(AnimationAsset current,Recipe target) {
+            return source==current && revision==current.revision() && recipe.equals(target);
+        }
+
+        List<AnimationMarker> resolve(Set<Integer> restore) {
+            var result=new ArrayList<AnimationMarker>();
+            for (int i=0;i<rows.size();i++) {
+                var row=rows.get(i);
+                var marker=row.restorable() && restore.contains(i)?row.original():row.after();
+                if (marker!=null) result.add(marker);
+            }
+            result.sort(Comparator.comparingDouble(AnimationMarker::time));
+            return List.copyOf(result);
+        }
+
+        void apply(AnimationAsset current,AnimationAsset baked,Set<Integer> restore) {
+            if (!matches(current,baked.recipe()) || source==baked)
+                throw new IllegalArgumentException("事件预览已过期，请重新检查目标动作");
+            var result=resolve(restore);
+            if (!result.equals(baked.markers())) baked.setMarkers(result);
+        }
+    }
+
+    static Review review(AnimationAsset source,Recipe target) {
         var old=source.recipe().eventOrigins();
-        if (old.isEmpty() && source.markers().isEmpty()) return;
-        var unmatched=new LinkedHashMap<>(old);
+        var next=target.eventOrigins();
+        var pending=new LinkedHashMap<>(next);
+        var byId=new HashMap<UUID,Recipe.EventOrigin>();
         var byValue=new HashMap<com.google.gson.JsonElement,Deque<Recipe.EventOrigin>>();
-        for (var entry:old.entrySet())
-            byValue.computeIfAbsent(json.toJsonTree(entry.getValue()),key->new ArrayDeque<>()).add(entry.getKey());
-        var manual=new ArrayList<AnimationMarker>();
+        old.forEach((origin,event)->{
+            byValue.computeIfAbsent(json.toJsonTree(event),key->new ArrayDeque<>()).add(origin);
+            if (event.eventId()!=null) byId.put(event.eventId(),origin);
+        });
+        next.forEach((origin,event)->{
+            if (event.eventId()!=null) byId.putIfAbsent(event.eventId(),origin);
+        });
+        var rows=new ArrayList<Row>();
+        float unit=source.recipe().rawDuration()/source.recipe().repeats();
+        float nextUnit=target.rawDuration()/target.repeats();
+        float duration=target.duration();
+        boolean unchanged=target.equals(source.recipe()) && duration==source.duration();
         for (var marker:source.markers()) {
             var matches=byValue.get(json.toJsonTree(marker));
-            if (matches==null || matches.isEmpty()) manual.add(marker);
-            else unmatched.remove(matches.removeFirst());
-        }
-        if (manual.isEmpty() && unmatched.isEmpty()) return;
-        var manualIds=new HashSet<UUID>();
-        for (var marker:manual) if (marker.eventId()!=null) manualIds.add(marker.eventId());
-        var result=new ArrayList<AnimationMarker>();
-        var oldById=new HashMap<UUID,AnimationMarker>();
-        var replacements=new HashMap<UUID,AnimationMarker>();
-        var next=baked.recipe().eventOrigins();
-        for (var entry:unmatched.entrySet()) {
-            var prior=entry.getValue();
-            if (prior.eventId()!=null) oldById.put(prior.eventId(),prior);
-            if (prior.eventId()!=null && next.containsKey(entry.getKey()))
-                replacements.put(prior.eventId(),next.get(entry.getKey()));
-        }
-        next.forEach((origin,marker)->{
-            if (!unmatched.containsKey(origin) && !manualIds.contains(marker.eventId())) result.add(marker);
-        });
-        float unit=source.recipe().rawDuration()/source.recipe().repeats();
-        float nextUnit=baked.recipe().rawDuration()/baked.recipe().repeats();
-        for (var marker:manual) {
-            float time=retime(marker.time(),source,baked,unit,nextUnit);
-            var replacement=replacements.get(marker.eventId());
-            if (replacement!=null) {
-                var prior=oldById.get(marker.eventId());
-                // Parameter-only overrides follow the step. Preserve a dragged offset in recipe seconds.
-                float delta=source.recipe().unmapped(marker.time())-source.recipe().unmapped(prior.time());
-                time=delta==0 ? replacement.time() : Math.clamp(baked.recipe().mapped(
-                        baked.recipe().unmapped(replacement.time())+delta),0,baked.duration());
+            boolean generated=matches!=null && !matches.isEmpty();
+            var origin=generated?matches.removeFirst():byId.get(marker.eventId());
+            var replacement=origin==null?null:pending.remove(origin);
+            if (generated) {
+                var after=unchanged?marker:replacement;
+                rows.add(new Row(marker,after,null,classify(marker,after)));
+                continue;
             }
-            result.add(new AnimationMarker(time,marker.name(),marker.sound(),marker.action(),marker.eventId()));
+            float time=unchanged?marker.time():retime(marker.time(),source,target,duration,unit,nextUnit);
+            var prior=old.get(origin);
+            if (!unchanged && replacement!=null && prior!=null) {
+                float delta=source.recipe().unmapped(marker.time())-source.recipe().unmapped(prior.time());
+                time=delta==0 ? replacement.time() : Math.clamp(target.mapped(
+                        target.unmapped(replacement.time())+delta),0,duration);
+            }
+            var after=time==marker.time()?marker:new AnimationMarker(time,marker.name(),marker.sound(),marker.action(),marker.eventId());
+            rows.add(new Row(marker,after,replacement,replacement!=null?Kind.OVERRIDE:classify(marker,after)));
         }
-        baked.setMarkers(result);
+        pending.forEach((origin,marker)->{
+            if (old.containsKey(origin))
+                rows.add(new Row(null,null,marker,Kind.SUPPRESSED));
+            else rows.add(new Row(null,marker,null,Kind.ADD));
+        });
+        return new Review(source,source.revision(),target,List.copyOf(rows));
+    }
+
+    private static Kind classify(AnimationMarker before,AnimationMarker after) {
+        if (after==null) return Kind.REMOVE;
+        if (!before.name().equals(after.name()) ||
+                !json.toJsonTree(before.resolvedAction()).equals(json.toJsonTree(after.resolvedAction())))
+            return Kind.REPLACE;
+        return before.time()==after.time()?Kind.KEEP:Kind.MOVE;
     }
 
     private static final com.google.gson.Gson json=new com.google.gson.Gson();
 
-    private static float retime(float time,AnimationAsset source,AnimationAsset baked,float unit,float nextUnit) {
+    private static float retime(float time,AnimationAsset source,Recipe after,float duration,float unit,float nextUnit) {
         var before=source.recipe();
-        var after=baked.recipe();
         if (time<=0) return 0;
-        if (time>=source.duration()) return baked.duration();
+        if (time>=source.duration()) return duration;
         float local=before.unmapped(time);
         int cycle=Math.min(before.repeats()-1,(int)(local/unit));
         float phase=Math.clamp((local-cycle*unit)/unit,0,1);
         float mapped=after.mapped((Math.min(cycle,after.repeats()-1)+phase)*nextUnit);
-        return Math.clamp(mapped,0,baked.duration());
+        return Math.clamp(mapped,0,duration);
     }
 }

@@ -15,6 +15,7 @@ final class AssetEventEditor {
     private final ActorAnimationEventPanel form=new ActorAnimationEventPanel();
     private final ImFloat seconds=new ImFloat();
     private final ImString name=new ImString(256);
+    private final EventReviewPanel recovery=new EventReviewPanel();
     private AnimationAsset source;
     private TimelineModel project;
     private long revision;
@@ -24,6 +25,7 @@ final class AssetEventEditor {
     private record Drag(float x,float width,float time,long context) {}
 
     void reset() {
+        recovery.clear();
         project=null;
         source=null;
         drag=null;
@@ -76,6 +78,7 @@ final class AssetEventEditor {
 
     void render(TimelineModel model,AnimationAssetLibrary library,AnimationAsset asset,boolean readOnly) {
         if (project!=model || source!=asset || revision!=asset.revision()) {
+            recovery.clear();
             source=asset;
             project=model;
             revision=asset.revision();
@@ -89,7 +92,14 @@ final class AssetEventEditor {
         }
         try {
             ImGui.textWrapped(tr("hint"));
-            if (asset.recipe()!=null) ImGui.textWrapped(tr("recipe"));
+            if (asset.recipe()!=null) {
+                ImGui.textWrapped(tr("recipe"));
+                var selection=recovery.draw(null,asset,asset.recipe());
+                if (!selection.restore().isEmpty() && ImGui.button(tr("restore_selected"),-1,0)) {
+                    ActorAnimationAssetPanel.run(()->ActorAnimationAssetEditing.restoreEvents(model,library,asset,selection));
+                    return;
+                }
+            }
             strip(library);
             var markers=asset.markers();
             if (!markers.isEmpty() && ImGui.beginCombo("##markerSelect",index<0?tr("choose"):title(markers.get(index)))) {

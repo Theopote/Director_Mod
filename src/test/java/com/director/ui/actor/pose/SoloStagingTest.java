@@ -1128,6 +1128,42 @@ class SoloStagingTest {
         }
     }
 
+    @Test void restoringSourceEventsIsAtomicUndoableAndRejectsStaleChoices() {
+        var input=new AnimationAsset("project:input","Input",motion.rig(),1,AnimationLoopMode.ONCE);
+        var sound=new AnimationMarker.Sound("minecraft:entity.player.levelup",.6f,1);
+        input.addMarker(new AnimationMarker(.25f,"Cue",sound));
+        var step=new Step(com.director.actor.animation.SequenceMotion.capture(input)).independentCopy();
+        var recipe=new ActorPerformance.Recipe(ActorPerformance.GREETING,1,1,false,0,0,0,List.of(step));
+        var asset=recipe.bake("project:recover","Recover",motion.rig());
+        var expected=List.copyOf(asset.markers());
+        asset.setMarkers(List.of());
+        var lib=new AnimationAssetLibrary();
+        assertTrue(lib.addIfAbsent(asset));
+        var review=PerformanceEventEdits.review(asset,recipe);
+        var choice=new PerformanceEventEdits.Selection(review,java.util.Set.of(0));
+        ActorAnimationAssetEditing.restoreEvents(model,lib,asset,choice);
+        assertEquals(expected,asset.markers());
+        assertThrows(IllegalArgumentException.class,()->ActorAnimationAssetEditing.restoreEvents(model,lib,asset,choice));
+        assertTrue(history.undo());
+        assertTrue(asset.markers().isEmpty());
+        assertTrue(history.redo());
+        assertEquals(expected,asset.markers());
+
+        asset.setMarkers(List.of());
+        ActorMotionDrop.stage(model,first,1,library,asset,1,null,PLAYHEAD,null);
+        var clip=inserted();
+        var replacement=recipe.bake("project:restored","Restored",asset.rig());
+        var staged=new PerformanceEventEdits.Selection(PerformanceEventEdits.review(asset,recipe),java.util.Set.of(0));
+        ActorMotionDrop.updateReviewed(model,first,library,replacement,1,clip,staged);
+        assertTrue(asset.markers().isEmpty());
+        assertEquals(expected,library.find(clip.getAnimationId()).orElseThrow().markers());
+        assertTrue(history.undo());
+        assertSame(asset,library.find(clip.getAnimationId()).orElseThrow());
+        assertFalse(library.contains(replacement.id()));
+        assertTrue(history.redo());
+        assertSame(replacement,library.find(clip.getAnimationId()).orElseThrow());
+    }
+
     @Test void assetEventEditsRetimingCopyAndUndoFeedOrdinaryClips() {
         var library=AnimationAssetLibrary.getInstance();
         var asset=new AnimationAsset("project:event_strip","Strip",motion.rig(),2,AnimationLoopMode.ONCE);

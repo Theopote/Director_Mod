@@ -185,6 +185,18 @@ public record ActorMotionDrop(TimelineModel owner,String id,Object source,float 
     static void stage(TimelineModel model,TimelineTrack track,float playhead,AnimationAssetLibrary library,
                       AnimationAsset asset,float rate,EntityAnimationClip target,SoloStaging.Timing timing,
                       ActorCrowd.Gaze requested,boolean atStops,Batch group) {
+        stage(model,track,playhead,library,asset,rate,target,timing,requested,atStops,group,null);
+    }
+
+    static void updateReviewed(TimelineModel model,TimelineTrack track,AnimationAssetLibrary library,
+                               AnimationAsset asset,float rate,EntityAnimationClip target,PerformanceEventEdits.Selection selection) {
+        stage(model,track,target.getStartTime(),library,asset,rate,target,SoloStaging.Timing.PLAYHEAD,
+                null,false,null,selection);
+    }
+
+    private static void stage(TimelineModel model,TimelineTrack track,float playhead,AnimationAssetLibrary library,
+                      AnimationAsset asset,float rate,EntityAnimationClip target,SoloStaging.Timing timing,
+                      ActorCrowd.Gaze requested,boolean atStops,Batch group,PerformanceEventEdits.Selection selection) {
         requireEditable(model);
         if (track==null || track.getActorTrackPayload()==null || !(rate>=.25f && rate<=4))
             throw new IllegalArgumentException("请选择有效演员轨道和速度");
@@ -257,7 +269,8 @@ public record ActorMotionDrop(TimelineModel owner,String id,Object source,float 
             return;
         }
         check.run();
-        PerformanceEventEdits.preserve(original,asset);
+        if (selection==null) PerformanceEventEdits.preserve(original,asset);
+        else selection.review().apply(original,asset,selection.restore());
         float oldEnd=target.getEndTime(),oldSpeed=target.getSpeed();
         String oldId=target.getAnimationId(),oldName=target.getName();
         var change=new ActorAnimationAssetCommand.Change(()->{
