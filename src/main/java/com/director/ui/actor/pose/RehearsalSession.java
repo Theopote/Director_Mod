@@ -23,12 +23,19 @@ abstract class RehearsalSession {
     private final IdentityHashMap<AnimationAsset,HeldPose> held=new IdentityHashMap<>();
 
     final RigPose sampleMotion(AnimationAsset asset,float elapsed,float speed) {
-        if (!paused) return asset.sampleScaled(elapsed,speed,AnimationLoopMode.ONCE);
+        var metrics=ActorPerformanceMetrics.get();
+        if (!paused) {
+            if (metrics.isEnabled()) metrics.rehearsalSamples.incrementAndGet();
+            return asset.sampleScaled(elapsed,speed,AnimationLoopMode.ONCE);
+        }
         float time=asset.normalizeScaledTime(elapsed,speed,AnimationLoopMode.ONCE);
         var entry=held.get(asset);
         if (entry==null || entry.revision()!=asset.revision() || entry.time()!=time) {
             entry=new HeldPose(asset.revision(),time,asset.sample(time,AnimationLoopMode.ONCE));
             held.put(asset,entry);
+            if (metrics.isEnabled()) metrics.rehearsalSamples.incrementAndGet();
+        } else if (metrics.isEnabled()) {
+            metrics.rehearsalHits.incrementAndGet();
         }
         // Runtime layers can mutate a pose. Only immutable bone transforms are shared.
         return entry.pose().copy();

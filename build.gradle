@@ -94,6 +94,15 @@ test {
 	useJUnitPlatform()
 }
 
+tasks.register("benchmarkActorCrowd", JavaExec) {
+    group = "verification"
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = "com.director.ui.actor.pose.ActorCrowdBenchmark"
+    maxHeapSize = "1g"
+    args layout.buildDirectory.file("reports/actor-crowd.csv").get().asFile.absolutePath
+}
+
 tasks.register("benchmarkBlockAnimation", JavaExec) {
 	group = "verification"
 	dependsOn testClasses

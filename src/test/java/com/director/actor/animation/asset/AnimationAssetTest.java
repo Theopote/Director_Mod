@@ -13,6 +13,34 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class AnimationAssetTest {
     @Test
+    void directSamplingMatchesTrackAndMergeForEveryChannelMask() {
+        var rig = HumanoidRig.DEFINITION;
+        int arm = rig.requireBoneIndex(HumanoidRig.RIGHT_ARM);
+        for (int mask = 0; mask <= RigPose.ALL_CHANNELS; mask++) {
+            var asset = new AnimationAsset("test:mask", "Mask", rig, 2, AnimationLoopMode.ONCE);
+            var track = asset.getOrCreateBoneTrack(HumanoidRig.RIGHT_ARM);
+            for (float time : new float[]{0, 2}) {
+                if ((mask & RigPose.TRANSLATION) != 0)
+                    track.translation().put(time, new Vector3f(time, 1, -time), InterpolationMode.SMOOTH);
+                if ((mask & RigPose.ROTATION) != 0)
+                    track.rotation().put(time, new Quaternionf().rotationXYZ(.3f, time, -.7f), InterpolationMode.LINEAR);
+                if ((mask & RigPose.SCALE) != 0)
+                    track.scale().put(time, new Vector3f(1 + time), InterpolationMode.STEP);
+            }
+            for (float time : new float[]{0, .17f, 1.5f, 2, .25f}) {
+                var expected = new RigPose(rig);
+                expected.setLocalTransform(arm, track.sample(time, rig.bone(arm).restLocal()), mask);
+                var actual = asset.sample(time);
+                assertEquals(expected.authoredBones(), actual.authoredBones());
+                assertEquals(mask, actual.authoredChannels(arm));
+                assertEquals(expected.localTransform(arm).translation(), actual.localTransform(arm).translation());
+                assertEquals(expected.localTransform(arm).rotation(), actual.localTransform(arm).rotation());
+                assertEquals(expected.localTransform(arm).scale(), actual.localTransform(arm).scale());
+            }
+        }
+    }
+
+    @Test
     void scaleOnlyAnimationPreservesLowerLayerRotationAndTranslation() {
         var asset = new AnimationAsset("scale", "Scale", HumanoidRig.DEFINITION, 2f, AnimationLoopMode.ONCE);
         asset.getOrCreateBoneTrack(HumanoidRig.RIGHT_ARM).scale()

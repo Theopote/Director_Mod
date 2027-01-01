@@ -90,9 +90,9 @@ public final class AnimationAsset {
         for (Map.Entry<String, BoneTrack> entry : boneTracks.entrySet()) {
             if (entry.getValue().isEmpty()) continue;
             int boneIndex = rig.requireBoneIndex(entry.getKey());
-            result.setLocalTransform(boneIndex,
-                    entry.getValue().sample(localTime, rig.bone(boneIndex).restLocal()),
-                    entry.getValue().authoredChannels());
+            BoneTrack track = entry.getValue();
+            result.applySample(boneIndex, track.translation().sampleIfKeyed(localTime),
+                    track.rotation().sampleIfKeyed(localTime), track.scale().sampleIfKeyed(localTime));
         }
         return result;
     }

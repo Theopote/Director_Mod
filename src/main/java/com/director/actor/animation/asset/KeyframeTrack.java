@@ -85,6 +85,14 @@ public final class KeyframeTrack<T> {
 
     public T sample(float time, T fallback) {
         if (keyframes.isEmpty()) return values.copy(fallback);
+        return sampleKeyed(time);
+    }
+
+    T sampleIfKeyed(float time) {
+        return keyframes.isEmpty() ? null : sampleKeyed(time);
+    }
+
+    private T sampleKeyed(float time) {
         if (time <= keyframes.getFirst().time()) return values.copy(keyframes.getFirst().value());
         if (time >= keyframes.getLast().time()) return values.copy(keyframes.getLast().value());
 

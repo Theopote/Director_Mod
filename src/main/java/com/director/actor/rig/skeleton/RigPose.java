@@ -1,6 +1,8 @@
 package com.director.actor.rig.skeleton;
 
 import org.joml.Matrix4f;
+import org.joml.Quaternionf;
+import org.joml.Vector3f;
 
 import java.util.Arrays;
 import java.util.BitSet;
@@ -62,6 +64,17 @@ public final class RigPose {
                 (channels & TRANSLATION) != 0 ? transform.translation() : current.translation(),
                 (channels & ROTATION) != 0 ? transform.rotation() : current.rotation(),
                 (channels & SCALE) != 0 ? transform.scale() : current.scale());
+        authoredBones.set(index);
+        authoredChannels[index] |= channels;
+    }
+
+    /** Apply sparse animation samples. A null channel retains its previous value and authored state. */
+    public void applySample(int boneIndex, Vector3f translation, Quaternionf rotation, Vector3f scale) {
+        int index = checkedIndex(boneIndex);
+        int channels = (translation == null ? 0 : TRANSLATION)
+                | (rotation == null ? 0 : ROTATION) | (scale == null ? 0 : SCALE);
+        if (channels == 0) return;
+        localTransforms[index] = new BoneTransform(localTransforms[index], translation, rotation, scale);
         authoredBones.set(index);
         authoredChannels[index] |= channels;
     }

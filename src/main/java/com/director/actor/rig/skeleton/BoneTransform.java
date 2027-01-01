@@ -24,6 +24,18 @@ public final class BoneTransform {
         }
     }
 
+    // Unchanged vectors can be shared internally because accessors always return copies.
+    BoneTransform(BoneTransform base, Vector3f position, Quaternionf orientation, Vector3f size) {
+        translation = position == null ? base.translation : new Vector3f(position);
+        scale = size == null ? base.scale : new Vector3f(size);
+        // Preserve the two normalization steps previously done by track sampling and pose merge.
+        rotation = orientation == null ? new Quaternionf(base.rotation).normalize()
+                : new Quaternionf(orientation).normalize().normalize();
+        if (!translation.isFinite() || !rotation.isFinite() || !scale.isFinite()) {
+            throw new IllegalArgumentException("Bone transform must contain finite values");
+        }
+    }
+
     public static BoneTransform identity() {
         return IDENTITY;
     }

@@ -30,6 +30,8 @@ public final class ActorPerformanceMetrics {
     public final AtomicLong frameTotalNanos = new AtomicLong();
     public final AtomicLong frameMaxNanos = new AtomicLong();
 
+    public final AtomicLong rehearsalSamples = new AtomicLong();
+    public final AtomicLong rehearsalHits = new AtomicLong();
     public final AtomicLong poseEvalCount = new AtomicLong();
     public final AtomicLong poseEvalNanos = new AtomicLong();
     public final AtomicLong historicalPoseRebuildCount = new AtomicLong();
@@ -121,6 +123,8 @@ public final class ActorPerformanceMetrics {
         frameCount.set(0);
         frameTotalNanos.set(0);
         frameMaxNanos.set(0);
+        rehearsalSamples.set(0);
+        rehearsalHits.set(0);
         poseEvalCount.set(0);
         poseEvalNanos.set(0);
         historicalPoseRebuildCount.set(0);
@@ -176,12 +180,13 @@ public final class ActorPerformanceMetrics {
         double maxFrameMs = frameMaxNanos.get() / 1_000_000.0;
         return String.format(java.util.Locale.ROOT,
                 "ActorPerf[actors=%d/%d, props=%d, frames=%d (avg=%.3fms max=%.3fms), "
-                        + "pose=%d (%.2fms, histRebuild=%d), path=%d (%.2fms), rel=%d (%.2fms), "
+                        + "rehearsal(samples=%d, heldHits=%d), pose=%d (%.2fms, histRebuild=%d), path=%d (%.2fms), rel=%d (%.2fms), "
                         + "prop(eval=%d %.2fms, compile=%d/%d, spawnIdx=%d, inc=%d, full=%d, cpHit=%d, histQ=%d, exec=%d, inv=%d), "
                         + "propVisualSync=%d (attempt=%d, noop=%d, pos=%d, xform=%d, ctx=%d, rebuild=%d, vis=%d, %.2fms, created=%d, discarded=%d, reused=%d), "
                         + "cache(clip=%d/%d inv=%d, pose=%d/%d inv=%d, prop=%d/%d)]",
                 activeActorCount.get(), actorTrackCount.get(), activePropCount.get(),
                 frames, avgFrameMs, maxFrameMs,
+                rehearsalSamples.get(), rehearsalHits.get(),
                 poseEvalCount.get(), poseEvalNanos.get() / 1_000_000.0, historicalPoseRebuildCount.get(),
                 pathSampleCount.get(), pathSampleNanos.get() / 1_000_000.0,
                 relationEvalCount.get(), relationEvalNanos.get() / 1_000_000.0,
