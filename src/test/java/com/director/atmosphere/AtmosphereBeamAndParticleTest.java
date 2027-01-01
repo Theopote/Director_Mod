@@ -108,8 +108,28 @@ class AtmosphereBeamAndParticleTest {
                 assertTrue(p.z() >= center.z - half.z - 1e-6 && p.z() <= center.z + half.z + 1e-6);
                 assertTrue(Float.isFinite(p.size()) && p.size() > 0f);
                 assertTrue(p.alpha() >= 0f && p.alpha() <= 1f);
+                assertEquals(preset.shape(), p.shape());
             }
         }
+
+        // Verify distinct visual profiles across presets
+        List<AmbientParticleField.Particle> dust = AmbientParticleField.sample(
+                AmbientParticlePreset.DUST, 0.8f, 0.5f, 0f, 3.0, center, half, false, 200);
+        List<AmbientParticleField.Particle> fireflies = AmbientParticleField.sample(
+                AmbientParticlePreset.FIREFLIES, 0.8f, 0.5f, 0f, 3.0, center, half, false, 200);
+        List<AmbientParticleField.Particle> leaves = AmbientParticleField.sample(
+                AmbientParticlePreset.FALLING_LEAVES, 0.8f, 0.5f, 0f, 3.0, center, half, false, 200);
+        List<AmbientParticleField.Particle> ash = AmbientParticleField.sample(
+                AmbientParticlePreset.ASH, 0.8f, 0.5f, 0f, 3.0, center, half, false, 200);
+
+        double avgDustSize = dust.stream().mapToDouble(AmbientParticleField.Particle::size).average().orElse(0);
+        double avgLeafSize = leaves.stream().mapToDouble(AmbientParticleField.Particle::size).average().orElse(0);
+        assertTrue(avgLeafSize > avgDustSize * 3.0, "Falling leaves should be substantially larger than dust motes");
+        assertTrue(fireflies.stream().allMatch(p -> p.glowing() && p.glowScale() >= 3.0f),
+                "Fireflies should all carry large luminous halos");
+        assertTrue(ash.stream().anyMatch(AmbientParticleField.Particle::glowing)
+                && ash.stream().anyMatch(p -> !p.glowing()),
+                "Ash should mix glowing embers with dark charcoal flakes");
     }
 
     @Test
