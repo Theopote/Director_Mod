@@ -34,6 +34,7 @@ public final class TimelineDragHandles {
         public final TimelineClip clip;
         public final com.director.timeline.model.clip.ClipKeyframe keyframe;
         public float currentTime;
+        public boolean dragActivated;
 
         public KeyframeHandle(
                 TimelineTrack track,
@@ -52,6 +53,7 @@ public final class TimelineDragHandles {
         public TimelineTrack currentTrack;
         public final TimelineSelectable keyframe;
         public float currentTime;
+        public boolean dragActivated;
 
         public AutomationKeyframeHandle(TimelineTrack track, TimelineSelectable keyframe) {
             this.originalTrack = track;

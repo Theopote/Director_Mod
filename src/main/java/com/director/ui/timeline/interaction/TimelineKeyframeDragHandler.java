@@ -175,7 +175,7 @@ public final class TimelineKeyframeDragHandler {
             return;
         }
 
-        if (!isActiveTrackForKeyframe(track)) {
+        if (!isActiveTrackForKeyframe(track, keyframe)) {
             return;
         }
 
@@ -298,9 +298,17 @@ public final class TimelineKeyframeDragHandler {
             return;
         }
 
-        if (!isActiveTrackForKeyframe(handle.currentTrack)) {
+        if (!isActiveTrackForKeyframe(handle.currentTrack, handle.keyframe)) {
             snapGuideState.clear();
             return;
+        }
+
+        // 4px 拖动死区：避免点击选中关键帧（尤其是正交关键帧）时因鼠标未完全对准中心而瞬间移动位置
+        if (!handle.dragActivated) {
+            if (Math.abs(mouseX - interactionManager.getDragStartMouseX()) < 4.0f) {
+                return;
+            }
+            handle.dragActivated = true;
         }
 
         TimelineSnapping.Result snap = TimelineSnapping.snapTime(
@@ -373,7 +381,7 @@ public final class TimelineKeyframeDragHandler {
                 commandHistory.executeCommand(
                         new MoveAutomationKeyframeBetweenTracksCommand(
                                 model, handle.originalTrack, handle.currentTrack, handle.keyframe, originalTime, finalTime));
-            } else if (!commitGroup(group, finalTime - originalTime) && Math.abs(finalTime - originalTime) > 0.001f) {
+            } else if (handle.dragActivated && !commitGroup(group, finalTime - originalTime) && Math.abs(finalTime - originalTime) > 0.001f) {
                 if (handle.keyframe instanceof CameraKeyframe cameraKeyframe
                         && handle.currentTrack != null
                         && handle.currentTrack.findCustomPathClipForKeyframe(cameraKeyframe) != null) {
@@ -448,7 +456,15 @@ public final class TimelineKeyframeDragHandler {
     }
 
     private boolean isActiveTrackForKeyframe(TimelineTrack track) {
+        return isActiveTrackForKeyframe(track, null);
+    }
+
+    private boolean isActiveTrackForKeyframe(TimelineTrack track, TimelineSelectable keyframe) {
         if (track == null) {
+            return true;
+        }
+        // Phase 2.12-C.1 (C-R02): 激活轨道决定输出，但不阻止编辑未激活轨道上的正交关键帧
+        if (keyframe instanceof com.director.timeline.model.camera.path.OrthoPathClip.OrthoKeyframe) {
             return true;
         }
         if (track.getType() == TrackType.CAMERA) {
