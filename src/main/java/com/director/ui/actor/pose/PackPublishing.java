@@ -31,7 +31,7 @@ final class PackPublishing {
         description.set(value.description());
         tags.set(value.tags());
         license.set(value.terms().license());
-        dependencies.set(String.join("\n",value.terms().dependencies()));
+        dependencies.set(value.terms().lines());
         originalTags=value.originalTags();
         cover=value.cover();
         pool.clear();
@@ -141,7 +141,7 @@ final class PackPublishing {
     }
 
     Terms terms() {
-        return new Terms(license.get(),dependencies.get().lines().filter(s->!s.isBlank()).toList());
+        return Terms.parse(license.get(),dependencies.get());
     }
 
     void termsControls() {

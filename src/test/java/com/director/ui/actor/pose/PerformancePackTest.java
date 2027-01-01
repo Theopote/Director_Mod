@@ -26,6 +26,63 @@ class PerformancePackTest {
         return AnimationPackIO.exportPack(file,"test:show","Show","Creator",version,"","",List.of(),assets,presets);
     }
 
+    private AnimationPackManifest dependencyPack(Path dir,String id,String version,String lines) throws Exception {
+        return AnimationPackIO.exportPack(dir.resolve(id+".dirpack"),id,id,"Alex",version,"","",List.of(),
+                List.of(),templates,null,AnimationPackManifest.Terms.parse("",lines));
+    }
+
+    @Test void followsSharedDependenciesAndRechecksAfterDisable() throws Exception {
+        var dir=Files.createDirectory(root.resolve("deps"));
+        dependencyPack(dir,"base","1.2","");
+        dependencyPack(dir,"left","1","base >= 1.2.0");
+        dependencyPack(dir,"right","1","base >= 1.10");
+        var top=dependencyPack(dir,"top","1","left\nright");
+        var store=GlobalAnimationPackStore.forDirectory(dir);
+        store.syncInto(new AnimationAssetLibrary());
+        var report=store.dependencies(top);
+        assertTrue(report.warning());
+        assertEquals(3,report.findings().size());
+        var issue=report.findings().getLast();
+        assertEquals("top → right → base",issue.path());
+        assertEquals(GlobalAnimationPackStore.DependencyStatus.OUTDATED,issue.status());
+        assertEquals("1.2",issue.installed());
+        assertEquals("1.10",issue.minimum());
+        assertEquals(List.of("left","right","top"),store.affectedByDisabling("base"));
+        store.setActive(store.active("base"),false);
+        assertEquals(GlobalAnimationPackStore.DependencyStatus.DISABLED,store.dependencies(top).findings().getLast().status());
+        store.setActive(store.active("right"),false);
+        assertEquals(List.of("left","top"),store.affectedByDisabling("base"));
+    }
+
+    @Test void cyclesAndPreviewReplacementUseCandidateDependencies() throws Exception {
+        var dir=Files.createDirectory(root.resolve("cycles"));
+        var a=dependencyPack(dir,"a","1","b");
+        dependencyPack(dir,"b","1","a");
+        dependencyPack(dir,"legacy","beta","");
+        var store=GlobalAnimationPackStore.forDirectory(dir);
+        store.syncInto(new AnimationAssetLibrary());
+        var cycle=store.dependencies(a).findings().getLast();
+        assertEquals(GlobalAnimationPackStore.DependencyStatus.CYCLE,cycle.status());
+        assertEquals("a → b → a",cycle.path());
+        assertEquals(List.of("b"),store.affectedByDisabling("a"));
+        var next=dependencyPack(root,"a","2","legacy >= 1");
+        assertEquals(GlobalAnimationPackStore.DependencyStatus.UNKNOWN_VERSION,
+                store.dependencies(next).findings().getFirst().status());
+        var nested=dependencyPack(root,"preview","1","a");
+        assertTrue(store.hasUnavailableDependencies(nested));
+        var noCycle=dependencyPack(root,"a","3","legacy");
+        assertFalse(store.hasUnavailableDependencies(noCycle));
+        assertTrue(store.hasUnavailableDependencies(a));
+    }
+
+    @Test void versionedDependenciesRejectInvalidDeclarations() {
+        var terms=AnimationPackManifest.Terms.parse("","base>=1.2\nprops");
+        assertEquals("base >= 1.2\nprops",terms.lines());
+        assertThrows(IllegalArgumentException.class,()->AnimationPackManifest.Terms.parse("","base >= beta"));
+        assertThrows(IllegalArgumentException.class,()->AnimationPackManifest.Terms.parse("","base>=1\nbase>=2"));
+        assertThrows(IllegalArgumentException.class,()->new AnimationPackManifest.Terms("",List.of(),java.util.Map.of("a","1")));
+    }
+
     @Test void brokenPackWithMissingMotionCannotSatisfyDependency() throws Exception {
         var dir=Files.createDirectory(root.resolve("packs"));
         try (var zip=new java.util.zip.ZipOutputStream(Files.newOutputStream(dir.resolve("bad.dirpack")))) {
@@ -70,7 +127,7 @@ class PerformancePackTest {
         javax.imageio.ImageIO.write(new java.awt.image.BufferedImage(16,9,2),"png",png.toFile());
         var a=ActorPerformance.GREETING.bake("test:greet","File greeting",HumanoidRig.DEFINITION,1,1);
         var b=ActorPerformance.GREETING.bake("test:other","Other",HumanoidRig.DEFINITION,1,1);
-        var terms=new AnimationPackManifest.Terms("署名 Alex\n仅限演示",List.of("other:scene","other:scene"));
+        var terms=AnimationPackManifest.Terms.parse("署名 Alex\n仅限演示","other:scene >= 1.2\nother:scene");
         var manifest=AnimationPackIO.exportPack(dirpack,"community:festival","彩排","Alex","1.2.9","Show","简介",
                 List.of("stage show","庆典"),List.of(a,b),templates,PackCover.read(png),terms);
         var source=PublicationDraft.from(AnimationPackIO.inspectPack(dirpack));

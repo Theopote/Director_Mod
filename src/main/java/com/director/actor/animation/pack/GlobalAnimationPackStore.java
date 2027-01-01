@@ -46,7 +46,7 @@ public final class GlobalAnimationPackStore {
     public synchronized PackCover.Thumbnail cover(Slot slot) { return covers.get(slot.file()); }
     private String lastFingerprint;
     public synchronized List<Slot> slots() { return slots; }
-    public enum DependencyStatus { ACTIVE, DISABLED, MISSING, INVALID }
+    public enum DependencyStatus { ACTIVE, DISABLED, MISSING, INVALID, OUTDATED, UNKNOWN_VERSION, CYCLE }
 
     private java.util.Map<String,DependencyStatus> dependencyStates=java.util.Map.of();
 
@@ -54,10 +54,18 @@ public final class GlobalAnimationPackStore {
         return dependencyStates.getOrDefault(id,DependencyStatus.MISSING);
     }
 
+    private PackDependencies graph=new PackDependencies(List.of(),java.util.Map.of());
+
+    public synchronized PackDependencies.Report dependencies(AnimationPackManifest pack) {
+        return graph.inspect(pack);
+    }
+
+    public synchronized List<String> affectedByDisabling(String id) {
+        return graph.dependents(id);
+    }
+
     public synchronized boolean hasUnavailableDependencies(AnimationPackManifest pack) {
-        for (String id:pack.terms().dependencies())
-            if (dependencyStatus(id)!=DependencyStatus.ACTIVE) return true;
-        return false;
+        return dependencies(pack).warning();
     }
 
     public synchronized Slot active(String id) {
@@ -197,8 +205,7 @@ public final class GlobalAnimationPackStore {
     }
 
     public static boolean newer(String candidate,String current) {
-        if (!candidate.matches("[0-9]{1,9}(?:[.][0-9]{1,9}){0,3}") ||
-                !current.matches("[0-9]{1,9}(?:[.][0-9]{1,9}){0,3}")) return false;
+        if (!AnimationPackManifest.numericVersion(candidate) || !AnimationPackManifest.numericVersion(current)) return false;
         String[] a=candidate.split("[.]"), b=current.split("[.]");
         for (int i=0;i<Math.max(a.length,b.length);i++) {
             int x=i<a.length ? Integer.parseInt(a[i]) : 0;
@@ -342,6 +349,7 @@ public final class GlobalAnimationPackStore {
             manifests=List.of();
             slots=List.of();
             dependencyStates=java.util.Map.of();
+            graph=new PackDependencies(slots,dependencyStates);
             covers.clear();
             lastFingerprint = null;
             return;
@@ -401,6 +409,7 @@ public final class GlobalAnimationPackStore {
             else if (states.get(id)!=DependencyStatus.ACTIVE) states.put(id,DependencyStatus.INVALID);
         }
         dependencyStates=java.util.Map.copyOf(states);
+        graph=new PackDependencies(slots,dependencyStates);
         cachedAssets = List.copyOf(loaded);
         cachedPackCount = validPacks;
         manifests=List.copyOf(summaries);

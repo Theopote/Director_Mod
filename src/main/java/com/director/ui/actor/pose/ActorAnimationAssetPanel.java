@@ -1756,7 +1756,7 @@ public final class ActorAnimationAssetPanel {
 
     private static String version(String input) {
         String value=input.strip();
-        if (!value.matches("[0-9]{1,9}(?:[.][0-9]{1,9}){0,3}")) throw new IllegalArgumentException(label("invalid_version"));
+        if (!AnimationPackManifest.numericVersion(value)) throw new IllegalArgumentException(label("invalid_version"));
         return value;
     }
 
@@ -1791,15 +1791,22 @@ public final class ActorAnimationAssetPanel {
         var terms=pack.terms();
         ImGui.textWrapped(terms.license().isBlank()?label("pack_unspecified"):label("pack_license")+" · "+terms.license());
         var store=GlobalAnimationPackStore.getInstance();
-        for (String id:terms.dependencies()) {
-            String status=switch (store.dependencyStatus(id)) {
+        var report=store.dependencies(pack);
+        for (var item:report.findings()) {
+            String status=switch (item.status()) {
                 case ACTIVE -> "dependency_active";
                 case DISABLED -> "dependency_disabled";
                 case MISSING -> "dependency_missing";
                 case INVALID -> "dependency_invalid";
+                case CYCLE -> "dependency_cycle";
+                case OUTDATED -> "dependency_outdated";
+                case UNKNOWN_VERSION -> "dependency_unknown";
             };
-            ImGui.textWrapped(label(status)+" · "+id);
+            String minimum=item.minimum()==null?"":" >= "+item.minimum();
+            String installed=item.installed()==null?"":" ("+item.installed()+")";
+            ImGui.textWrapped(label(status)+" · "+item.path()+minimum+installed);
         }
+        if (report.omitted()>0) ImGui.textWrapped(label("dependency_more")+" "+report.omitted());
         ImGui.textDisabled(label("template_count")+" "+pack.templates().size());
     }
 
@@ -1858,6 +1865,13 @@ public final class ActorAnimationAssetPanel {
                             if (ImGui.button(label(slot.active()?"remove_pack":"restore_pack"))) pendingToggle=slot;
                         } else {
                             ImGui.textWrapped(label(slot.active()?"remove_question":"restore_question"));
+                            if (slot.active()) {
+                                var affected=store.affectedByDisabling(pack.packId());
+                                if (!affected.isEmpty()) {
+                                    ImGui.textWrapped(label("dependency_impact")+" "+affected.size());
+                                    for (String id:affected) ImGui.textWrapped("• "+id);
+                                }
+                            }
                             if (ImGui.button(label("confirm_pack_change"))) {
                                 try {
                                     store.setActive(slot,!slot.active());

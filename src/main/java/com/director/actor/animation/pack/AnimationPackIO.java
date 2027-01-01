@@ -367,6 +367,8 @@ public final class AnimationPackIO {
         if (!manifest.terms().license().isEmpty()) root.addProperty("license",manifest.terms().license());
         if (!manifest.terms().dependencies().isEmpty())
             root.add("dependencies",GSON.toJsonTree(manifest.terms().dependencies()));
+        if (!manifest.terms().minimumVersions().isEmpty())
+            root.add("minimumVersions",GSON.toJsonTree(manifest.terms().minimumVersions()));
         JsonArray tags = new JsonArray();
         manifest.tags().forEach(tags::add);
         root.add("tags", tags);
@@ -434,7 +436,18 @@ public final class AnimationPackIO {
         }
         if (root.has("license") && (!root.get("license").isJsonPrimitive() || !root.getAsJsonPrimitive("license").isString()))
             throw new IllegalArgumentException("Invalid license text");
-        var terms=new AnimationPackManifest.Terms(optString(root,"license"),dependencies);
+        var minimums=new java.util.LinkedHashMap<String,String>();
+        if (root.has("minimumVersions")) {
+            var versions=root.getAsJsonObject("minimumVersions");
+            if (versions.size()>64) throw new IllegalArgumentException("Too many minimum versions");
+            for (var pair:versions.entrySet()) {
+                var value=pair.getValue();
+                if (!value.isJsonPrimitive() || !value.getAsJsonPrimitive().isString())
+                    throw new IllegalArgumentException("Invalid minimum version");
+                minimums.put(pair.getKey(),value.getAsString());
+            }
+        }
+        var terms=new AnimationPackManifest.Terms(optString(root,"license"),dependencies,minimums);
         return new AnimationPackManifest(
                 format,schemaVersion,packId,name,author,version,category,description,tags,entries,templates,terms);
     }

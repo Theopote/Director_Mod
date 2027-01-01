@@ -24,7 +24,33 @@ public record AnimationPackManifest(
         List<PerformanceTemplate> templates,
         Terms terms
 ) {
-    public record Terms(String license,List<String> dependencies) {
+    public record Terms(String license,List<String> dependencies,java.util.Map<String,String> minimumVersions) {
+        public Terms(String license,List<String> dependencies) {
+            this(license,dependencies,java.util.Map.of());
+        }
+
+        public static Terms parse(String license,String lines) {
+            var ids=new java.util.ArrayList<String>();
+            var versions=new java.util.LinkedHashMap<String,String>();
+            for (String line:lines.lines().toList()) {
+                if (line.isBlank()) continue;
+                int split=line.indexOf(">=");
+                String id=(split<0?line:line.substring(0,split)).strip();
+                ids.add(id);
+                if (split>=0) {
+                    String version=line.substring(split+2).strip();
+                    String previous=versions.put(id,version);
+                    if (previous!=null && !previous.equals(version))
+                        throw new IllegalArgumentException("Conflicting minimum versions: "+id);
+                }
+            }
+            return new Terms(license,ids,versions);
+        }
+
+        public String lines() { return lines(dependencies,minimumVersions); }
+        private static String lines(List<String> ids,java.util.Map<String,String> versions) {
+            return String.join("\n",ids.stream().map(id->versions.containsKey(id)?id+" >= "+versions.get(id):id).toList());
+        }
         public static final Terms EMPTY=new Terms("",List.of());
         public Terms {
             license=license==null?"":license.strip();
@@ -38,7 +64,12 @@ public record AnimationPackManifest(
                 ids.add(id);
             }
             dependencies=List.copyOf(ids);
-            if (ids.size()>64 || String.join("\n",ids).getBytes(java.nio.charset.StandardCharsets.UTF_8).length>=4096)
+            minimumVersions=minimumVersions==null?java.util.Map.of():java.util.Map.copyOf(minimumVersions);
+            for (var entry:minimumVersions.entrySet()) {
+                if (!ids.contains(entry.getKey()) || !numericVersion(entry.getValue()))
+                    throw new IllegalArgumentException("Invalid minimum version: "+entry.getKey()+" >= "+entry.getValue());
+            }
+            if (ids.size()>64 || lines(dependencies,minimumVersions).getBytes(java.nio.charset.StandardCharsets.UTF_8).length>=4096)
                 throw new IllegalArgumentException("Too many dependencies (max 64 IDs, 4095 UTF-8 bytes)");
         }
     }
@@ -48,6 +79,10 @@ public record AnimationPackManifest(
             List<PerformanceTemplate> templates) {
         this(format,schemaVersion,packId,name,author,version,category,description,tags,entries,templates,Terms.EMPTY);
     }
+    public static boolean numericVersion(String value) {
+        return value!=null && value.matches("[0-9]{1,9}(?:[.][0-9]{1,9}){0,3}");
+    }
+
     public static final String FORMAT_ID = "director:animation_pack";
     public static final int CURRENT_SCHEMA_VERSION = 2;
 
