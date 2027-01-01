@@ -17,6 +17,7 @@ import com.director.timeline.playback.camera.TimelineCameraController;
 import com.director.ui.feedback.InlineNotice;
 import com.director.ui.properties.Card;
 import com.director.ui.properties.IPropertyAdapter;
+import com.director.ui.properties.NumericFieldReset;
 import com.director.ui.properties.PropertyRow;
 import com.director.ui.theme.Icons;
 import com.director.ui.theme.UITheme;
@@ -180,6 +181,13 @@ public final class OrthoPathClipPropertyAdapter implements IPropertyAdapter<Orth
                         refreshPreview(model);
                         modified = true;
                     }
+                    if (NumericFieldReset.apply(fov, OrthoPathClip.DEFAULT_TELEPHOTO_FOV)) {
+                        OrthoPathClip before = clip.copy();
+                        clip.setTelephotoFov(fov[0]);
+                        commitSnapshot(model, clip, before, "Reset telephoto FOV");
+                        modified = true;
+                    }
+                    NumericFieldReset.tip("2.0°");
                     InlineNotice.draw(InlineNotice.Level.INFO, tr("gui.director.camera.ortho.hint.telephoto"));
                 }
 
@@ -285,6 +293,14 @@ public final class OrthoPathClipPropertyAdapter implements IPropertyAdapter<Orth
                     refreshPreview(model, playhead);
                     modified = true;
                 }
+                if (NumericFieldReset.apply(halfH, OrthoPathClip.DEFAULT_ORTHO_HALF_HEIGHT)) {
+                    OrthoPathClip before = clip.copy();
+                    applyLiveChange(clip, playhead, live.targetCenter(), live.yaw(), live.pitch(),
+                            halfH[0], clip.isManualClippingPlanes(), live.nearPlane(), live.farPlane());
+                    commitSnapshot(model, clip, before, "Reset ortho half height");
+                    modified = true;
+                }
+                NumericFieldReset.tip("16.0");
 
                 // 快捷视野缩放（0.5x 放大细节 / 2x 扩大范围）
                 PropertyRow.field(tr("gui.director.camera.ortho.quick_zoom"));
@@ -355,6 +371,13 @@ public final class OrthoPathClipPropertyAdapter implements IPropertyAdapter<Orth
                     refreshPreview(model, playhead);
                     modified = true;
                 }
+                if (NumericFieldReset.apply(pullbackArr, 64.0f)) {
+                    OrthoPathClip before = clip.copy();
+                    clip.setPullbackDistance(pullbackArr[0]);
+                    commitSnapshot(model, clip, before, "Reset ortho pullback");
+                    modified = true;
+                }
+                NumericFieldReset.tip("64");
 
                 // 实时显示正交摄像机世界坐标，并在落入虚空/实心方块或近裁切面越过目标时给出警告
                 Vec3d camPos = live.cameraPosition();
@@ -385,6 +408,13 @@ public final class OrthoPathClipPropertyAdapter implements IPropertyAdapter<Orth
                     clip.setFramingPadding(padPct[0] / 100.0f);
                     modified = true;
                 }
+                if (NumericFieldReset.apply(padPct, OrthoPathClip.DEFAULT_FRAMING_PADDING * 100.0f)) {
+                    OrthoPathClip before = clip.copy();
+                    clip.setFramingPadding(padPct[0] / 100.0f);
+                    commitSnapshot(model, clip, before, "Reset ortho padding");
+                    modified = true;
+                }
+                NumericFieldReset.tip("15%");
 
                 Vec3d center = live.targetCenter();
                 float[] pos = { (float) center.x, (float) center.y, (float) center.z };
@@ -407,6 +437,15 @@ public final class OrthoPathClipPropertyAdapter implements IPropertyAdapter<Orth
                     refreshPreview(model, playhead);
                     modified = true;
                 }
+                float defaultYaw = clip.getViewPreset().defaultYaw();
+                if (NumericFieldReset.apply(yawArr, defaultYaw)) {
+                    OrthoPathClip before = clip.copy();
+                    applyLiveChange(clip, playhead, live.targetCenter(), yawArr[0], live.pitch(),
+                            live.orthoHalfHeight(), clip.isManualClippingPlanes(), live.nearPlane(), live.farPlane());
+                    commitSnapshot(model, clip, before, "Reset ortho yaw");
+                    modified = true;
+                }
+                NumericFieldReset.tip(String.format(java.util.Locale.ROOT, "%.1f°", defaultYaw));
 
                 float[] pitchArr = { live.pitch() };
                 PropertyRow.field(tr("gui.director.camera.ortho.pitch"));
@@ -416,6 +455,15 @@ public final class OrthoPathClipPropertyAdapter implements IPropertyAdapter<Orth
                     refreshPreview(model, playhead);
                     modified = true;
                 }
+                float defaultPitch = clip.getViewPreset().defaultPitch();
+                if (NumericFieldReset.apply(pitchArr, defaultPitch)) {
+                    OrthoPathClip before = clip.copy();
+                    applyLiveChange(clip, playhead, live.targetCenter(), live.yaw(), pitchArr[0],
+                            live.orthoHalfHeight(), clip.isManualClippingPlanes(), live.nearPlane(), live.farPlane());
+                    commitSnapshot(model, clip, before, "Reset ortho pitch");
+                    modified = true;
+                }
+                NumericFieldReset.tip(String.format(java.util.Locale.ROOT, "%.1f°", defaultPitch));
             } finally {
                 ImGui.endDisabled();
             }
@@ -444,6 +492,14 @@ public final class OrthoPathClipPropertyAdapter implements IPropertyAdapter<Orth
                         refreshPreview(model, playhead);
                         modified = true;
                     }
+                    if (NumericFieldReset.apply(nearArr, 0.1f)) {
+                        OrthoPathClip before = clip.copy();
+                        applyLiveChange(clip, playhead, live.targetCenter(), live.yaw(), live.pitch(),
+                                live.orthoHalfHeight(), true, nearArr[0], live.farPlane());
+                        commitSnapshot(model, clip, before, "Reset ortho near plane");
+                        modified = true;
+                    }
+                    NumericFieldReset.tip("0.10");
                     float[] farArr = { live.farPlane() };
                     PropertyRow.field(tr("gui.director.camera.ortho.far_plane"));
                     if (ImGui.dragFloat("##orthoFar", farArr, 2.0f, Math.max(OrthoPathClip.MIN_FAR_PLANE, live.nearPlane() + 0.5f),
@@ -453,6 +509,14 @@ public final class OrthoPathClipPropertyAdapter implements IPropertyAdapter<Orth
                         refreshPreview(model, playhead);
                         modified = true;
                     }
+                    if (NumericFieldReset.apply(farArr, 1000.0f)) {
+                        OrthoPathClip before = clip.copy();
+                        applyLiveChange(clip, playhead, live.targetCenter(), live.yaw(), live.pitch(),
+                                live.orthoHalfHeight(), true, live.nearPlane(), farArr[0]);
+                        commitSnapshot(model, clip, before, "Reset ortho far plane");
+                        modified = true;
+                    }
+                    NumericFieldReset.tip("1000.0");
                 } else if (clip.getViewPreset().isSection()) {
                     float[] secOffset = { clip.getSectionNearOffset() };
                     PropertyRow.field(tr("gui.director.camera.ortho.section_offset"));
@@ -462,6 +526,13 @@ public final class OrthoPathClipPropertyAdapter implements IPropertyAdapter<Orth
                         refreshPreview(model, playhead);
                         modified = true;
                     }
+                    if (NumericFieldReset.apply(secOffset, 0.0f)) {
+                        OrthoPathClip before = clip.copy();
+                        clip.setSectionNearOffset(secOffset[0]);
+                        commitSnapshot(model, clip, before, "Reset section offset");
+                        modified = true;
+                    }
+                    NumericFieldReset.tip("0.0");
                 }
 
                 waterFillEnabled.set(clip.isWaterSectionFillEnabled());
@@ -479,6 +550,13 @@ public final class OrthoPathClipPropertyAdapter implements IPropertyAdapter<Orth
                         refreshPreview(model, playhead);
                         modified = true;
                     }
+                    if (NumericFieldReset.apply(opacityPct, 42.0f)) {
+                        OrthoPathClip before = clip.copy();
+                        clip.setWaterSectionFillOpacity(opacityPct[0] / 100.0f);
+                        commitSnapshot(model, clip, before, "Reset water fill opacity");
+                        modified = true;
+                    }
+                    NumericFieldReset.tip("42%");
                 }
 
                 hideCloudsBox.set(clip.isHideClouds());
