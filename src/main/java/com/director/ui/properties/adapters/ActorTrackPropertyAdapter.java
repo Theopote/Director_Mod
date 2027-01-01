@@ -138,6 +138,7 @@ public final class ActorTrackPropertyAdapter implements IPropertyAdapter<Timelin
                 renderActorClipButton(track, ActorTrackClipKind.POSE);
                 ImGui.tableNextColumn();
                 renderActorClipButton(track, ActorTrackClipKind.STATE);
+        renderActorClipButton(track, ActorTrackClipKind.DIALOGUE);
                 ImGui.endTable();
             }
             ImGui.endDisabled();
@@ -245,6 +246,10 @@ public final class ActorTrackPropertyAdapter implements IPropertyAdapter<Timelin
             case STATE:
                 label = TimelinePropertyAdapterI18n.tr(DirectorLang.Properties.AdapterTimelineTrack.ACTOR_CLIP_STATE);
                 tooltip = TimelinePropertyAdapterI18n.tr(DirectorLang.Properties.AdapterTimelineTrack.ACTOR_CLIP_STATE_TOOLTIP);
+                break;
+            case DIALOGUE:
+                label = "对话气泡";
+                tooltip = "在演员头顶添加对话气泡子片段";
                 break;
             default:
                 throw new IllegalStateException("Unhandled ActorTrackClipKind: " + kind);

@@ -641,9 +641,6 @@ public class TimelineContextMenuFactory {
         } else if (track != null && track.getType() == TrackType.PARTICLE) {
             addParticleEmitterSubmenu(builder, track, safeTime);
             builder.separator();
-        } else if (track != null && track.getType() == TrackType.DIALOGUE) {
-            addDialogueBubbleSubmenu(builder, track, safeTime);
-            builder.separator();
         }
 
         TimelineContextMenuBuilder.SubMenuBuilder addTrackSubmenu = builder.submenu(tr(DirectorLang.Timeline.ContextMenu.NEW_TRACK_SUBMENU));
@@ -660,62 +657,6 @@ public class TimelineContextMenuFactory {
                         new TimelineMarker(tr(DirectorLang.Timeline.DefaultNames.MARKER_AT, formatTime(safeTime)), safeTime)));
 
         return builder.build();  // ⭐⭐ 修复：使用 build() 而不是 open()，由 openContextMenuForHit 统一打开
-    }
-
-    private void addDialogueBubbleSubmenu(TimelineContextMenuBuilder builder, TimelineTrack track, float startTime) {
-        String menuTitle = "添加对话气泡";
-        if (track.isLocked()) {
-            builder.submenu(menuTitle)
-                    .disabledItem(tr(DirectorLang.Timeline.ContextMenu.TRACK_LOCKED))
-                    .end();
-            return;
-        }
-        float safeStart = Float.isFinite(startTime) ? Math.max(0f, startTime) : Math.max(0f, model.getCurrentTime());
-        var sub = builder.submenu(menuTitle);
-        boolean hasActors = false;
-        java.util.Set<java.util.UUID> seen = new java.util.HashSet<>();
-        for (TimelineTrack t : model.getTracks()) {
-            var actor = t != null ? t.getActorTrackPayload() : null;
-            if (actor == null || actor.getActorRef() == null) continue;
-            java.util.UUID actorId = actor.getActorRef().getActorId();
-            if (!seen.add(actorId)) continue;
-            hasActors = true;
-            String actorName = actor.getDisplayName();
-            sub.item(actorName + " 说话", () -> insertNewDialogueClip(track, safeStart, actorId, actorName + "：你好！"));
-        }
-        if (hasActors) {
-            sub.separator();
-        }
-        sub.item("固定坐标气泡（旁白/说明牌）", () -> insertNewDialogueClip(track, safeStart, null, "场景说明文字"));
-        sub.end();
-    }
-
-    private void insertNewDialogueClip(
-            TimelineTrack track,
-            float startTime,
-            java.util.UUID actorId,
-            String defaultText) {
-        if (track == null || track.isLocked() || model == null || model.isPlaying()) return;
-        net.minecraft.util.math.Vec3d pos = com.director.ui.properties.adapters.ParticleEmitterClipPropertyAdapter.resolveCrosshairOrFrontPos();
-        var cfg = com.director.dialogue.DialogueConfig.defaults(
-                actorId, defaultText, com.director.dialogue.SpeechBubbleStyle.SPEECH, pos.x, pos.y, pos.z);
-        float endTime = startTime + 3.0f;
-        var clip = new com.director.dialogue.DialogueClip(
-                com.director.dialogue.DialogueClip.summarizeText(defaultText, cfg.style()),
-                startTime, endTime, cfg);
-        var cmd = new com.director.ui.timeline.commands.InsertClipCommand(model, track, clip, ignored -> {}, null);
-        var res = commandHistory != null
-                ? commandHistory.executeCommand(cmd)
-                : (track.addClip(clip)
-                        ? com.director.ui.timeline.commands.TimelineCommand.Result.APPLIED
-                        : com.director.ui.timeline.commands.TimelineCommand.Result.REJECTED);
-        if (res == com.director.ui.timeline.commands.TimelineCommand.Result.APPLIED) {
-            if (model.getDuration() < endTime) {
-                model.setDuration(endTime);
-            }
-            model.selectItem(clip, false);
-            DirectorServices.get().uiSelection().setSelection(com.director.ui.selection.SelectionType.CLIP, clip);
-        }
     }
 
     private void addParticleEmitterSubmenu(TimelineContextMenuBuilder builder, TimelineTrack track, float startTime) {
@@ -1178,6 +1119,8 @@ public class TimelineContextMenuFactory {
                             )
                             .item(tr(DirectorLang.Timeline.ContextMenu.ENTITY_STATE), () ->
                                     createAuthoredActorClip(track, ActorTrackClipKind.STATE), null, block)
+                            .item("对话气泡", () ->
+                                    createAuthoredActorClip(track, ActorTrackClipKind.DIALOGUE), null, block)
                             // Spawn-owned LookAt interval (not a track-level LookAt clip).
                             .item(tr("gui.director.actor.clip.create.look_at_spawn_interval"), () ->
                                     createAuthoredActorClip(track, ActorTrackClipKind.LOOK_AT_CAMERA), null, block)

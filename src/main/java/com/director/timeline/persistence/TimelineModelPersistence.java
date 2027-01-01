@@ -376,6 +376,9 @@ public class TimelineModelPersistence {
         public Boolean sneaking, sprinting, glowing, invulnerable;
         public Float stateVisibility;
 
+        // ===== EntityDialogueClip =====
+        public com.director.dialogue.DialogueConfig dialogueConfig;
+
         // ===== EntityActionClip =====
         public String actionType;       // EntityActionClip.ActionType.name()
         public Map<String, Object> actionParams = new HashMap<>();
@@ -512,7 +515,6 @@ public class TimelineModelPersistence {
         public float lightFadeIn;
         public float lightFadeOut;
         public com.director.atmosphere.ParticleEmitterConfig particleEmitter;
-        public com.director.dialogue.DialogueConfig dialogue;
         public String label;
         public float startTime;
         public float endTime;
@@ -990,9 +992,6 @@ public class TimelineModelPersistence {
                 }
                 if (clip instanceof com.director.atmosphere.ParticleEmitterClip emitter) {
                     clipDTO.particleEmitter = emitter.getConfig();
-                }
-                if (clip instanceof com.director.dialogue.DialogueClip dialogue) {
-                    clipDTO.dialogue = dialogue.getConfig();
                 }
                 clipDTO.label = clip.getLabel();
                 clipDTO.startTime = clip.getStartTime();
@@ -1638,8 +1637,6 @@ public class TimelineModelPersistence {
                         ? new com.director.core.voxel.VoxelClip(clipDTO.label, clipDTO.startTime, clipDTO.endTime, clipDTO.voxel)
                         : restoredTrack.getType() == TrackType.PARTICLE
                         ? new com.director.atmosphere.ParticleEmitterClip(clipDTO.label, clipDTO.startTime, clipDTO.endTime, clipDTO.particleEmitter)
-                        : restoredTrack.getType() == TrackType.DIALOGUE
-                        ? new com.director.dialogue.DialogueClip(clipDTO.label, clipDTO.startTime, clipDTO.endTime, clipDTO.dialogue)
                         : restoredTrack.getType()==TrackType.LIGHT
                         ? new com.director.lighting.LightTimelineClip(clipDTO.label,clipDTO.startTime,clipDTO.endTime,lightId)
                         : (restoredTrack.getType() == TrackType.AUDIO)
@@ -2344,6 +2341,7 @@ public class TimelineModelPersistence {
                 var intervals = new ArrayList<EntityClipDTO>();
                 sc.getLookTargets().forEach(look -> intervals.add(entityClipToDTO(look)));
                 sc.getStateIntervals().forEach(state -> intervals.add(entityClipToDTO(state)));
+                sc.getDialogueIntervals().forEach(dialogue -> intervals.add(entityClipToDTO(dialogue)));
                 sc.getActionIntervals().forEach(action -> intervals.add(entityClipToDTO(action)));
                 sc.getPoseIntervals().forEach(pose -> intervals.add(entityClipToDTO(pose)));
                 if (!intervals.isEmpty()) cdto.spawnIntervals = intervals;
@@ -2389,6 +2387,9 @@ public class TimelineModelPersistence {
                 cdto.glowing = stc.getGlowingOverride();
                 cdto.invulnerable = stc.getInvulnerableOverride();
                 cdto.stateVisibility = stc.getVisibilityOverride();
+            }
+            case com.director.timeline.model.entity.EntityDialogueClip dc -> {
+                cdto.dialogueConfig = dc.getConfig();
             }
             case com.director.timeline.model.entity.EntityActionClip xac -> {
                 cdto.actionType = xac.getActionType() != null ? xac.getActionType().name() : null;
@@ -2654,6 +2655,7 @@ public class TimelineModelPersistence {
                             switch (interval.clipType) {
                                 case "LOOK_AT" -> sc.addLookTarget((com.director.timeline.model.entity.EntityLookAtClip) entityClipFromDTO(interval));
                                 case "STATE" -> sc.addStateInterval((com.director.timeline.model.entity.EntityStateClip) entityClipFromDTO(interval));
+                                case "DIALOGUE" -> sc.addDialogueInterval((com.director.timeline.model.entity.EntityDialogueClip) entityClipFromDTO(interval));
                                 case "ACTOR_ACTION" -> sc.addActionInterval((com.director.timeline.model.entity.ActorActionClip) entityClipFromDTO(interval));
                                 case "ACTOR_POSE" -> sc.addPoseInterval((com.director.timeline.model.entity.ActorPoseClip) entityClipFromDTO(interval));
                                 default -> LOGGER.warn("Unsupported spawn interval type {}", interval.clipType);
@@ -2724,6 +2726,9 @@ public class TimelineModelPersistence {
                 if (cdto.glowing != null) stc.setGlowing(cdto.glowing);
                 if (cdto.invulnerable != null) stc.setInvulnerable(cdto.invulnerable);
                 if (cdto.stateVisibility != null) stc.setVisibility(cdto.stateVisibility);
+            }
+            case com.director.timeline.model.entity.EntityDialogueClip dc -> {
+                if (cdto.dialogueConfig != null) dc.setConfig(cdto.dialogueConfig);
             }
             case com.director.timeline.model.entity.EntityActionClip xac -> {
                 if (cdto.actionType != null) {
@@ -2876,6 +2881,7 @@ public class TimelineModelPersistence {
             case ACTOR_POSE -> new com.director.timeline.model.entity.ActorPoseClip(id, cname, cdto.startTime, cdto.endTime);
             case ACTOR_ROUTE -> new com.director.timeline.model.entity.ActorRouteClip(id, cname, cdto.startTime, cdto.endTime);
             case ACTOR_RELATION -> new com.director.timeline.model.entity.ActorRelationClip(id, cname, cdto.startTime, cdto.endTime);
+            case DIALOGUE -> new com.director.timeline.model.entity.EntityDialogueClip(id, cname, cdto.startTime, cdto.endTime);
         };
         clip.setSourceClock(cdto.sourceOffset == null ? 0 : cdto.sourceOffset, cdto.sourceLength);
         clip.setMuted(cdto.muted);

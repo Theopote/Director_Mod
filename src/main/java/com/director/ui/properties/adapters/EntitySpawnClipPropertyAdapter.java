@@ -8,6 +8,7 @@ import com.director.ui.properties.actor.ActorClipInspectorGesture;
 import com.director.timeline.model.entity.EntitySpawnClip;
 import com.director.timeline.model.entity.EntityClip;
 import com.director.timeline.model.entity.EntityLookAtClip;
+import com.director.timeline.model.entity.EntityDialogueClip;
 import com.director.timeline.model.entity.EntityStateClip;
 import com.director.timeline.model.entity.ActorActionClip;
 import com.director.timeline.model.entity.ActorPoseClip;
@@ -17,6 +18,8 @@ public class EntitySpawnClipPropertyAdapter implements IPropertyAdapter<EntitySp
     private final com.director.ui.properties.actor.ActorOwnedIntervalsPropertyUI ownedIntervals =
             new com.director.ui.properties.actor.ActorOwnedIntervalsPropertyUI();
     private final java.util.Map<com.director.timeline.model.entity.EntityStateClip, EntityStateClipPropertyAdapter> stateInspectors =
+            new java.util.IdentityHashMap<>();
+    private final java.util.Map<EntityDialogueClip, EntityDialogueClipPropertyAdapter> dialogueInspectors =
             new java.util.IdentityHashMap<>();
     private final java.util.Map<com.director.timeline.model.entity.ActorActionClip, ActorActionClipPropertyAdapter> actionInspectors =
             new java.util.IdentityHashMap<>();
@@ -35,6 +38,7 @@ public class EntitySpawnClipPropertyAdapter implements IPropertyAdapter<EntitySp
         var context = PropertyContextService.get();
         ownedIntervals.retain(source);
         stateInspectors.keySet().retainAll(source.getStateIntervals());
+        dialogueInspectors.keySet().retainAll(source.getDialogueIntervals());
         actionInspectors.keySet().retainAll(source.getActionIntervals());
         poseInspectors.keySet().retainAll(source.getPoseIntervals());
         if (extraOwner == null || !extraOwner.equals(source.getId())) {
@@ -435,6 +439,7 @@ public class EntitySpawnClipPropertyAdapter implements IPropertyAdapter<EntitySp
             rows.addAll(source.getActionIntervals());
             rows.addAll(source.getPoseIntervals());
             rows.addAll(source.getStateIntervals());
+            rows.addAll(source.getDialogueIntervals());
             rows.addAll(source.getLookTargets());
             rows.sort((left, right) -> {
                 int at = Boolean.compare(covers(right, time), covers(left, time));
@@ -447,6 +452,7 @@ public class EntitySpawnClipPropertyAdapter implements IPropertyAdapter<EntitySp
                     case ActorActionClip ignored -> ActorPropertyAdapterI18n.tr("gui.director.properties.adapter.timeline.track.actor_clip_action");
                     case ActorPoseClip ignored -> ActorPropertyAdapterI18n.tr("gui.director.properties.adapter.timeline.track.actor_clip_pose");
                     case EntityStateClip ignored -> ActorPropertyAdapterI18n.tr("gui.director.properties.adapter.timeline.track.actor_clip_state");
+                    case EntityDialogueClip ignored -> "对话气泡";
                     case EntityLookAtClip ignored -> ActorPropertyAdapterI18n.tr("gui.director.properties.adapter.timeline.track.actor_clip_look_at");
                     default -> clip.getClass().getSimpleName();
                 };
@@ -480,6 +486,8 @@ public class EntitySpawnClipPropertyAdapter implements IPropertyAdapter<EntitySp
                 case EntityLookAtClip look -> lookInspector.renderInterval(look, source);
                 case EntityStateClip state -> stateInspectors.computeIfAbsent(state, ignored -> new EntityStateClipPropertyAdapter())
                         .renderInterval(state, source);
+                case EntityDialogueClip dialogue -> dialogueInspectors.computeIfAbsent(dialogue, ignored -> new EntityDialogueClipPropertyAdapter())
+                        .renderInterval(dialogue, source);
                 case ActorActionClip action -> actionInspectors.computeIfAbsent(action, ignored -> new ActorActionClipPropertyAdapter())
                         .renderInterval(action, source);
                 case ActorPoseClip pose -> poseInspectors.computeIfAbsent(pose, ignored -> new ActorPoseClipPropertyAdapter())

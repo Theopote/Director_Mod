@@ -160,15 +160,6 @@ public final class DeleteActorCommand extends BaseTimelineCommand {
         var references = new ArrayList<TargetReference>();
         for (TimelineTrack track : model.getAllTracks()) {
             if (tracks.stream().anyMatch(entry -> entry.track() == track)) continue;
-            if (track.getType() == com.director.timeline.model.TrackType.DIALOGUE) {
-                for (var clip : track.getClips()) {
-                    if (clip instanceof com.director.dialogue.DialogueClip dc) {
-                        captureReference(references,
-                                () -> dc.getConfig().actorId(),
-                                nextId -> dc.setConfig(dc.getConfig().withActorId(nextId)));
-                    }
-                }
-            }
             for (var path : track.getCameraPathClips()) {
                 captureReference(references, path::getLookAtActorId, path::setLookAtActorId);
                 if (path instanceof com.director.timeline.model.camera.path.FollowPathClip follow)

@@ -71,7 +71,7 @@ public final class ActorEditTargetResolver {
         if (interval instanceof EntityLookAtClip) return ActorEditTargetKind.RELATION_OR_INTERACTION;
         if (interval instanceof ActorPoseClip || interval instanceof EntityAnimationClip)
             return ActorEditTargetKind.ANIMATION_CLIP;
-        if (interval instanceof EntityStateClip) return ActorEditTargetKind.ANIMATION_CLIP;
+        if (interval instanceof EntityStateClip || interval instanceof com.director.timeline.model.entity.EntityDialogueClip) return ActorEditTargetKind.ANIMATION_CLIP;
         return ActorEditTargetKind.UNKNOWN;
     }
 

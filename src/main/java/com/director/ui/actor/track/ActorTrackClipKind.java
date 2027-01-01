@@ -4,5 +4,6 @@ public enum ActorTrackClipKind {
     LOOK_AT_CAMERA,
     ACTION,
     POSE,
-    STATE
+    STATE,
+    DIALOGUE
 }

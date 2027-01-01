@@ -34,7 +34,7 @@ public final class ActorClipCreationSemantics {
             case "EntitySpawnClip", "EntityAnimationClip", "EntityTransformClip",
                  "ActorRouteClip", "ActorRelationClip", "EntityLookAtClip (track)",
                  "EntityDespawnClip" -> Kind.INDEPENDENT_TIMELINE_CLIP;
-            case "ActorActionClip", "ActorPoseClip", "EntityStateClip",
+            case "ActorActionClip", "ActorPoseClip", "EntityStateClip", "EntityDialogueClip",
                  "EntityLookAtClip (spawn)", "Spawn bone animation / preset" -> Kind.SPAWN_OWNED_INTERVAL;
             default -> throw new IllegalArgumentException("unknown actor clip type: " + typeName);
         };

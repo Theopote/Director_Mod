@@ -80,7 +80,6 @@ public final class ClipboardManager {
                 || clip instanceof com.director.lighting.LightTimelineClip
                 || clip instanceof com.director.core.voxel.VoxelClip
                 || clip instanceof com.director.atmosphere.ParticleEmitterClip
-                || clip instanceof com.director.dialogue.DialogueClip
                 || clip instanceof com.director.timeline.model.entity.EntityTimelineClip) {
             return false;
         }
@@ -433,7 +432,6 @@ public final class ClipboardManager {
         }
         if ((clip instanceof com.director.core.voxel.VoxelClip) != (track.getType() == TrackType.VOXEL)) return false;
         if ((clip instanceof com.director.atmosphere.ParticleEmitterClip) != (track.getType() == TrackType.PARTICLE)) return false;
-        if ((clip instanceof com.director.dialogue.DialogueClip) != (track.getType() == TrackType.DIALOGUE)) return false;
         if (clip instanceof com.director.lighting.LightTimelineClip) return track.getType()==TrackType.LIGHT;
         if (track.getType()==TrackType.LIGHT) return false;
         if (clip instanceof com.director.timeline.model.entity.EntityTimelineClip) return track.getType() == TrackType.ACTOR;

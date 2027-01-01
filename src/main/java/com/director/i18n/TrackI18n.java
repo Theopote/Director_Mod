@@ -23,9 +23,8 @@ public final class TrackI18n {
     public static String name(TrackType type) {
         String key = nameKey(type);
         String translated = DirectorI18n.translate(key);
-        if (key.equals(translated)) {
-            if (type == TrackType.PARTICLE) return "粒子特效";
-            if (type == TrackType.DIALOGUE) return "对话气泡";
+        if (type == TrackType.PARTICLE && key.equals(translated)) {
+            return "粒子特效";
         }
         return translated;
     }
@@ -33,9 +32,8 @@ public final class TrackI18n {
     public static String description(TrackType type) {
         String key = descKey(type);
         String translated = DirectorI18n.translate(key);
-        if (key.equals(translated)) {
-            if (type == TrackType.PARTICLE) return "在指定时间点与世界坐标触发烟花、喷泉、爆炸尘等确定性粒子效果";
-            if (type == TrackType.DIALOGUE) return "在演员头顶或指定坐标显示对话气泡，支持多人轮流对白与打字机效果";
+        if (type == TrackType.PARTICLE && key.equals(translated)) {
+            return "在指定时间点与世界坐标触发烟花、喷泉、爆炸尘等确定性粒子效果";
         }
         return translated;
     }

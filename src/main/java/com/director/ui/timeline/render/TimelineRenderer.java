@@ -117,6 +117,7 @@ public class TimelineRenderer {
         POSE("gui.director.actor.pose_edit.intervals", TimelineColors.rgba(185, 109, 158, 255)),
         LOOK("gui.director.actor.look_interval.title", TimelineColors.rgba(161, 124, 224, 255)),
         STATE("gui.director.actor.state_edit.intervals", TimelineColors.rgba(75, 170, 151, 255)),
+        DIALOGUE("对话气泡", TimelineColors.rgba(96, 178, 246, 255)),
         PROP("gui.director.timeline.actor_subrow.prop", TimelineColors.rgba(244, 114, 182, 255));
 
         final String labelKey;
@@ -243,7 +244,7 @@ public class TimelineRenderer {
             case ACTION -> ACTION_BAND;
             case POSE -> POSE_BAND;
             case LOOK -> LOOK_BAND;
-            case STATE, PROP -> STATE_BAND;
+            case STATE, DIALOGUE, PROP -> STATE_BAND;
         };
     }
 
@@ -273,12 +274,14 @@ public class TimelineRenderer {
                 if (!spawn.getPoseIntervals().isEmpty()) present.add(BehaviorBand.POSE);
                 if (!spawn.getLookTargets().isEmpty()) present.add(BehaviorBand.LOOK);
                 if (!spawn.getStateIntervals().isEmpty()) present.add(BehaviorBand.STATE);
+                if (!spawn.getDialogueIntervals().isEmpty()) present.add(BehaviorBand.DIALOGUE);
             }
             switch (entityClip.getClipType()) {
                 case ANIMATION, ACTOR_ACTION -> present.add(BehaviorBand.ACTION);
                 case ACTOR_POSE -> present.add(BehaviorBand.POSE);
                 case LOOK_AT -> present.add(BehaviorBand.LOOK);
                 case STATE -> present.add(BehaviorBand.STATE);
+                case DIALOGUE -> present.add(BehaviorBand.DIALOGUE);
                 case ACTION -> present.add(BehaviorBand.PROP);
                 default -> {}
             }
@@ -298,6 +301,7 @@ public class TimelineRenderer {
                 if (!spawn.getPoseIntervals().isEmpty()) present.add(BehaviorBand.POSE);
                 if (!spawn.getLookTargets().isEmpty()) present.add(BehaviorBand.LOOK);
                 if (!spawn.getStateIntervals().isEmpty()) present.add(BehaviorBand.STATE);
+                if (!spawn.getDialogueIntervals().isEmpty()) present.add(BehaviorBand.DIALOGUE);
             }
         }
         if (present.isEmpty()) return List.of();
@@ -682,6 +686,16 @@ public class TimelineRenderer {
                     quickAddFeedback = service.lastRefusal();
                 }
             }
+            if (ImGui.menuItem("对话气泡", "", false, canAddBehavior)) {
+                var created = service.createClip(model, track,
+                        com.director.ui.actor.track.ActorTrackClipKind.DIALOGUE, null);
+                if (created != null) {
+                    setActorRowExpanded(track, true);
+                    service.focusCreatedInterval(model, created);
+                } else {
+                    quickAddFeedback = service.lastRefusal();
+                }
+            }
 
             String propBlockReason = service.propEventBlockReason(model, track);
             boolean canAddProp = propBlockReason == null;
@@ -870,6 +884,10 @@ public class TimelineRenderer {
                         for (var state : spawn.getStateIntervals())
                             renderActorInterval(draw, track, owner, spawn, state, contentX, contentW, rowY, rowHeight, STATE_INTERVAL_COLOR);
                     }
+                    case DIALOGUE -> {
+                        for (var dialogue : spawn.getDialogueIntervals())
+                            renderActorInterval(draw, track, owner, spawn, dialogue, contentX, contentW, rowY, rowHeight, BehaviorBand.DIALOGUE.accentColor);
+                    }
                 }
             }
         }
@@ -907,6 +925,8 @@ public class TimelineRenderer {
                     renderCompactActorInterval(draw, track, owner, target, contentX, contentW, trackY, bandHeight, 2, LOOK_INTERVAL_COLOR);
                 for (var state : spawn.getStateIntervals())
                     renderCompactActorInterval(draw, track, owner, state, contentX, contentW, trackY, bandHeight, 3, STATE_INTERVAL_COLOR);
+                for (var dialogue : spawn.getDialogueIntervals())
+                    renderCompactActorInterval(draw, track, owner, dialogue, contentX, contentW, trackY, bandHeight, 4, BehaviorBand.DIALOGUE.accentColor);
                 continue;
             }
             float y = trackY + 2;
@@ -933,6 +953,12 @@ public class TimelineRenderer {
                 for (var state : spawn.getStateIntervals())
                     renderActorInterval(draw, track, owner, spawn, state, contentX, contentW,
                             y + bandIdx * bandHeight, bandHeight, STATE_INTERVAL_COLOR);
+            }
+            if (!spawn.getDialogueIntervals().isEmpty()) {
+                int bandIdx = behaviorBandIndex(track, BehaviorBand.DIALOGUE, headerHeight);
+                for (var dialogue : spawn.getDialogueIntervals())
+                    renderActorInterval(draw, track, owner, spawn, dialogue, contentX, contentW,
+                            y + bandIdx * bandHeight, bandHeight, BehaviorBand.DIALOGUE.accentColor);
             }
         }
     }
@@ -1033,6 +1059,7 @@ public class TimelineRenderer {
             case ACTOR_POSE -> behaviorBandIndex(track, BehaviorBand.POSE, headerHeight);
             case LOOK_AT -> behaviorBandIndex(track, BehaviorBand.LOOK, headerHeight);
             case STATE -> behaviorBandIndex(track, BehaviorBand.STATE, headerHeight);
+            case DIALOGUE -> behaviorBandIndex(track, BehaviorBand.DIALOGUE, headerHeight);
             case ACTION -> behaviorBandIndex(track, BehaviorBand.PROP, headerHeight);
         };
         return band * bandHeight;

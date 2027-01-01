@@ -177,7 +177,14 @@ public enum EntityClipType {
      *
      * <p>定义当前演员与目标演员的相对关系（面对面、跟随、相对偏移）。</p>
      */
-    ACTOR_RELATION("演员关系", "定义演员之间的相对位置和关系");
+    ACTOR_RELATION("演员关系", "定义演员之间的相对位置和关系"),
+
+    /**
+     * 演员头顶对话气泡片段。
+     *
+     * <p>隶属于演员 Spawn 片段，紧跟演员头顶渲染中英文对话气泡与打字机动效。</p>
+     */
+    DIALOGUE("对话气泡", "演员头顶对话气泡与台词");
 
     private final String displayName;
     private final String description;

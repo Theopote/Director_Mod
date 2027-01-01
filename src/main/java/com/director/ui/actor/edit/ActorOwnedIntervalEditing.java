@@ -5,6 +5,7 @@ import com.director.timeline.model.entity.EntityClip;
 import com.director.timeline.model.entity.ActorActionClip;
 import com.director.timeline.model.entity.ActorPoseClip;
 import com.director.timeline.model.entity.EntityLookAtClip;
+import com.director.timeline.model.entity.EntityDialogueClip;
 import com.director.timeline.model.entity.EntityStateClip;
 import com.director.timeline.model.entity.EntitySpawnClip;
 import com.director.ui.timeline.commands.StateChangeCommand;
@@ -45,6 +46,7 @@ public final class ActorOwnedIntervalEditing {
         return switch (target) {
             case EntityLookAtClip look -> spawn.getLookTargets().contains(look);
             case EntityStateClip state -> spawn.getStateIntervals().contains(state);
+            case EntityDialogueClip dialogue -> spawn.getDialogueIntervals().contains(dialogue);
             case ActorActionClip action -> spawn.getActionIntervals().contains(action);
             case ActorPoseClip pose -> spawn.getPoseIntervals().contains(pose);
             case null, default -> false;
@@ -76,6 +78,7 @@ public final class ActorOwnedIntervalEditing {
         if (clipboard instanceof ActorPoseClip && !com.director.actor.ActorCapabilities.of(actor).humanoidPose()) return false;
 
         return clipboard instanceof EntityLookAtClip || clipboard instanceof EntityStateClip
+                || clipboard instanceof EntityDialogueClip
                 || clipboard instanceof ActorPoseClip || clipboard instanceof ActorActionClip;
     }
 
@@ -124,6 +127,7 @@ public final class ActorOwnedIntervalEditing {
         return switch (target) {
             case EntityLookAtClip look -> new IntervalChange(() -> spawn.addLookTarget(look), () -> spawn.removeLookTarget(look));
             case EntityStateClip state -> new IntervalChange(() -> spawn.addStateInterval(state), () -> spawn.removeStateInterval(state));
+            case EntityDialogueClip dialogue -> new IntervalChange(() -> spawn.addDialogueInterval(dialogue), () -> spawn.removeDialogueInterval(dialogue));
             case ActorActionClip action -> new IntervalChange(() -> spawn.addActionInterval(action), () -> spawn.removeActionInterval(action));
             case ActorPoseClip pose -> new IntervalChange(() -> spawn.addPoseInterval(pose), () -> spawn.removePoseInterval(pose));
             case null, default -> null;
@@ -134,6 +138,7 @@ public final class ActorOwnedIntervalEditing {
         switch (target) {
             case EntityLookAtClip look -> spawn.editLookTarget(look, clip -> clip.setTimeRange(start, end));
             case EntityStateClip state -> spawn.editStateInterval(state, clip -> clip.setTimeRange(start, end));
+            case EntityDialogueClip dialogue -> spawn.editDialogueInterval(dialogue, clip -> clip.setTimeRange(start, end));
             case ActorActionClip action -> spawn.editActionInterval(action, clip -> clip.setTimeRange(start, end));
             case ActorPoseClip pose -> spawn.editPoseInterval(pose, clip -> clip.setTimeRange(start, end));
             default -> throw new IllegalArgumentException("Unsupported actor interval");

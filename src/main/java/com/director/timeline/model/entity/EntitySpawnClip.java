@@ -136,6 +136,26 @@ public class EntitySpawnClip extends EntityClip {
         samplingChanged();
     }
 
+    private final java.util.List<EntityDialogueClip> dialogueIntervals = new java.util.ArrayList<>();
+
+    public java.util.List<EntityDialogueClip> getDialogueIntervals() { return java.util.List.copyOf(dialogueIntervals); }
+
+    public void addDialogueInterval(EntityDialogueClip dialogue) {
+        if (dialogueIntervals.contains(dialogue)) return;
+        dialogueIntervals.add(dialogue);
+        samplingChanged();
+    }
+
+    public void removeDialogueInterval(EntityDialogueClip dialogue) {
+        if (dialogueIntervals.remove(dialogue)) samplingChanged();
+    }
+
+    public void editDialogueInterval(EntityDialogueClip dialogue, java.util.function.Consumer<EntityClip> edit) {
+        if (!dialogueIntervals.contains(dialogue)) throw new IllegalStateException("Missing spawn dialogue interval");
+        edit.accept(dialogue);
+        samplingChanged();
+    }
+
     private final java.util.List<ActorActionClip> actionIntervals = new java.util.ArrayList<>();
 
     public java.util.List<ActorActionClip> getActionIntervals() { return java.util.List.copyOf(actionIntervals); }
@@ -196,6 +216,7 @@ public class EntitySpawnClip extends EntityClip {
         if (translated && delta != 0f) {
             for (var target : lookTargets) target.setTimeRange(target.getStartTime() + delta, target.getEndTime() + delta);
             for (var state : stateIntervals) state.setTimeRange(state.getStartTime() + delta, state.getEndTime() + delta);
+            for (var dialogue : dialogueIntervals) dialogue.setTimeRange(dialogue.getStartTime() + delta, dialogue.getEndTime() + delta);
             for (var action : actionIntervals) action.setTimeRange(action.getStartTime() + delta, action.getEndTime() + delta);
             for (var pose : poseIntervals) pose.setTimeRange(pose.getStartTime() + delta, pose.getEndTime() + delta);
         }

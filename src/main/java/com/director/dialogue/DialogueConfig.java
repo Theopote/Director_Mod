@@ -107,4 +107,18 @@ public record DialogueConfig(
         return new DialogueConfig(actorId, text, style, x, y, z, heightOffset, scale,
                 maxLineWidthPx, typewriter, charsPerSecond, bg, fg, border, opacity);
     }
+
+    public static String summarizeText(String text, SpeechBubbleStyle style) {
+        if (text != null) {
+            String trimmed = text.replace('\n', ' ').strip();
+            if (!trimmed.isEmpty()) {
+                int cp = trimmed.codePointCount(0, trimmed.length());
+                if (cp > 12) {
+                    return trimmed.substring(0, trimmed.offsetByCodePoints(0, 12)) + "…";
+                }
+                return trimmed;
+            }
+        }
+        return style != null ? style.displayName() : "对话气泡";
+    }
 }

@@ -60,28 +60,40 @@ public final class DialogueBubbleRenderer {
         double currentTime = model.getCurrentTime();
 
         boolean solo = model.getTracks().stream().anyMatch(
-                t -> t != null && t.getType() == TrackType.DIALOGUE
+                t -> t != null && t.getType() == TrackType.ACTOR
                         && t.isSolo() && t.isVisible() && !t.isMuted());
 
         for (TimelineTrack track : model.getTracks()) {
-            if (track == null || track.getType() != TrackType.DIALOGUE) continue;
+            if (track == null || track.getType() != TrackType.ACTOR) continue;
             if (solo && !track.isSolo()) continue;
             if (!track.isVisible() || track.isMuted()) continue;
+            var actorPayload = track.getActorTrackPayload();
+            if (actorPayload == null || actorPayload.getActorRef() == null) continue;
+            java.util.UUID actorId = actorPayload.getActorRef().getActorId();
 
             for (TimelineClip clip : track.getClips()) {
-                if (!(clip instanceof DialogueClip dialogue)) continue;
-                double start = dialogue.getStartTime();
-                double end = dialogue.getEndTime();
-                if (currentTime < start || currentTime > end) continue;
+                if (!(clip instanceof com.director.timeline.model.entity.EntityTimelineClip wrapper)
+                        || !(wrapper.getEntityClip() instanceof com.director.timeline.model.entity.EntitySpawnClip spawn)
+                        || spawn.isMuted()) {
+                    continue;
+                }
+                if (currentTime < spawn.getStartTime() || currentTime > spawn.getEndTime()) continue;
 
-                DialogueConfig cfg = dialogue.getConfig();
-                DialogueAnimator.Frame frame = DialogueAnimator.sample(cfg, currentTime - start, end - start);
-                if (!frame.visible()) continue;
+                for (var dialogue : spawn.getDialogueIntervals()) {
+                    if (dialogue == null || dialogue.isMuted()) continue;
+                    double start = dialogue.getStartTime();
+                    double end = dialogue.getEndTime();
+                    if (currentTime < start || currentTime > end) continue;
 
-                Vec3d anchor = resolveAnchorPosition(cfg);
-                if (anchor == null) continue; // 绑定演员未出场或隐藏时自动隐藏
+                    DialogueConfig cfg = dialogue.getConfig().withActorId(actorId);
+                    DialogueAnimator.Frame frame = DialogueAnimator.sample(cfg, currentTime - start, end - start);
+                    if (!frame.visible()) continue;
 
-                renderBubble(context, client.textRenderer, cfg, frame, anchor, cameraPos, camRot);
+                    Vec3d anchor = resolveAnchorPosition(cfg);
+                    if (anchor == null) continue; // 演员未出场或隐藏时自动隐藏
+
+                    renderBubble(context, client.textRenderer, cfg, frame, anchor, cameraPos, camRot);
+                }
             }
         }
     }

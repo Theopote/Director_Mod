@@ -13,6 +13,7 @@ import com.director.timeline.model.entity.EntityActionClip;
 import com.director.timeline.model.entity.EntityClip;
 import com.director.timeline.model.entity.EntityLookAtClip;
 import com.director.timeline.model.entity.EntitySpawnClip;
+import com.director.timeline.model.entity.EntityDialogueClip;
 import com.director.timeline.model.entity.EntityStateClip;
 import com.director.ui.timeline.commands.AddEntityClipCommand;
 import com.director.ui.timeline.commands.StateChangeCommand;
@@ -352,6 +353,7 @@ public final class ActorTrackClipAuthoringService {
             case ACTION -> createActionClip(start, actionType);
             case POSE -> createPoseClip(start);
             case STATE -> createStateClip(start);
+            case DIALOGUE -> createDialogueClip(start);
         };
 
         if(configure!=null) configure.accept(clip);
@@ -383,6 +385,10 @@ public final class ActorTrackClipAuthoringService {
             case EntityStateClip state -> {
                 add = () -> spawn.addStateInterval(state);
                 remove = () -> spawn.removeStateInterval(state);
+            }
+            case EntityDialogueClip dialogue -> {
+                add = () -> spawn.addDialogueInterval(dialogue);
+                remove = () -> spawn.removeDialogueInterval(dialogue);
             }
             case EntityLookAtClip look -> {
                 add = () -> spawn.addLookTarget(look);
@@ -501,6 +507,10 @@ public final class ActorTrackClipAuthoringService {
 
     private EntityStateClip createStateClip(float start) {
         return new EntityStateClip(clipName(NAME_STATE, "State"), start, start + DEFAULT_STATE_DURATION_SECONDS);
+    }
+
+    private EntityDialogueClip createDialogueClip(float start) {
+        return new EntityDialogueClip("你好！", start, start + 3.0f);
     }
 
     /** English fallback keeps unit tests independent of Minecraft language loading. */

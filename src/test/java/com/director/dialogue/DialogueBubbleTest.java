@@ -1,11 +1,9 @@
 package com.director.dialogue;
 
-import com.director.timeline.model.TimelineClip;
 import com.director.timeline.model.TimelineClipCopies;
-import com.director.timeline.model.TimelineModel;
-import com.director.timeline.model.TimelineTrack;
-import com.director.timeline.model.TimelineViewportState;
-import com.director.timeline.model.TrackType;
+import com.director.timeline.model.entity.EntityClip;
+import com.director.timeline.model.entity.EntityDialogueClip;
+import com.director.timeline.model.entity.EntitySpawnClip;
 import com.director.timeline.persistence.TimelineModelPersistence;
 import org.junit.jupiter.api.Test;
 
@@ -46,67 +44,59 @@ class DialogueBubbleTest {
     }
 
     @Test
-    void dialogueClipTrackConstraintsCopyAndJsonRoundTrip() {
-        TimelineViewportState vpOut = new TimelineViewportState();
-        TimelineModel modelOut = new TimelineModel(vpOut, false);
-
-        UUID actorId = UUID.randomUUID();
+    void entityDialogueClipSpawnOwnershipShiftCopyAndPersistenceRoundTrip() {
+        EntitySpawnClip spawn = new EntitySpawnClip("演员A", 0.0f, 10.0f);
         DialogueConfig cfg = new DialogueConfig(
-                actorId,
+                null,
                 "快看！城堡马上建好了！\n准备放烟花！",
                 SpeechBubbleStyle.SHOUT,
-                12.5, 70.0, -8.25,
+                0.0, 64.0, 0.0,
                 0.85f, 1.35f, 180,
                 true, 18.0f,
                 0x3B1914, 0xFFE66D, 0xFF5C33, 0.92f);
-        DialogueClip clip = new DialogueClip(null, 1.5f, 5.0f, cfg);
+        EntityDialogueClip dialogue = new EntityDialogueClip(null, 1.5f, 5.0f, cfg);
+        spawn.addDialogueInterval(dialogue);
+        assertEquals(1, spawn.getDialogueIntervals().size());
 
-        TimelineTrack dialogueTrack = new TimelineTrack("对话气泡", TrackType.DIALOGUE);
-        TimelineTrack containerTrack = new TimelineTrack("容器轨道", TrackType.CONTAINER);
-        assertFalse(containerTrack.canAddClip(clip), "DialogueClip must be rejected by non-DIALOGUE track");
-        assertTrue(dialogueTrack.addClip(clip));
-        modelOut.addTrack(dialogueTrack);
+        // Translating spawn shifts owned dialogue interval automatically
+        spawn.setTimeRange(2.0f, 12.0f);
+        assertEquals(3.5f, dialogue.getStartTime(), 1e-4f);
+        assertEquals(7.0f, dialogue.getEndTime(), 1e-4f);
 
         // Copy preserves full config
-        TimelineClip copied = TimelineClipCopies.copy(clip);
-        assertInstanceOf(DialogueClip.class, copied);
-        assertEquals(cfg, ((DialogueClip) copied).getConfig());
+        EntityClip copiedSpawn = TimelineClipCopies.copyEntityClip(spawn);
+        EntitySpawnClip restoredSpawn = assertInstanceOf(EntitySpawnClip.class, copiedSpawn);
+        assertEquals(1, restoredSpawn.getDialogueIntervals().size());
+        EntityDialogueClip copiedDialogue = restoredSpawn.getDialogueIntervals().getFirst();
+        assertEquals(3.5f, copiedDialogue.getStartTime(), 1e-4f);
+        assertEquals(7.0f, copiedDialogue.getEndTime(), 1e-4f);
+        assertEquals(cfg, copiedDialogue.getConfig());
 
-        // Full JSON persistence round-trip
-        String json = TimelineModelPersistence.toCompactJson(TimelineModelPersistence.toDTO(modelOut, vpOut));
-        TimelineViewportState vpIn = new TimelineViewportState();
-        TimelineModel modelIn = new TimelineModel(vpIn, false);
-        TimelineModelPersistence.fromDTO(TimelineModelPersistence.fromJson(json), modelIn, vpIn);
-
-        TimelineTrack restoredTrack = modelIn.getTracks().stream()
-                .filter(t -> t.getType() == TrackType.DIALOGUE)
-                .findFirst().orElseThrow();
-        assertEquals(1, restoredTrack.getClips().size());
-        DialogueClip restored = assertInstanceOf(DialogueClip.class, restoredTrack.getClips().getFirst());
-        assertEquals(1.5f, restored.getStartTime(), 1e-4f);
-        assertEquals(5.0f, restored.getEndTime(), 1e-4f);
-        assertEquals(cfg, restored.getConfig());
+        // DTO round-trip preserves full config
+        var dto = TimelineModelPersistence.entityClipToDTO(spawn);
+        EntitySpawnClip fromDto = assertInstanceOf(EntitySpawnClip.class, TimelineModelPersistence.entityClipFromDTO(dto));
+        assertEquals(1, fromDto.getDialogueIntervals().size());
+        assertEquals(cfg, fromDto.getDialogueIntervals().getFirst().getConfig());
     }
 
     @Test
     void multipleActorsTurnTakingDialogueScheduling() {
-        UUID actorA = UUID.randomUUID();
-        UUID actorB = UUID.randomUUID();
-        TimelineTrack track = new TimelineTrack("对白轨道", TrackType.DIALOGUE);
+        EntitySpawnClip spawnA = new EntitySpawnClip("演员A", 0.0f, 10.0f);
+        EntitySpawnClip spawnB = new EntitySpawnClip("演员B", 0.0f, 10.0f);
 
-        DialogueClip lineA = new DialogueClip("A说话", 0.0f, 2.5f,
-                DialogueConfig.defaults(actorA, "你准备好了吗？", SpeechBubbleStyle.SPEECH, 0, 64, 0));
-        DialogueClip lineB = new DialogueClip("B回复", 3.0f, 5.5f,
-                DialogueConfig.defaults(actorB, "完全准备好了！", SpeechBubbleStyle.THOUGHT, 4, 64, 0));
+        EntityDialogueClip lineA = new EntityDialogueClip("A说话", 0.0f, 2.5f,
+                DialogueConfig.defaults(null, "你准备好了吗？", SpeechBubbleStyle.SPEECH, 0, 64, 0));
+        EntityDialogueClip lineB = new EntityDialogueClip("B回复", 3.0f, 5.5f,
+                DialogueConfig.defaults(null, "完全准备好了！", SpeechBubbleStyle.THOUGHT, 0, 64, 0));
 
-        assertTrue(track.addClip(lineA));
-        assertTrue(track.addClip(lineB));
+        spawnA.addDialogueInterval(lineA);
+        spawnB.addDialogueInterval(lineB);
 
-        // At t=1.0s only actorA speaks; at t=2.75s silence; at t=4.0s only actorB speaks
-        assertTrue(DialogueAnimator.sample(lineA.getConfig(), 1.0 - lineA.getStartTime(), lineA.getEndTime() - lineA.getStartTime()).visible());
-        assertFalse(DialogueAnimator.sample(lineB.getConfig(), 1.0 - lineB.getStartTime(), lineB.getEndTime() - lineB.getStartTime()).visible());
-        assertFalse(DialogueAnimator.sample(lineA.getConfig(), 2.75 - lineA.getStartTime(), lineA.getEndTime() - lineA.getStartTime()).visible());
-        assertFalse(DialogueAnimator.sample(lineB.getConfig(), 2.75 - lineB.getStartTime(), lineB.getEndTime() - lineB.getStartTime()).visible());
-        assertTrue(DialogueAnimator.sample(lineB.getConfig(), 4.0 - lineB.getStartTime(), lineB.getEndTime() - lineB.getStartTime()).visible());
+        // At t=1.0s only A speaks; at t=2.75s silence; at t=4.0s only B speaks
+        assertTrue(DialogueAnimator.sample(lineA.getConfig(), 1.0 - lineA.getStartTime(), lineA.getLength()).visible());
+        assertFalse(DialogueAnimator.sample(lineB.getConfig(), 1.0 - lineB.getStartTime(), lineB.getLength()).visible());
+        assertFalse(DialogueAnimator.sample(lineA.getConfig(), 2.75 - lineA.getStartTime(), lineA.getLength()).visible());
+        assertFalse(DialogueAnimator.sample(lineB.getConfig(), 2.75 - lineB.getStartTime(), lineB.getLength()).visible());
+        assertTrue(DialogueAnimator.sample(lineB.getConfig(), 4.0 - lineB.getStartTime(), lineB.getLength()).visible());
     }
 }

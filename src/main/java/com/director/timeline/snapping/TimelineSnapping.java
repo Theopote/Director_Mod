@@ -173,7 +173,7 @@ public final class TimelineSnapping {
                             && actor.getEntityClip() instanceof com.director.timeline.model.entity.EntitySpawnClip spawn
                             && !spawn.isMuted()) {
                         for (var intervals : java.util.List.of(spawn.getActionIntervals(), spawn.getPoseIntervals(),
-                                spawn.getLookTargets(), spawn.getStateIntervals())) {
+                                spawn.getLookTargets(), spawn.getStateIntervals(), spawn.getDialogueIntervals())) {
                             for (var interval : intervals) {
                                 if (isExcluded(interval, excluded) || interval.isMuted()) continue;
                                 float start = Math.max(interval.getStartTime(), spawn.getStartTime());
@@ -230,7 +230,7 @@ public final class TimelineSnapping {
                     && actor.getEntityClip() instanceof com.director.timeline.model.entity.EntitySpawnClip spawn
                     && !spawn.isMuted()) {
                 for (var intervals : java.util.List.of(spawn.getActionIntervals(), spawn.getPoseIntervals(),
-                        spawn.getLookTargets(), spawn.getStateIntervals())) {
+                        spawn.getLookTargets(), spawn.getStateIntervals(), spawn.getDialogueIntervals())) {
                     for (var interval : intervals) {
                         if (isExcluded(interval, excluded) || interval.isMuted()) continue;
                         float start = Math.max(interval.getStartTime(), spawn.getStartTime());
