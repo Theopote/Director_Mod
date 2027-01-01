@@ -10,7 +10,7 @@ import net.minecraft.util.math.Box;
 import net.minecraft.util.math.Vec3d;
 
 /**
- * 将 Gizmo 平移应用到正交相机片段或选中正交关键帧的观察目标中心（targetCenter）。
+ * 将 Gizmo 平移应用到正交相机片段（整体移动含全部关键帧）或单个选中正交关键帧。
  */
 final class OrthoTargetTransformApplier extends TransformApplier {
 
@@ -24,6 +24,37 @@ final class OrthoTargetTransformApplier extends TransformApplier {
     @Override public void beginDragSession() { controller.beginGizmoUndoTransaction(); }
     @Override public void endDragSession() { controller.commitGizmoUndoTransaction(); }
 
+    static Vec3d applyTranslation(OrthoPathClip clip, OrthoPathClip.OrthoKeyframe kf,
+                                  Vec3d delta, Integer worldBottomY, Integer worldTopY) {
+        if (clip == null || delta == null || delta.lengthSquared() < 1.0e-12) {
+            return Vec3d.ZERO;
+        }
+        if (kf != null) {
+            Vec3d oldCenter = kf.getTargetCenter();
+            Vec3d nextCenter = clampCenter(oldCenter.add(delta), worldBottomY, worldTopY);
+            kf.setTargetCenter(nextCenter);
+            return nextCenter.subtract(oldCenter);
+        }
+
+        // 整体平移：同时平移 clip.targetCenter 与全部 OrthoKeyframe，确保带关键帧的正交路径整体移动
+        Vec3d oldBase = clip.getTargetCenter();
+        Vec3d nextBase = clampCenter(oldBase.add(delta), worldBottomY, worldTopY);
+        Vec3d applied = nextBase.subtract(oldBase);
+        clip.setTargetCenter(nextBase);
+        for (OrthoPathClip.OrthoKeyframe item : clip.getKeyframes()) {
+            Vec3d nextKf = clampCenter(item.getTargetCenter().add(applied), worldBottomY, worldTopY);
+            item.setTargetCenter(nextKf);
+        }
+        return applied;
+    }
+
+    private static Vec3d clampCenter(Vec3d raw, Integer worldBottomY, Integer worldTopY) {
+        double clampedY = (worldBottomY != null && worldTopY != null)
+                ? OrthoPathClip.clampTargetYForWorld(raw.y, worldBottomY, worldTopY)
+                : OrthoPathClip.clampTargetY(raw.y);
+        return OrthoPathClip.sanitizeTargetCenter(new Vec3d(raw.x, clampedY, raw.z));
+    }
+
     @Override
     public void applyMove(Vec3d delta) {
         if (controller.isActiveTrackLocked() || delta == null || delta.lengthSquared() < 1.0e-12) {
@@ -35,20 +66,10 @@ final class OrthoTargetTransformApplier extends TransformApplier {
             return;
         }
 
-        Vec3d oldCenter = kf != null ? kf.getTargetCenter() : clip.getTargetCenter();
-        Vec3d rawNext = oldCenter.add(delta);
         MinecraftClient mc = MinecraftClient.getInstance();
-        double clampedY = (mc != null && mc.world != null)
-                ? OrthoPathClip.clampTargetYForWorld(rawNext.y, mc.world.getBottomY(), mc.world.getTopYInclusive())
-                : OrthoPathClip.clampTargetY(rawNext.y);
-        Vec3d nextCenter = OrthoPathClip.sanitizeTargetCenter(new Vec3d(rawNext.x, clampedY, rawNext.z));
-        Vec3d appliedDelta = nextCenter.subtract(oldCenter);
-
-        if (kf != null) {
-            kf.setTargetCenter(nextCenter);
-        } else {
-            clip.setTargetCenter(nextCenter);
-        }
+        Integer bottomY = (mc != null && mc.world != null) ? mc.world.getBottomY() : null;
+        Integer topY = (mc != null && mc.world != null) ? mc.world.getTopYInclusive() : null;
+        Vec3d appliedDelta = applyTranslation(clip, kf, delta, bottomY, topY);
         TimelineCameraController.getInstance().onKeyframeChanged();
 
         Box currentBox = GizmoManager.get().getTargetBox();

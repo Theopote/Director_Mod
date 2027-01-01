@@ -247,6 +247,17 @@ class Phase212BOrthoInteractionAndFramingTest {
                 track, new Vec3d(25, 69, 0), new Vec3d(0, 0, 1));
         assertNotNull(pathHit, "Ray aimed at OrthoPathClip trajectory must hit the clip");
         assertSame(orthoClip, pathHit.clip());
+        assertNull(pathHit.keyframe(), "Clicking trajectory segment should select the whole OrthoPathClip");
+
+        // Distant camera-side keyframe picking (~150 blocks away with small angular offset)
+        Vec3d distantKfCam = orthoClip.sampleState(1.0f).cameraPosition();
+        Vec3d viewer = distantKfCam.add(0, 0, -150);
+        Vec3d slightlyOffDir = distantKfCam.add(2.0, 0, 0).subtract(viewer).normalize();
+        var distantCamHit = com.director.ui.camera.path.CameraPathEditController.pickNearestOrthoInTrack(
+                track, viewer, slightlyOffDir);
+        assertNotNull(distantCamHit, "Distant ortho camera keyframe in the sky must be pickable");
+        assertEquals(com.director.ui.camera.path.CameraPathEditController.OrthoGizmoAnchor.CAMERA,
+                distantCamHit.anchor());
     }
 
     @Test

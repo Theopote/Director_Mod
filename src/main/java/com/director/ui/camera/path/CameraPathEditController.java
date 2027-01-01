@@ -86,6 +86,7 @@ public final class CameraPathEditController {
     private LinearEndpoint selectedLinearEndpoint = null;
     private OrthoPathClip selectedOrthoClip = null;
     private OrthoPathClip.OrthoKeyframe selectedOrthoKeyframe = null;
+    private OrthoGizmoAnchor selectedOrthoAnchor = OrthoGizmoAnchor.TARGET;
     private Vec3d lastGizmoPosition = null;
     private boolean pendingWorldMouseDown = false;
     private boolean boxDragging = false;
@@ -117,7 +118,13 @@ public final class CameraPathEditController {
     private record LinearPathHit(CameraPathClip clip, LinearEndpoint endpoint, double distance) {
     }
 
-    public record OrthoPathHit(OrthoPathClip clip, OrthoPathClip.OrthoKeyframe keyframe, double distance) {
+    public enum OrthoGizmoAnchor {
+        TARGET,
+        CAMERA
+    }
+
+    public record OrthoPathHit(OrthoPathClip clip, OrthoPathClip.OrthoKeyframe keyframe,
+                               OrthoGizmoAnchor anchor, double distance) {
     }
 
     public static CameraPathEditController getInstance() {
@@ -139,10 +146,16 @@ public final class CameraPathEditController {
         selectedOrbitClip = findSelectedOrbitClip();
         selectedLinearClip = findSelectedLinearPathClip();
         selectedLinearEndpoint = selectedLinearClip != null ? LinearEndpoint.START : null;
+        OrthoPathHit initialOrtho = findSelectedOrthoTarget();
+        selectedOrthoClip = initialOrtho != null ? initialOrtho.clip() : null;
+        selectedOrthoKeyframe = initialOrtho != null ? initialOrtho.keyframe() : null;
+        selectedOrthoAnchor = initialOrtho != null ? initialOrtho.anchor() : OrthoGizmoAnchor.TARGET;
         if (selectedOrbitClip != null) {
             showGizmoForOrbitCenter(selectedOrbitClip);
         } else if (selectedLinearClip != null) {
             showGizmoForLinearEndpoint(selectedLinearClip, selectedLinearEndpoint);
+        } else if (selectedOrthoClip != null) {
+            showGizmoForOrthoTarget(selectedOrthoClip, selectedOrthoKeyframe, selectedOrthoAnchor);
         } else if (selectedKeyframe != null) {
             showGizmoFor(selectedKeyframe);
         }
@@ -472,13 +485,41 @@ public final class CameraPathEditController {
                 pendingGizmoDescription = "Move ortho keyframe target";
             } else {
                 Vec3d beforeCenter = ortho.getTargetCenter();
-                pendingGizmoUndo = () -> { ortho.setTargetCenter(beforeCenter); TimelineCameraController.getInstance().onKeyframeChanged(); };
+                java.util.Map<UUID, Vec3d> beforeKfCenters = new java.util.LinkedHashMap<>();
+                for (OrthoPathClip.OrthoKeyframe item : ortho.getKeyframes()) {
+                    beforeKfCenters.put(item.getId(), item.getTargetCenter());
+                }
+                pendingGizmoUndo = () -> {
+                    ortho.setTargetCenter(beforeCenter);
+                    for (OrthoPathClip.OrthoKeyframe item : ortho.getKeyframes()) {
+                        Vec3d prev = beforeKfCenters.get(item.getId());
+                        if (prev != null) item.setTargetCenter(prev);
+                    }
+                    TimelineCameraController.getInstance().onKeyframeChanged();
+                };
                 pendingGizmoRedo = () -> {
                     Vec3d afterCenter = ortho.getTargetCenter();
-                    return () -> { ortho.setTargetCenter(afterCenter); TimelineCameraController.getInstance().onKeyframeChanged(); };
+                    java.util.Map<UUID, Vec3d> afterKfCenters = new java.util.LinkedHashMap<>();
+                    for (OrthoPathClip.OrthoKeyframe item : ortho.getKeyframes()) {
+                        afterKfCenters.put(item.getId(), item.getTargetCenter());
+                    }
+                    return () -> {
+                        ortho.setTargetCenter(afterCenter);
+                        for (OrthoPathClip.OrthoKeyframe item : ortho.getKeyframes()) {
+                            Vec3d next = afterKfCenters.get(item.getId());
+                            if (next != null) item.setTargetCenter(next);
+                        }
+                        TimelineCameraController.getInstance().onKeyframeChanged();
+                    };
                 };
-                pendingGizmoChanged = () -> !java.util.Objects.equals(beforeCenter, ortho.getTargetCenter());
-                pendingGizmoDescription = "Move ortho target center";
+                pendingGizmoChanged = () -> {
+                    if (!java.util.Objects.equals(beforeCenter, ortho.getTargetCenter())) return true;
+                    for (OrthoPathClip.OrthoKeyframe item : ortho.getKeyframes()) {
+                        if (!java.util.Objects.equals(beforeKfCenters.get(item.getId()), item.getTargetCenter())) return true;
+                    }
+                    return false;
+                };
+                pendingGizmoDescription = "Move ortho path";
             }
         }
     }
@@ -809,7 +850,7 @@ public final class CameraPathEditController {
 
         OrthoPathHit orthoPicked = pickNearestOrthoInteraction(ray.origin(), ray.direction());
         if (orthoPicked != null) {
-            selectOrthoTarget(orthoPicked.clip(), orthoPicked.keyframe());
+            selectOrthoTarget(orthoPicked.clip(), orthoPicked.keyframe(), orthoPicked.anchor());
             return;
         }
 
@@ -863,18 +904,19 @@ public final class CameraPathEditController {
         showGizmoForLinearEndpoint(clip, endpoint);
     }
 
-    private void selectOrthoTarget(OrthoPathClip clip, OrthoPathClip.OrthoKeyframe keyframe) {
+    private void selectOrthoTarget(OrthoPathClip clip, OrthoPathClip.OrthoKeyframe keyframe, OrthoGizmoAnchor anchor) {
         selectedKeyframe = null;
         selectedOrbitClip = null;
         selectedLinearClip = null;
         selectedLinearEndpoint = null;
         selectedOrthoClip = clip;
         selectedOrthoKeyframe = keyframe;
+        selectedOrthoAnchor = anchor != null ? anchor : OrthoGizmoAnchor.TARGET;
         TimelineModel model = getTimelineModel();
         if (model != null) {
             model.selectItem(keyframe != null ? keyframe : clip, false);
         }
-        showGizmoForOrthoTarget(clip, keyframe);
+        showGizmoForOrthoTarget(clip, keyframe, selectedOrthoAnchor);
     }
 
     private void syncSelectionFromTimeline() {
@@ -905,7 +947,8 @@ public final class CameraPathEditController {
             selectedLinearEndpoint = null;
             selectedOrthoClip = orthoSel.clip();
             selectedOrthoKeyframe = orthoSel.keyframe();
-            showGizmoForOrthoTarget(orthoSel.clip(), orthoSel.keyframe());
+            selectedOrthoAnchor = orthoSel.anchor();
+            showGizmoForOrthoTarget(orthoSel.clip(), orthoSel.keyframe(), selectedOrthoAnchor);
         } else if (keyframe != null && keyframe != selectedKeyframe) {
             selectedOrbitClip = null;
             selectedLinearClip = null;
@@ -931,61 +974,90 @@ public final class CameraPathEditController {
             return null;
         }
         OrthoPathHit best = null;
+        double bestScore = Double.POSITIVE_INFINITY;
         for (CameraPathClip pathClip : track.getCameraPathClips()) {
             if (!(pathClip instanceof OrthoPathClip ortho) || !ortho.isEnabled()) {
                 continue;
             }
             CameraPathRenderer.OrthoPathPreview preview = CameraPathRenderer.sampleOrthoPath(ortho);
 
-            // 1. 优先命中正交关键帧点（相机点或目标中心点）
+            // 1. 优先命中正交关键帧点（相机点或目标中心点，按视角锥角缩放阈值，远处同样好点中）
             List<OrthoPathClip.OrthoKeyframe> kfs = ortho.getKeyframes();
             for (int i = 0; i < kfs.size(); i++) {
                 OrthoPathClip.OrthoKeyframe kf = kfs.get(i);
                 Vec3d kfCam = i < preview.keyframeCameraPoints().size() ? preview.keyframeCameraPoints().get(i) : null;
                 Vec3d kfTarget = i < preview.keyframeTargetPoints().size() ? preview.keyframeTargetPoints().get(i) : null;
-                for (Vec3d pt : new Vec3d[]{ kfCam, kfTarget }) {
-                    if (pt == null) continue;
-                    double dist = distanceRayToPointStatic(rayOrigin, rayDir, pt);
-                    double threshold = LINEAR_ENDPOINT_PICK_BASE_RADIUS
-                            + Math.min(1.5, rayOrigin.distanceTo(pt) * LINEAR_ENDPOINT_PICK_DISTANCE_SCALE);
-                    if (dist <= threshold && (best == null || dist < best.distance())) {
-                        best = new OrthoPathHit(ortho, kf, dist);
+                if (kfCam != null) {
+                    double dist = distanceRayToPointStatic(rayOrigin, rayDir, kfCam);
+                    double threshold = orthoPickThreshold(rayOrigin.distanceTo(kfCam), 0.90, 0.030);
+                    double score = dist / threshold;
+                    if (dist <= threshold && score < bestScore) {
+                        bestScore = score;
+                        best = new OrthoPathHit(ortho, kf, OrthoGizmoAnchor.CAMERA, dist);
+                    }
+                }
+                if (kfTarget != null) {
+                    double dist = distanceRayToPointStatic(rayOrigin, rayDir, kfTarget);
+                    double threshold = orthoPickThreshold(rayOrigin.distanceTo(kfTarget), 0.80, 0.026);
+                    double score = dist / threshold;
+                    if (dist <= threshold && score < bestScore) {
+                        bestScore = score;
+                        best = new OrthoPathHit(ortho, kf, OrthoGizmoAnchor.TARGET, dist);
                     }
                 }
             }
 
-            // 2. 命中相机运动轨迹线 / 目标中心运动轨迹线
-            for (List<Vec3d> polyline : List.of(preview.cameraPoints(), preview.targetPoints())) {
-                for (int i = 0; i < polyline.size() - 1; i++) {
-                    SegmentHit hit = distanceRayToSegmentStatic(rayOrigin, rayDir, polyline.get(i), polyline.get(i + 1));
-                    double threshold = LINEAR_PATH_PICK_BASE_RADIUS
-                            + Math.min(1.5, rayOrigin.distanceTo(hit.point) * LINEAR_PATH_PICK_DISTANCE_SCALE);
-                    if (hit.distance <= threshold && (best == null || hit.distance < best.distance())) {
-                        best = new OrthoPathHit(ortho, null, hit.distance);
-                    }
+            // 2. 命中相机运动轨迹线 / 目标中心运动轨迹线（整体选中正交路径）
+            List<Vec3d> camPoly = preview.cameraPoints();
+            for (int i = 0; i < camPoly.size() - 1; i++) {
+                SegmentHit hit = distanceRayToSegmentStatic(rayOrigin, rayDir, camPoly.get(i), camPoly.get(i + 1));
+                double threshold = orthoPickThreshold(rayOrigin.distanceTo(hit.point), 0.85, 0.026);
+                double score = (hit.distance / threshold) + 0.05; // 关键帧点略优先于线段
+                if (hit.distance <= threshold && score < bestScore) {
+                    bestScore = score;
+                    best = new OrthoPathHit(ortho, null, OrthoGizmoAnchor.CAMERA, hit.distance);
+                }
+            }
+            List<Vec3d> targetPoly = preview.targetPoints();
+            for (int i = 0; i < targetPoly.size() - 1; i++) {
+                SegmentHit hit = distanceRayToSegmentStatic(rayOrigin, rayDir, targetPoly.get(i), targetPoly.get(i + 1));
+                double threshold = orthoPickThreshold(rayOrigin.distanceTo(hit.point), 0.75, 0.024);
+                double score = (hit.distance / threshold) + 0.05;
+                if (hit.distance <= threshold && score < bestScore) {
+                    bestScore = score;
+                    best = new OrthoPathHit(ortho, null, OrthoGizmoAnchor.TARGET, hit.distance);
                 }
             }
 
             // 3. 命中起点锚点（相机点、目标中心点）与起点视线
-            for (Vec3d pt : new Vec3d[]{ preview.anchorCameraPos(), preview.anchorTargetPos() }) {
-                double dist = distanceRayToPointStatic(rayOrigin, rayDir, pt);
-                double threshold = LINEAR_ENDPOINT_PICK_BASE_RADIUS
-                        + Math.min(1.5, rayOrigin.distanceTo(pt) * LINEAR_ENDPOINT_PICK_DISTANCE_SCALE);
-                if (dist <= threshold && (best == null || dist < best.distance())) {
-                    best = new OrthoPathHit(ortho, null, dist);
-                }
+            double camDist = distanceRayToPointStatic(rayOrigin, rayDir, preview.anchorCameraPos());
+            double camThresh = orthoPickThreshold(rayOrigin.distanceTo(preview.anchorCameraPos()), 0.90, 0.028);
+            if (camDist <= camThresh && (camDist / camThresh) + 0.08 < bestScore) {
+                bestScore = (camDist / camThresh) + 0.08;
+                best = new OrthoPathHit(ortho, null, OrthoGizmoAnchor.CAMERA, camDist);
+            }
+            double tgtDist = distanceRayToPointStatic(rayOrigin, rayDir, preview.anchorTargetPos());
+            double tgtThresh = orthoPickThreshold(rayOrigin.distanceTo(preview.anchorTargetPos()), 0.80, 0.026);
+            if (tgtDist <= tgtThresh && (tgtDist / tgtThresh) + 0.08 < bestScore) {
+                bestScore = (tgtDist / tgtThresh) + 0.08;
+                best = new OrthoPathHit(ortho, null, OrthoGizmoAnchor.TARGET, tgtDist);
             }
             if (preview.anchorCameraPos().squaredDistanceTo(preview.anchorTargetPos()) > 1e-4) {
                 SegmentHit hit = distanceRayToSegmentStatic(rayOrigin, rayDir,
                         preview.anchorCameraPos(), preview.anchorTargetPos());
-                double threshold = LINEAR_PATH_PICK_BASE_RADIUS
-                        + Math.min(1.5, rayOrigin.distanceTo(hit.point) * LINEAR_PATH_PICK_DISTANCE_SCALE);
-                if (hit.distance <= threshold && (best == null || hit.distance < best.distance())) {
-                    best = new OrthoPathHit(ortho, null, hit.distance);
+                double threshold = orthoPickThreshold(rayOrigin.distanceTo(hit.point), 0.75, 0.024);
+                double score = (hit.distance / threshold) + 0.12;
+                if (hit.distance <= threshold && score < bestScore) {
+                    bestScore = score;
+                    best = new OrthoPathHit(ortho, null, OrthoGizmoAnchor.TARGET, hit.distance);
                 }
             }
         }
         return best;
+    }
+
+    private static double orthoPickThreshold(double distanceFromViewer, double baseRadius, double angularScale) {
+        return Math.clamp(Math.max(baseRadius, distanceFromViewer * angularScale), baseRadius, 24.0);
     }
 
     private static double distanceRayToPointStatic(Vec3d rayOrigin, Vec3d rayDir, Vec3d point) {
@@ -1305,11 +1377,41 @@ public final class CameraPathEditController {
         double minY = Math.min(y0, y1);
         double maxY = Math.max(y0, y1);
 
-        List<CameraKeyframe> selected = new ArrayList<>();
+        List<Object> selected = new ArrayList<>();
         for (CameraKeyframe keyframe : getActiveCameraKeyframes()) {
             ScreenPoint point = worldToScreen(client, toVec(keyframe.getPosition()));
             if (point != null && point.x >= minX && point.x <= maxX && point.y >= minY && point.y <= maxY) {
                 selected.add(keyframe);
+            }
+        }
+        TimelineTrack activeTrack = TimelineCameraController.getInstance().getActiveCameraTrack();
+        if (activeTrack != null && activeTrack.getType() == TrackType.CAMERA) {
+            for (CameraPathClip pathClip : activeTrack.getCameraPathClips()) {
+                if (!(pathClip instanceof OrthoPathClip ortho) || !ortho.isEnabled()) continue;
+                CameraPathRenderer.OrthoPathPreview preview = CameraPathRenderer.sampleOrthoPath(ortho);
+                List<OrthoPathClip.OrthoKeyframe> kfs = ortho.getKeyframes();
+                boolean anyKfHit = false;
+                for (int i = 0; i < kfs.size(); i++) {
+                    Vec3d kfCam = i < preview.keyframeCameraPoints().size() ? preview.keyframeCameraPoints().get(i) : null;
+                    Vec3d kfTgt = i < preview.keyframeTargetPoints().size() ? preview.keyframeTargetPoints().get(i) : null;
+                    ScreenPoint camPt = kfCam != null ? worldToScreen(client, kfCam) : null;
+                    ScreenPoint tgtPt = kfTgt != null ? worldToScreen(client, kfTgt) : null;
+                    boolean hit = (camPt != null && camPt.x >= minX && camPt.x <= maxX && camPt.y >= minY && camPt.y <= maxY)
+                            || (tgtPt != null && tgtPt.x >= minX && tgtPt.x <= maxX && tgtPt.y >= minY && tgtPt.y <= maxY);
+                    if (hit) {
+                        selected.add(kfs.get(i));
+                        anyKfHit = true;
+                    }
+                }
+                if (!anyKfHit) {
+                    ScreenPoint camPt = worldToScreen(client, preview.anchorCameraPos());
+                    ScreenPoint tgtPt = worldToScreen(client, preview.anchorTargetPos());
+                    boolean hit = (camPt != null && camPt.x >= minX && camPt.x <= maxX && camPt.y >= minY && camPt.y <= maxY)
+                            || (tgtPt != null && tgtPt.x >= minX && tgtPt.x <= maxX && tgtPt.y >= minY && tgtPt.y <= maxY);
+                    if (hit) {
+                        selected.add(ortho);
+                    }
+                }
             }
         }
 
@@ -1321,17 +1423,42 @@ public final class CameraPathEditController {
             }
         }
 
-        if (selected.size() == 1) {
-            selectedKeyframe = selected.getFirst();
+        if (selected.size() == 1 && selected.getFirst() instanceof CameraKeyframe kf) {
+            selectedKeyframe = kf;
             selectedOrbitClip = null;
             selectedLinearClip = null;
             selectedLinearEndpoint = null;
+            selectedOrthoClip = null;
+            selectedOrthoKeyframe = null;
             showGizmoFor(selectedKeyframe);
+        } else if (selected.size() == 1 && selected.getFirst() instanceof OrthoPathClip ortho) {
+            selectedKeyframe = null;
+            selectedOrbitClip = null;
+            selectedLinearClip = null;
+            selectedLinearEndpoint = null;
+            selectedOrthoClip = ortho;
+            selectedOrthoKeyframe = null;
+            selectedOrthoAnchor = OrthoGizmoAnchor.TARGET;
+            showGizmoForOrthoTarget(ortho, null, selectedOrthoAnchor);
+        } else if (selected.size() == 1 && selected.getFirst() instanceof OrthoPathClip.OrthoKeyframe okf) {
+            OrthoPathHit owner = findSelectedOrthoTarget();
+            selectedKeyframe = null;
+            selectedOrbitClip = null;
+            selectedLinearClip = null;
+            selectedLinearEndpoint = null;
+            selectedOrthoClip = owner != null ? owner.clip() : null;
+            selectedOrthoKeyframe = owner != null ? owner.keyframe() : null;
+            selectedOrthoAnchor = OrthoGizmoAnchor.TARGET;
+            if (selectedOrthoClip != null) {
+                showGizmoForOrthoTarget(selectedOrthoClip, selectedOrthoKeyframe, selectedOrthoAnchor);
+            }
         } else {
             selectedKeyframe = null;
             selectedOrbitClip = null;
             selectedLinearClip = null;
             selectedLinearEndpoint = null;
+            selectedOrthoClip = null;
+            selectedOrthoKeyframe = null;
             if (GizmoManager.get().isActive()) {
                 GizmoManager.get().deactivate();
             }
@@ -1502,9 +1629,21 @@ public final class CameraPathEditController {
         return new SegmentHit(rayPoint.distanceTo(segmentPoint), segmentPoint, t);
     }
 
-    private void showGizmoForOrthoTarget(OrthoPathClip clip, OrthoPathClip.OrthoKeyframe keyframe) {
+    private Vec3d resolveOrthoGizmoPosition(OrthoPathClip clip, OrthoPathClip.OrthoKeyframe keyframe, OrthoGizmoAnchor anchor) {
+        if (clip == null) return Vec3d.ZERO;
+        if (keyframe != null) {
+            return anchor == OrthoGizmoAnchor.CAMERA
+                    ? clip.sampleState(keyframe.getTime()).cameraPosition()
+                    : keyframe.getTargetCenter();
+        }
+        float midTime = clip.getStartTime() + clip.getDuration() * 0.5f;
+        OrthoPathClip.SampledState state = clip.sampleState(midTime);
+        return anchor == OrthoGizmoAnchor.CAMERA ? state.cameraPosition() : state.targetCenter();
+    }
+
+    private void showGizmoForOrthoTarget(OrthoPathClip clip, OrthoPathClip.OrthoKeyframe keyframe, OrthoGizmoAnchor anchor) {
         if (clip == null) return;
-        Vec3d pos = keyframe != null ? keyframe.getTargetCenter() : clip.getTargetCenter();
+        Vec3d pos = resolveOrthoGizmoPosition(clip, keyframe, anchor);
         Box box = anchorBox(pos);
         GizmoManager.get().activate(GizmoType.TRANSFORM, box, pos);
         lastGizmoPosition = pos;
@@ -1518,10 +1657,10 @@ public final class CameraPathEditController {
     private void syncGizmoToSelectedOrthoTarget() {
         if (selectedOrthoClip == null) return;
         if (!GizmoManager.get().isActive()) {
-            showGizmoForOrthoTarget(selectedOrthoClip, selectedOrthoKeyframe);
+            showGizmoForOrthoTarget(selectedOrthoClip, selectedOrthoKeyframe, selectedOrthoAnchor);
             return;
         }
-        Vec3d pos = selectedOrthoKeyframe != null ? selectedOrthoKeyframe.getTargetCenter() : selectedOrthoClip.getTargetCenter();
+        Vec3d pos = resolveOrthoGizmoPosition(selectedOrthoClip, selectedOrthoKeyframe, selectedOrthoAnchor);
         if (lastGizmoPosition == null || lastGizmoPosition.squaredDistanceTo(pos) > GIZMO_SYNC_EPSILON_SQ) {
             GizmoManager.get().setTargetBox(anchorBox(pos));
             GizmoManager.get().setPivot(pos);
@@ -1692,12 +1831,12 @@ public final class CameraPathEditController {
             if (item instanceof OrthoPathClip.OrthoKeyframe kf) {
                 for (CameraPathClip c : track.getCameraPathClips()) {
                     if (c instanceof OrthoPathClip ortho && ortho.getKeyframes().contains(kf)) {
-                        return new OrthoPathHit(ortho, kf, 0.0);
+                        return new OrthoPathHit(ortho, kf, selectedOrthoAnchor, 0.0);
                     }
                 }
             }
             if (item instanceof OrthoPathClip ortho && containsActiveTrackOrthoClip(ortho)) {
-                return new OrthoPathHit(ortho, null, 0.0);
+                return new OrthoPathHit(ortho, null, selectedOrthoAnchor, 0.0);
             }
         }
         return null;

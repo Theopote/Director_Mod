@@ -1229,47 +1229,76 @@ public final class CameraPathRenderer {
     }
 
     /**
-     * 渲染单个 OrthoPathClip 的正交相机运动轨迹、目标中心轨迹、视线与关键帧点。
+     * 渲染单个 OrthoPathClip 的正交相机运动轨迹、目标中心轨迹、视线与关键帧点（支持整条路径与单关键帧选中高亮）。
      */
     private void renderOrthoPath(VertexConsumerProvider consumers, Matrix4f matrix, Vec3d cameraPos, OrthoPathClip clip) {
         OrthoPathPreview preview = sampleOrthoPath(clip);
         VertexConsumer consumer = consumers.getBuffer(RenderLayers.getGizmoLinesVisible());
 
-        // 1. 相机运动轨迹（青蓝色）+ 起止点十字标记
+        Object curSel = com.director.core.DirectorServices.get().uiSelection().getCurrentSelection();
+        boolean clipSelected = curSel == clip;
+        OrthoPathClip.OrthoKeyframe selectedKf = (curSel instanceof OrthoPathClip.OrthoKeyframe okf
+                && clip.getKeyframes().contains(okf)) ? okf : null;
+
+        float camR = clipSelected ? 1.0f : 0.24f;
+        float camG = clipSelected ? 0.90f : 0.82f;
+        float camB = clipSelected ? 0.28f : 1.0f;
+        float camA = clipSelected ? 1.0f : 0.90f;
+
+        // 1. 相机运动轨迹（默认青蓝色，整条路径选中时高亮亮金色）+ 起止点十字标记
         List<Vec3d> camPoints = preview.cameraPoints();
         if (camPoints.size() >= 2) {
             for (int i = 0; i < camPoints.size() - 1; i++) {
                 drawWorldLine(consumer, matrix, cameraPos, camPoints.get(i), camPoints.get(i + 1),
-                        0.24f, 0.82f, 1.0f, 0.90f);
+                        camR, camG, camB, camA);
             }
-            renderHandleCross(consumer, matrix, cameraPos, camPoints.get(0), 0.30, 0.25f, 1.0f, 0.45f, 0.95f);
-            renderHandleCross(consumer, matrix, cameraPos, camPoints.get(camPoints.size() - 1), 0.30, 1.0f, 0.42f, 0.20f, 0.95f);
+            renderHandleCross(consumer, matrix, cameraPos, camPoints.get(0), 0.35, 0.25f, 1.0f, 0.45f, 0.95f);
+            renderHandleCross(consumer, matrix, cameraPos, camPoints.get(camPoints.size() - 1), 0.35, 1.0f, 0.42f, 0.20f, 0.95f);
         } else {
-            renderHandleCross(consumer, matrix, cameraPos, preview.anchorCameraPos(), 0.30, 0.24f, 0.82f, 1.0f, 0.95f);
+            renderHandleCross(consumer, matrix, cameraPos, preview.anchorCameraPos(), clipSelected ? 0.48 : 0.35,
+                    camR, camG, camB, 0.95f);
         }
 
-        // 2. 观察目标中心轨迹（琥珀橙）或静态目标中心十字
+        // 2. 观察目标中心轨迹（琥珀橙，整条路径选中时提亮）或静态目标中心十字
+        float tgtR = 1.0f;
+        float tgtG = clipSelected ? 0.92f : 0.72f;
+        float tgtB = clipSelected ? 0.35f : 0.25f;
         List<Vec3d> targetPoints = preview.targetPoints();
         if (targetPoints.size() >= 2) {
             for (int i = 0; i < targetPoints.size() - 1; i++) {
                 drawWorldLine(consumer, matrix, cameraPos, targetPoints.get(i), targetPoints.get(i + 1),
-                        1.0f, 0.72f, 0.25f, 0.80f);
+                        tgtR, tgtG, tgtB, clipSelected ? 0.98f : 0.80f);
             }
-            renderHandleCross(consumer, matrix, cameraPos, targetPoints.get(0), 0.36, 1.0f, 0.78f, 0.25f, 0.92f);
-            renderHandleCross(consumer, matrix, cameraPos, targetPoints.get(targetPoints.size() - 1), 0.36, 1.0f, 0.55f, 0.20f, 0.92f);
+            renderHandleCross(consumer, matrix, cameraPos, targetPoints.get(0), 0.38, 1.0f, 0.78f, 0.25f, 0.92f);
+            renderHandleCross(consumer, matrix, cameraPos, targetPoints.get(targetPoints.size() - 1), 0.38, 1.0f, 0.55f, 0.20f, 0.92f);
         } else {
-            renderHandleCross(consumer, matrix, cameraPos, preview.anchorTargetPos(), 0.42, 1.0f, 0.75f, 0.25f, 0.95f);
+            renderHandleCross(consumer, matrix, cameraPos, preview.anchorTargetPos(), clipSelected ? 0.54 : 0.42,
+                    tgtR, tgtG, tgtB, 0.95f);
         }
 
         // 3. 起点视线（相机 → 目标中心，淡青色）
         if (preview.anchorCameraPos().squaredDistanceTo(preview.anchorTargetPos()) > 1e-4) {
             drawWorldLine(consumer, matrix, cameraPos, preview.anchorCameraPos(), preview.anchorTargetPos(),
-                    0.55f, 0.90f, 1.0f, 0.55f);
+                    clipSelected ? 1.0f : 0.55f, clipSelected ? 0.92f : 0.90f, clipSelected ? 0.45f : 1.0f,
+                    clipSelected ? 0.82f : 0.55f);
         }
 
-        // 4. 正交关键帧位置点（亮金色十字）
-        for (Vec3d kfCam : preview.keyframeCameraPoints()) {
-            renderHandleCross(consumer, matrix, cameraPos, kfCam, 0.26, 1.0f, 0.90f, 0.30f, 0.95f);
+        // 4. 正交关键帧位置点（同时标记相机端与目标端；选中关键帧放大并白金高亮）
+        List<OrthoPathClip.OrthoKeyframe> kfs = clip.getKeyframes();
+        for (int i = 0; i < kfs.size(); i++) {
+            boolean isSelKf = kfs.get(i) == selectedKf;
+            double crossSize = isSelKf ? 0.52 : 0.30;
+            float r = 1.0f;
+            float g = isSelKf ? 1.0f : 0.88f;
+            float b = isSelKf ? 0.85f : 0.28f;
+            if (i < preview.keyframeCameraPoints().size()) {
+                renderHandleCross(consumer, matrix, cameraPos, preview.keyframeCameraPoints().get(i),
+                        crossSize, r, g, b, 0.98f);
+            }
+            if (i < preview.keyframeTargetPoints().size()) {
+                renderHandleCross(consumer, matrix, cameraPos, preview.keyframeTargetPoints().get(i),
+                        crossSize, r, g, b, 0.95f);
+            }
         }
     }
 
