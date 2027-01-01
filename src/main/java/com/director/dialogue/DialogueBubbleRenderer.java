@@ -146,8 +146,8 @@ public final class DialogueBubbleRenderer {
             matrices.translate(anchor.x - cameraPos.x, anchor.y - cameraPos.y, anchor.z - cameraPos.z);
             matrices.multiply(camRot);
             float worldScale = BASE_WORLD_PER_PIXEL * cfg.scale() * frame.scaleMultiplier();
-            // 翻转 X/Y 使 TextRenderer 正向朝向相机
-            matrices.scale(-worldScale, -worldScale, worldScale);
+            // Minecraft 1.21+ 中 camRot 已面向相机：X 为正、Y 翻转使 TextRenderer 正向且为 CCW 正面（避免背面剔除）
+            matrices.scale(worldScale, -worldScale, worldScale);
 
             Matrix4f mat = matrices.peek().getPositionMatrix();
             VertexConsumer consumer = context.consumers().getBuffer(RenderLayer.getEntityTranslucent(WHITE));
@@ -197,8 +197,8 @@ public final class DialogueBubbleRenderer {
                 }
             }
 
-            // 4. 文字层（z = +0.20 最靠近相机，永不被底板或描边遮挡）
-            matrices.translate(0.0f, 0.0f, 0.20f);
+            // 4. 文字层（z = +0.25 最靠近相机，配合 POLYGON_OFFSET 确保绝不被底板深度遮挡）
+            matrices.translate(0.0f, 0.0f, 0.25f);
             Matrix4f textMat = matrices.peek().getPositionMatrix();
             int textAlpha = Math.clamp(Math.round(alphaMul * 255.0f), 4, 255);
             int textArgb = (textAlpha << 24) | (cfg.textColorRgb() & 0xFFFFFF);
@@ -214,7 +214,7 @@ public final class DialogueBubbleRenderer {
                         false,
                         textMat,
                         context.consumers(),
-                        TextRenderer.TextLayerType.NORMAL,
+                        TextRenderer.TextLayerType.POLYGON_OFFSET,
                         0,
                         LightmapTextureManager.MAX_LIGHT_COORDINATE);
                 curY += LINE_HEIGHT;
