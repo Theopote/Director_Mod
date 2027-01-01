@@ -59,15 +59,23 @@ public final class ActorAnimationAssetEditing {
                     spawn.setPreset(after); model.invalidateActorEditContext(); }));
     }
 
-    static void changeSoundMarker(TimelineModel model, AnimationAssetLibrary library, AnimationAsset asset,
+    static void changeMarker(TimelineModel model, AnimationAssetLibrary library, AnimationAsset asset,
                                   int index, com.director.actor.animation.asset.AnimationMarker marker) {
         requireEditing(model);
         requireIdentity(library, asset);
         var before = java.util.List.copyOf(asset.markers());
         var after = new java.util.ArrayList<>(before);
+        if (index < -1 || index>=before.size()) throw new IllegalArgumentException("事件已失效");
         if (marker == null) after.remove(index);
-        else after.add(marker);
-        TimelineCommandBridge.execute(new StateChangeCommand(model, "Edit animation sound",
+        else {
+            if (marker.time()>asset.duration()) throw new IllegalArgumentException("事件超出动作时长");
+            var action=marker.resolvedAction();
+            if (action!=null) com.director.actor.prop.AnimationEventParameters.validateActor(null,action.type(),action.params());
+            if (index<0) after.add(marker);
+            else after.set(index,marker);
+        }
+        if (before.equals(after)) return;
+        TimelineCommandBridge.execute(new StateChangeCommand(model, "Edit animation event",
                 () -> applyMarkers(model, library, asset, before),
                 () -> applyMarkers(model, library, asset, after)));
     }

@@ -93,9 +93,63 @@ public final class ActorAnimationEventPanel {
             if(ImGui.isItemHovered()) ImGui.setTooltip("Normalized event trigger position in [0.0, 1.0].");
             var clock=new ImInt(timing.ordinal());if(ImGui.combo(tr("clock"),clock,new String[]{tr("clip_clock"),tr("asset_clock")})) timing=AnimationEvent.Timing.values()[clock.get()];
             if(ImGui.isItemHovered()) ImGui.setTooltip("CLIP fires once per clip span; ASSET fires on each animation loop cycle.");
+            renderParameters(owner,false);
+            if(ImGui.button(tr("apply"))) {
+                try {
+                    if(!Float.isFinite(time.get())||time.get()<0||time.get()>1) throw new IllegalArgumentException(tr("invalid_time"));
+                    var next=new ArrayList<>(before);var event=new AnimationEvent(time.get(),new EntityActionEvent(type,params),timing);
+                    if(index==next.size()) next.add(event);else next.set(index,event);
+                    ActorAnimationEventEditing.replace(model,owner,clip,before,next);
+                    before = ActorAnimationEventEditing.copy(clip.getEvents());
+                    index=-1;message=tr("applied");
+                } catch(RuntimeException failure){message=failure.getMessage();}
+            }
+            if(index>=0&&index<before.size()) {ImGui.sameLine();if(ImGui.button(tr("delete"))) {
+                try {var next=new ArrayList<>(before);next.remove(index);ActorAnimationEventEditing.replace(model,owner,clip,before,next);index=-1;}
+                catch(RuntimeException failure){message=failure.getMessage();}
+            }}
+        }
+        ImGui.endDisabled();
+        if(index>=0) { ImGui.sameLine(); if(ImGui.button(tr("cancel"))) { index=-1; message=""; } }
+        if(!message.isEmpty()) ImGui.textWrapped(message);
+    }
+
+    private void inputText(String key,String label) {
+        var value=new imgui.type.ImString(params.get(key) instanceof String text?text:"",256);
+        if(ImGui.inputText(label+"##event:"+key,value)) params.put(key,value.get());
+    }
+    private void inputFloat(String key,String label,float fallback) {
+        var value=new ImFloat(params.get(key) instanceof Number n?n.floatValue():fallback);
+        if(ImGui.inputFloat(label+"##event:"+key,value) || !params.containsKey(key)) params.put(key,value.get());
+    }
+    private static Map<String,Object> defaults(EntityActionClip.ActionType type) {
+        if (PropEventParameters.supports(type)) {
+            return new LinkedHashMap<>(PropEventParameters.authoringDefaults(type));
+        }
+        return switch(type) {
+            case PLAY_SOUND -> new LinkedHashMap<>(Map.of("soundId","minecraft:entity.player.attack.sweep","volume",.8f,"pitch",1f));
+            case SPAWN_PARTICLE -> new LinkedHashMap<>(Map.of("particle","POOF","count",8,"spread",.25f,"speed",.02f));
+            case CAMERA_SHAKE -> new LinkedHashMap<>(Map.of("intensity",.25f,"duration",.35f,"frequency",14f));
+            case SET_VISIBILITY -> new LinkedHashMap<>(Map.of("visible",true));
+            default -> new LinkedHashMap<>();
+        };
+    }
+
+    void setAction(EntityActionEvent action) {
+        type=action==null?EntityActionClip.ActionType.PLAY_SOUND:action.type();
+        params=action==null?defaults(type):new LinkedHashMap<>(action.params());
+        propFilter.set("");
+    }
+
+    EntityActionEvent checkedAction() {
+        AnimationEventParameters.validateActor(null,type,params);
+        return new EntityActionEvent(type,Map.copyOf(params));
+    }
+
+    void renderParameters(TimelineTrack owner,boolean asset) {
             if(ImGui.beginCombo(tr("action"),type.getDisplayName())) {
                 for(var candidate:AnimationEventParameters.supported())
-                    if(ImGui.selectable(candidate.getDisplayName(),type==candidate)) {
+                    if((!asset || candidate!=EntityActionClip.ActionType.SET_VISIBILITY) && ImGui.selectable(candidate.getDisplayName(),type==candidate)) {
                         type=candidate;
                         params=PropEventParameters.supports(type)
                                 ? new LinkedHashMap<>(PropEventParameters.sanitizeForTypeSwitch(type, params))
@@ -197,44 +251,5 @@ public final class ActorAnimationEventPanel {
                 }
             }
             if(ImGui.collapsingHeader(tr("advanced"))) params.forEach((key,value)->ImGui.textWrapped(key+"："+value));
-            if(ImGui.button(tr("apply"))) {
-                try {
-                    if(!Float.isFinite(time.get())||time.get()<0||time.get()>1) throw new IllegalArgumentException(tr("invalid_time"));
-                    var next=new ArrayList<>(before);var event=new AnimationEvent(time.get(),new EntityActionEvent(type,params),timing);
-                    if(index==next.size()) next.add(event);else next.set(index,event);
-                    ActorAnimationEventEditing.replace(model,owner,clip,before,next);
-                    before = ActorAnimationEventEditing.copy(clip.getEvents());
-                    index=-1;message=tr("applied");
-                } catch(RuntimeException failure){message=failure.getMessage();}
-            }
-            if(index>=0&&index<before.size()) {ImGui.sameLine();if(ImGui.button(tr("delete"))) {
-                try {var next=new ArrayList<>(before);next.remove(index);ActorAnimationEventEditing.replace(model,owner,clip,before,next);index=-1;}
-                catch(RuntimeException failure){message=failure.getMessage();}
-            }}
-        }
-        ImGui.endDisabled();
-        if(index>=0) { ImGui.sameLine(); if(ImGui.button(tr("cancel"))) { index=-1; message=""; } }
-        if(!message.isEmpty()) ImGui.textWrapped(message);
-    }
-
-    private void inputText(String key,String label) {
-        var value=new imgui.type.ImString(params.get(key) instanceof String text?text:"",256);
-        if(ImGui.inputText(label+"##event:"+key,value)) params.put(key,value.get());
-    }
-    private void inputFloat(String key,String label,float fallback) {
-        var value=new ImFloat(params.get(key) instanceof Number n?n.floatValue():fallback);
-        if(ImGui.inputFloat(label+"##event:"+key,value) || !params.containsKey(key)) params.put(key,value.get());
-    }
-    private static Map<String,Object> defaults(EntityActionClip.ActionType type) {
-        if (PropEventParameters.supports(type)) {
-            return new LinkedHashMap<>(PropEventParameters.authoringDefaults(type));
-        }
-        return switch(type) {
-            case PLAY_SOUND -> new LinkedHashMap<>(Map.of("soundId","minecraft:entity.player.attack.sweep","volume",.8f,"pitch",1f));
-            case SPAWN_PARTICLE -> new LinkedHashMap<>(Map.of("particle","POOF","count",8,"spread",.25f,"speed",.02f));
-            case CAMERA_SHAKE -> new LinkedHashMap<>(Map.of("intensity",.25f,"duration",.35f,"frequency",14f));
-            case SET_VISIBILITY -> new LinkedHashMap<>(Map.of("visible",true));
-            default -> new LinkedHashMap<>();
-        };
     }
 }

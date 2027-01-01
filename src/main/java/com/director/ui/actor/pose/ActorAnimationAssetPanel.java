@@ -7,7 +7,6 @@ import com.director.actor.animation.pack.AnimationPackIO;
 import com.director.actor.animation.pack.AnimationPackManifest;
 import com.director.actor.animation.asset.AnimationAsset;
 import com.director.actor.animation.asset.AnimationAssetLibrary;
-import com.director.actor.animation.asset.AnimationMarker;
 import com.director.actor.rig.skeleton.BoneDefinition;
 import com.director.timeline.model.TimelineModel;
 import com.director.timeline.model.TimelineTrack;
@@ -37,6 +36,7 @@ public final class ActorAnimationAssetPanel {
 
     private static final ActorMotionThumbnail thumbnails=new ActorMotionThumbnail();
     private static final imgui.type.ImBoolean detached=new imgui.type.ImBoolean(false);
+    private static final AssetEventEditor eventEditor=new AssetEventEditor();
     private static TimelineModel browserOwner;
     private static boolean sequenceWindow;
     // The ImGui binding only holds a weak reference, including on the delivery frame.
@@ -692,10 +692,6 @@ public final class ActorAnimationAssetPanel {
     private static final imgui.type.ImInt purposeFilter = new imgui.type.ImInt(0);
     private static final imgui.type.ImInt sourceFilter = new imgui.type.ImInt(0);
     private static final ImString importId = new ImString(256);
-    private static final ImString soundId = new ImString(256);
-    private static final ImFloat soundTime = new ImFloat(0f);
-    private static final ImFloat soundVolume = new ImFloat(.8f);
-    private static final ImFloat soundPitch = new ImFloat(1f);
     private static AnimationAsset selected;
     private static ActorAnimationCatalog.Entry selectedBuiltin;
     private static ActorAssetNavigation.Page messagePage;
@@ -774,11 +770,8 @@ public final class ActorAnimationAssetPanel {
         pendingQuery.set("");
         packScope.set(0);
         conflictChoice.set(0);
-        soundId.set("");
-        soundTime.set(0f);
-        soundPitch.set(1f);
-        soundVolume.set(.8f);
         catalogCache=new ActorAnimationCatalog.Cache();
+        eventEditor.reset();
         CrowdStagePanel.resetProject();
         CrowdFormationPanel.load(null);
     }
@@ -1514,7 +1507,7 @@ public final class ActorAnimationAssetPanel {
                                 ImGui.endDisabled();
                             }
                         }
-                        renderSounds(model, library, selected);
+                        eventEditor.render(model,library,selected,readOnly);
                         ImGui.textDisabled("静态姿态取资产起点旋转；表演按片段时间播放，循环步态沿路径按距离推进。");
                     }
                 }
@@ -2139,42 +2132,6 @@ public final class ActorAnimationAssetPanel {
             }
         } finally {
             ImGui.endPopup();
-        }
-    }
-
-    private static void renderSounds(TimelineModel model, AnimationAssetLibrary library, AnimationAsset asset) {
-        if (!ImGui.treeNode("预设音效##assetSounds")) return;
-        try {
-            float btnH = com.director.ui.theme.UITheme.Spacing.BUTTON_HEIGHT;
-            var markers = asset.markers();
-            for (int i = 0; i < markers.size(); i++) {
-                var marker = markers.get(i);
-                if (marker.sound() == null) continue;
-                ImGui.text(String.format(java.util.Locale.ROOT, "%.2fs · %s · 音量 %.2f · 音调 %.2f",
-                        marker.time(), marker.sound().soundId(), marker.sound().volume(), marker.sound().pitch()));
-                ImGui.sameLine();
-                if (ImGui.smallButton("删除##assetSound" + i)) {
-                    int index = i;
-                    run(() -> ActorAnimationAssetEditing.changeSoundMarker(model, library, asset, index, null));
-                    break;
-                }
-            }
-            com.director.ui.properties.PropertyRow.field("声音 ID");
-            ImGui.inputText("##assetSoundId", soundId);
-            com.director.ui.properties.PropertyRow.field("资产时间（秒）");
-            ImGui.dragFloat("##assetSoundTime", soundTime.getData(), 0.05f, 0f, 3600f, "%.2fs", imgui.flag.ImGuiSliderFlags.AlwaysClamp);
-            com.director.ui.properties.PropertyRow.field("音量");
-            ImGui.dragFloat("##assetSoundVolume", soundVolume.getData(), 0.02f, 0f, 2f, "%.2f", imgui.flag.ImGuiSliderFlags.AlwaysClamp);
-            com.director.ui.properties.PropertyRow.field("音调");
-            ImGui.dragFloat("##assetSoundPitch", soundPitch.getData(), 0.02f, 0.5f, 2f, "%.2f", imgui.flag.ImGuiSliderFlags.AlwaysClamp);
-            if (ImGui.button("添加音效##assetAddSound", -1f, btnH)) run(() -> {
-                String id = soundId.get().trim();
-                var sound = new AnimationMarker.Sound(id, soundVolume.get(), soundPitch.get());
-                var marker = new AnimationMarker(soundTime.get(), id, sound);
-                ActorAnimationAssetEditing.changeSoundMarker(model, library, asset, -1, marker);
-            });
-        } finally {
-            ImGui.treePop();
         }
     }
 

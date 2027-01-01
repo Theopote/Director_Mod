@@ -1120,6 +1120,42 @@ class SoloStagingTest {
         }
     }
 
+    @Test void assetEventEditsRetimingCopyAndUndoFeedOrdinaryClips() {
+        var library=AnimationAssetLibrary.getInstance();
+        var asset=new AnimationAsset("project:event_strip","Strip",motion.rig(),2,AnimationLoopMode.ONCE);
+        assertTrue(library.addIfAbsent(asset));
+        try {
+            var track=new ActorTrack("Test");
+            var clip=new EntityAnimationClip("Test",1,2);
+            clip.setAnimationId(asset.id());
+            clip.setSpeed(2);
+            clip.setLoop(false);
+            track.addClip(clip);
+            var sound=new AnimationMarker.Sound("minecraft:entity.player.levelup",.6f,1);
+            var marker=new AnimationMarker(.5f,"Step",sound);
+            ActorAnimationAssetEditing.changeMarker(model,library,asset,-1,marker);
+            var moved=new AnimationMarker(AssetEventEditor.moved(.5f,50,200,2),"Step",sound);
+            ActorAnimationAssetEditing.changeMarker(model,library,asset,0,moved);
+            assertEquals(1.5f,com.director.timeline.playback.entity.ActorEventSources.collect(
+                    track,0,3,type->true,true).getFirst().time(),.0001f);
+            assertTrue(history.undo());
+            assertEquals(List.of(marker),asset.markers());
+            assertTrue(history.redo());
+            assertEquals(List.of(moved),asset.markers());
+            ActorAnimationAssetEditing.changeMarker(model,library,asset,-1,marker);
+            assertEquals(List.of(marker,moved),asset.markers());
+            ActorAnimationAssetEditing.changeMarker(model,library,asset,0,null);
+            assertEquals(List.of(moved),asset.markers());
+            assertEquals(0,AssetEventEditor.moved(.5f,-500,200,2));
+            assertEquals(2,AssetEventEditor.moved(.5f,500,200,2));
+            assertThrows(IllegalArgumentException.class,()->ActorAnimationAssetEditing.changeMarker(
+                    model,library,asset,0,new AnimationMarker(3,"Late",sound)));
+            assertEquals(List.of(moved),asset.markers());
+            clip.addEvent(new AnimationEvent(.5f,sound.action(),AnimationEvent.Timing.ANIMATION));
+            assertEquals(1,com.director.timeline.playback.entity.ActorEventSources.collect(track,0,3,type->true,true).size());
+        } finally { library.remove(asset.id()); }
+    }
+
     @Test void rehearsalPropsRebuildOnSeekWithoutChangingProjectReplay() {
         var payload=first.getActorTrackPayload();
         long revision=payload.samplingRevision();
