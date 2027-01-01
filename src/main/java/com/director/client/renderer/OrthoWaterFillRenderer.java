@@ -45,7 +45,7 @@ public final class OrthoWaterFillRenderer {
     private static final int MAX_QUADS = 16_384;
     private static final float MAX_SCAN_HALF_H = 64.0f;
     private static final float MAX_SCAN_HALF_W = 112.0f;
-    private static final int MAX_DEPTH_STEPS = 96;
+    private static final int DEPTH_HALF_SPAN = 96;
 
     private record WaterCell(int x, int y, int z, boolean surfaceTop) {}
 
@@ -88,19 +88,26 @@ public final class OrthoWaterFillRenderer {
         float yaw = sample.yaw();
         float pitch = sample.pitch();
         float nearPlane = sample.nearPlane();
+        TimelineModel model = DirectorServices.get().containerTimeline().getTimelineModel();
+        float sampleTime = model != null
+                ? Math.clamp(model.getCurrentTime(), activeOrtho.getStartTime(), activeOrtho.getEndTime())
+                : activeOrtho.getStartTime();
+        Vec3d targetCenter = activeOrtho.sampleState(sampleTime).targetCenter();
+        double distToTarget = Math.max(nearPlane + 0.05, camPos.distanceTo(targetCenter));
 
-        long key = computeCacheKey(world, camPos, yaw, pitch, halfH, halfW, nearPlane);
+        long key = computeCacheKey(world, camPos, targetCenter, yaw, pitch, halfH, halfW, nearPlane);
         if (key != cachedKey) {
-            rebuildVisibleWaterCells(world, camPos, yaw, pitch, halfH, halfW, nearPlane);
+            rebuildVisibleWaterCells(world, camPos, distToTarget, yaw, pitch, halfH, halfW, nearPlane);
             cachedKey = key;
         }
         if (cachedCells.isEmpty()) return;
 
         float opacity = activeOrtho.getWaterSectionFillOpacity();
-        float waterlineAlpha = Math.min(0.92f, opacity + 0.35f);
+        float waterlineAlpha = Math.min(0.95f, opacity + 0.30f);
         Vec3d renderCam = camera.getPos();
         Matrix4f mat = matrices.peek().getPositionMatrix();
-        VertexConsumer consumer = consumers.getBuffer(RenderLayers.getSelectionFillLayer());
+        var layer = RenderLayers.getSelectionFillLayer();
+        VertexConsumer consumer = consumers.getBuffer(layer);
 
         Direction face = cachedFace;
         float nx = face.getOffsetX();
@@ -109,16 +116,19 @@ public final class OrthoWaterFillRenderer {
 
         for (WaterCell cell : cachedCells) {
             emitWaterFace(consumer, mat, renderCam, cell.x(), cell.y(), cell.z(),
-                    face, nx, ny, nz, 0.16f, 0.56f, 0.82f, opacity, 0.0f, cell.surfaceTop() ? 0.88f : 1.0f);
+                    face, nx, ny, nz, 0.14f, 0.54f, 0.84f, opacity, 0.0f, cell.surfaceTop() ? 0.88f : 1.0f);
             if (cell.surfaceTop()) {
                 // 顶部水位高光细线，强化建筑立面/剖面水位读数
                 emitWaterFace(consumer, mat, renderCam, cell.x(), cell.y(), cell.z(),
                         face, nx, ny, nz, 0.72f, 0.92f, 1.0f, waterlineAlpha, 0.82f, 0.90f);
             }
         }
+        if (consumers instanceof VertexConsumerProvider.Immediate immediate) {
+            immediate.draw(layer);
+        }
     }
 
-    private static void rebuildVisibleWaterCells(ClientWorld world, Vec3d camPos,
+    private static void rebuildVisibleWaterCells(ClientWorld world, Vec3d camPos, double distToTarget,
                                                  float yaw, float pitch,
                                                  float halfH, float halfW, float nearPlane) {
         Vec3d forward = OrthoViewPreset.forwardFromYawPitch(yaw, pitch);
@@ -127,8 +137,9 @@ public final class OrthoWaterFillRenderer {
         cachedFace = dominantFrontFace(forward);
 
         int stepsU = Math.max(1, (int) Math.ceil(halfW * 2.0f));
-        int stepsV = Math.max(1, (int) Math.ceil(halfH * 2.0f));
-        double startDepth = Math.max(0.2, nearPlane + 0.05);
+        // 以目标中心距离为锚点向前后各扫 DEPTH_HALF_SPAN 格，避免大退距（pullback > 96m）时扫不到目标水体
+        double startDepth = Math.max(nearPlane + 0.05, distToTarget - DEPTH_HALF_SPAN);
+        int maxSteps = DEPTH_HALF_SPAN * 2;
 
         List<WaterCell> cells = new ArrayList<>(Math.min(4096, stepsU * 8));
         Set<Long> visited = new HashSet<>(Math.min(8192, stepsU * 16));
@@ -148,12 +159,12 @@ public final class OrthoWaterFillRenderer {
                 double baseY = camPos.y + ry + up.y * iv + forward.y * startDepth;
                 double baseZ = camPos.z + rz + up.z * iv + forward.z * startDepth;
 
-                for (int d = 0; d < MAX_DEPTH_STEPS; d++) {
+                for (int d = 0; d < maxSteps; d++) {
                     int bx = (int) Math.floor(baseX + forward.x * d);
                     int by = (int) Math.floor(baseY + forward.y * d);
                     int bz = (int) Math.floor(baseZ + forward.z * d);
                     if (by < bottomY || by > topY) continue;
-                    if (!world.isChunkLoaded(bx >> 4, bz >> 4)) break;
+                    if (!world.isChunkLoaded(bx >> 4, bz >> 4)) continue;
 
                     cursor.set(bx, by, bz);
                     if (world.getFluidState(cursor).isIn(FluidTags.WATER)) {
@@ -226,10 +237,16 @@ public final class OrthoWaterFillRenderer {
                              float x4, float y4, float z4,
                              float r, float g, float b, float a,
                              float nx, float ny, float nz) {
+        // 双面写入，防止任意斜角正交视图下背面剔除导致不可见
         vertex(c, m, x1, y1, z1, r, g, b, a, nx, ny, nz);
         vertex(c, m, x2, y2, z2, r, g, b, a, nx, ny, nz);
         vertex(c, m, x3, y3, z3, r, g, b, a, nx, ny, nz);
         vertex(c, m, x4, y4, z4, r, g, b, a, nx, ny, nz);
+
+        vertex(c, m, x4, y4, z4, r, g, b, a, -nx, -ny, -nz);
+        vertex(c, m, x3, y3, z3, r, g, b, a, -nx, -ny, -nz);
+        vertex(c, m, x2, y2, z2, r, g, b, a, -nx, -ny, -nz);
+        vertex(c, m, x1, y1, z1, r, g, b, a, -nx, -ny, -nz);
     }
 
     private static void vertex(VertexConsumer c, Matrix4f m,
@@ -271,13 +288,16 @@ public final class OrthoWaterFillRenderer {
         return 16.0f / 9.0f;
     }
 
-    private static long computeCacheKey(ClientWorld world, Vec3d camPos,
+    private static long computeCacheKey(ClientWorld world, Vec3d camPos, Vec3d targetCenter,
                                         float yaw, float pitch, float halfH, float halfW, float nearPlane) {
         long h = 1469598103934665603L;
         h = (h ^ System.identityHashCode(world)) * 1099511628211L;
         h = (h ^ Math.round(camPos.x * 2.0)) * 1099511628211L;
         h = (h ^ Math.round(camPos.y * 2.0)) * 1099511628211L;
         h = (h ^ Math.round(camPos.z * 2.0)) * 1099511628211L;
+        h = (h ^ Math.round(targetCenter.x * 2.0)) * 1099511628211L;
+        h = (h ^ Math.round(targetCenter.y * 2.0)) * 1099511628211L;
+        h = (h ^ Math.round(targetCenter.z * 2.0)) * 1099511628211L;
         h = (h ^ Math.round(yaw * 4.0f)) * 1099511628211L;
         h = (h ^ Math.round(pitch * 4.0f)) * 1099511628211L;
         h = (h ^ Math.round(halfH * 2.0f)) * 1099511628211L;

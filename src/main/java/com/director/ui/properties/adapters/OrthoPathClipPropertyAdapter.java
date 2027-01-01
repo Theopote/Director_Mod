@@ -466,7 +466,7 @@ public final class OrthoPathClipPropertyAdapter implements IPropertyAdapter<Orth
                     PropertyRow.field(tr("gui.director.camera.ortho.water_fill_opacity"));
                     if (ImGui.sliderFloat("##orthoWaterOpacity", opacityPct, 10.0f, 90.0f, "%.0f%%")) {
                         clip.setWaterSectionFillOpacity(opacityPct[0] / 100.0f);
-                        if (model != null) model.markDirty();
+                        refreshPreview(model, playhead);
                         modified = true;
                     }
                 }
