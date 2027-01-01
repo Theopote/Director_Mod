@@ -75,6 +75,51 @@ class PerformancePackTest {
         assertTrue(store.hasUnavailableDependencies(a));
     }
 
+    @Test void linkedMotionUsesOnlyTheDeclaredPackAndDetectsChangedSources() throws Exception {
+        var dir=Files.createDirectory(root.resolve("store"));
+        var base=dir.resolve("base.dirpack");
+        var motion=new AnimationAsset("shared:wave","Wave",HumanoidRig.DEFINITION,1,AnimationLoopMode.ONCE);
+        motion.getOrCreateBoneTrack("head").rotation().put(0,new org.joml.Quaternionf().rotateX(.4f),InterpolationMode.LINEAR);
+        write(base,"1",List.of(motion),List.of());
+        var store=GlobalAnimationPackStore.forDirectory(dir);
+        var project=new AnimationAssetLibrary();
+        project.register(new AnimationAsset(motion.id(),"Shadow",HumanoidRig.DEFINITION,2,AnimationLoopMode.ONCE));
+        store.syncInto(project);
+        var link=store.link("Wave","test:show",motion.id());
+        var file=root.resolve("show.dirpack");
+        var published=AnimationPackIO.exportPack(file,"test:linked","Linked","A","1","","",List.of(),
+                List.of(),List.of(link));
+        assertEquals(3,published.schemaVersion());
+        assertEquals(List.of("test:show"),published.terms().dependencies());
+        var inspected=AnimationPackIO.inspectPack(file);
+        assertTrue(inspected.assets().isEmpty());
+        assertFalse(link.code().contains("channels"));
+        assertEquals(published,inspected.manifest());
+        var draft=root.resolve("show.dirdraft");
+        PublicationDraft.from(inspected).save(draft);
+        var restored=PublicationDraft.read(draft).templates().getFirst();
+        var snapshot=store.resolveTemplate(restored).orElseThrow();
+        assertEquals(1f,SoloTemplate.decode(snapshot).recipe().duration());
+        assertEquals("Shadow",project.find(motion.id()).orElseThrow().name());
+        assertThrows(IllegalArgumentException.class,()->store.link("Wrong","other",motion.id()));
+        store.setActive(store.active("test:show"),false);
+        assertTrue(store.resolveTemplate(restored).isEmpty());
+        assertEquals(1f,SoloTemplate.decode(snapshot).recipe().duration());
+        store.setActive(store.slots().getFirst(),true);
+        assertEquals(snapshot,store.resolveTemplate(restored).orElseThrow());
+        motion.setDuration(2);
+        write(store.active("test:show").file(),"2",List.of(motion),List.of());
+        store.invalidateCache();
+        store.syncInto(project);
+        assertTrue(store.resolveTemplate(restored).isEmpty());
+        assertTrue(store.hasUnavailableDependencies(published));
+        var rebound=store.link(restored.name(),"test:show",motion.id());
+        assertNotEquals(restored,rebound);
+        assertEquals(2f,SoloTemplate.decode(store.resolveTemplate(rebound).orElseThrow()).recipe().duration());
+        assertThrows(IllegalArgumentException.class,()->AnimationPackIO.exportPack(root.resolve("self.dirpack"),
+                "test:show","Self","A","1","","",List.of(),List.of(),List.of(link)));
+    }
+
     @Test void versionedDependenciesRejectInvalidDeclarations() {
         var terms=AnimationPackManifest.Terms.parse("","base>=1.2\nprops");
         assertEquals("base >= 1.2\nprops",terms.lines());

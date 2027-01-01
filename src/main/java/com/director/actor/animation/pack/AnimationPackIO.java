@@ -177,8 +177,15 @@ public final class AnimationPackIO {
         if (entries.isEmpty() && templates.isEmpty()) {
             throw new IllegalArgumentException("动作包至少需要包含 1 个有效动画资产");
         }
+        int schema=templates.isEmpty()?1:2;
+        var dependencies=new ArrayList<>(terms.dependencies());
+        for (var t:templates) if (t.linked()) {
+            schema=AnimationPackManifest.CURRENT_SCHEMA_VERSION;
+            dependencies.add(MotionLink.decode(t.code()).packId());
+        }
+        terms=new AnimationPackManifest.Terms(terms.license(),dependencies,terms.minimumVersions());
         AnimationPackManifest manifest = new AnimationPackManifest(AnimationPackManifest.FORMAT_ID,
-                templates.isEmpty()?1:AnimationPackManifest.CURRENT_SCHEMA_VERSION,
+                schema,
                 packId,name,author,version,category,description,tags,entries,templates,terms);
 
         String manifestJson=GSON.toJson(writeManifest(manifest));

@@ -65,11 +65,52 @@ public final class GlobalAnimationPackStore {
     }
 
     public synchronized boolean hasUnavailableDependencies(AnimationPackManifest pack) {
-        return dependencies(pack).warning();
+        if (dependencies(pack).warning()) return true;
+        for (var template:pack.templates())
+            if (template.linked() && resolveTemplate(template).isEmpty()) return true;
+        return false;
     }
 
     public synchronized Slot active(String id) {
         return slots.stream().filter(p->p.active() && p.manifest().packId().equals(id)).findFirst().orElse(null);
+    }
+
+    private record Key(String pack,String asset) {}
+    private final java.util.Map<Key,AnimationAsset> sources=new java.util.HashMap<>();
+    private final java.util.Map<Key,MotionLink.Bound> bindings=new java.util.HashMap<>();
+    private final java.util.Map<PerformanceTemplate,java.util.Optional<PerformanceTemplate>> resolved=new java.util.IdentityHashMap<>();
+
+    private void resetLinks() {
+        sources.clear();
+        bindings.clear();
+        resolved.clear();
+    }
+
+    private MotionLink.Bound binding(String pack,String id) {
+        var key=new Key(pack,id);
+        var asset=sources.get(key);
+        if (asset==null) throw new IllegalArgumentException("动作来源不可用或重复 "+pack+" / "+id);
+        return bindings.computeIfAbsent(key,k->MotionLink.bind(pack,asset));
+    }
+
+    public synchronized PerformanceTemplate link(String title,String pack,String id) {
+        return new PerformanceTemplate(title,binding(pack,id).link().encode());
+    }
+
+    public synchronized java.util.Optional<PerformanceTemplate> resolveTemplate(PerformanceTemplate template) {
+        if (!template.linked()) return java.util.Optional.of(template);
+        if (resolved.size()>1024) resolved.clear();
+        return resolved.computeIfAbsent(template,t->{
+            var ref=MotionLink.decode(t.code());
+            try {
+                var bound=binding(ref.packId(),ref.assetId());
+                if (bound.link().equals(ref))
+                    return java.util.Optional.of(new PerformanceTemplate(t.name(),bound.code()));
+            } catch (IllegalArgumentException unavailable) {
+                // Preserve the original reference so restoring the source can repair it.
+            }
+            return java.util.Optional.empty();
+        });
     }
 
     private List<AnimationAsset> cachedAssets = List.of();
@@ -344,6 +385,7 @@ public final class GlobalAnimationPackStore {
     private void refreshIfNeeded() {
         Path dir = getPacksDirectory().toAbsolutePath().normalize();
         if (!Files.isDirectory(dir)) {
+            resetLinks();
             cachedAssets = List.of();
             cachedPackCount = 0;
             manifests=List.of();
@@ -381,6 +423,7 @@ public final class GlobalAnimationPackStore {
         }
 
         List<AnimationAsset> loaded = new ArrayList<>();
+        resetLinks();
         covers.clear();
         var scanned=new ArrayList<Slot>();
         int validPacks = 0;
@@ -393,6 +436,14 @@ public final class GlobalAnimationPackStore {
                 scanned.add(new Slot(packFile,inspected.manifest(),enabled,Files.size(packFile),
                         Files.getLastModifiedTime(packFile),inspected.warnings()));
                 if (!enabled || !inspected.warnings().isEmpty()) continue;
+                var source=inspected.manifest();
+                for (int i=0;i<inspected.assets().size();i++) {
+                    var asset=inspected.assets().get(i);
+                    var entry=source.entries().get(i);
+                    var key=new Key(source.packId(),entry.assetId());
+                    boolean valid=entry.assetId().equals(asset.id()) && entry.rigId().equals(asset.rigId());
+                    sources.put(key,valid && !sources.containsKey(key)?asset:null);
+                }
                 loaded.addAll(inspected.assets());
                 summaries.add(inspected.manifest());
                 validPacks++;

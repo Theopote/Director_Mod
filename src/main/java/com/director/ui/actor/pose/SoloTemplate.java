@@ -19,6 +19,8 @@ record SoloTemplate(ActorPerformance.Recipe recipe,float speed) {
     }
     static SoloTemplate decode(PerformanceTemplate t) {
         if (t.kind()!=PerformanceTemplate.Kind.SOLO) throw new IllegalArgumentException();
+        if (t.linked()) t=GlobalAnimationPackStore.getInstance().resolveTemplate(t)
+                .orElseThrow(()->new IllegalArgumentException("动作引用不可用"));
         if (t.code().startsWith(SequenceTemplate.PREFIX)) {
             var value=SequenceTemplate.decode(t.code());
             return new SoloTemplate(value.recipe(),value.speed());

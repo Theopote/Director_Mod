@@ -12,11 +12,14 @@ public record PerformanceTemplate(String name,String code) {
         name=name.strip();
         if (code!=null && code.startsWith(SequenceTemplate.PREFIX)) SequenceTemplate.decode(code);
         else if (code!=null && code.startsWith(EnsembleTemplate.PREFIX)) EnsembleTemplate.decode(code);
+        else if (code!=null && code.startsWith(MotionLink.PREFIX)) MotionLink.decode(code);
         else validateLegacy(code);
     }
 
+    public boolean linked() { return code.startsWith(MotionLink.PREFIX); }
+
     public String preferenceKey() {
-        return code.startsWith(SequenceTemplate.PREFIX) || code.startsWith(EnsembleTemplate.PREFIX)
+        return linked() || code.startsWith(SequenceTemplate.PREFIX) || code.startsWith(EnsembleTemplate.PREFIX)
                 ? code.substring(0,code.indexOf('|')+1)+java.util.UUID.nameUUIDFromBytes(code.getBytes(java.nio.charset.StandardCharsets.UTF_8))
                 : code;
     }

@@ -84,13 +84,13 @@ public record AnimationPackManifest(
     }
 
     public static final String FORMAT_ID = "director:animation_pack";
-    public static final int CURRENT_SCHEMA_VERSION = 2;
+    public static final int CURRENT_SCHEMA_VERSION = 3;
 
     public AnimationPackManifest {
         if (!FORMAT_ID.equals(format)) {
             throw new IllegalArgumentException("Unsupported animation pack format: " + format);
         }
-        if (schemaVersion != 1 && schemaVersion != CURRENT_SCHEMA_VERSION) {
+        if (schemaVersion < 1 || schemaVersion > CURRENT_SCHEMA_VERSION) {
             throw new IllegalArgumentException("Unsupported animation pack schemaVersion: " + schemaVersion);
         }
         if (packId == null || packId.isBlank()) {
@@ -107,6 +107,10 @@ public record AnimationPackManifest(
         tags = tags == null ? List.of() : List.copyOf(tags);
         entries = entries == null ? List.of() : List.copyOf(entries);
         templates = templates == null ? List.of() : List.copyOf(templates);
+        for (var t:templates) if (t.linked()) {
+            if (schemaVersion<3 || !terms.dependencies().contains(MotionLink.decode(t.code()).packId()))
+                throw new IllegalArgumentException("Motion link requires schema v3 and a declared dependency");
+        }
         if (schemaVersion==1 && !templates.isEmpty()) throw new IllegalArgumentException("Templates require schema v2");
         if (templates.size()>256 || templates.stream().map(PerformanceTemplate::name).distinct().count()!=templates.size())
             throw new IllegalArgumentException("Duplicate template name or too many templates");

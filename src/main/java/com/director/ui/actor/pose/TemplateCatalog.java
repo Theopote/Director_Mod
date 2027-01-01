@@ -78,6 +78,10 @@ final class TemplateCatalog {
         add(t,source,metadata,packId,null);
     }
     private void add(PerformanceTemplate t,String source,String metadata,String packId,PersonalTemplates.Item personal) {
+        if (t.linked()) {
+            t=GlobalAnimationPackStore.getInstance().resolveTemplate(t).orElse(null);
+            if (t==null) return;
+        }
         var story=stories.get(t.code());
         String summary=story==null?"":tr.apply("story_"+story.key()+"_hint");
         String theme=story==null?"":tr.apply("story_theme_"+lower(story.theme().name()));

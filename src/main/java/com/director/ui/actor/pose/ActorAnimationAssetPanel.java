@@ -1614,7 +1614,11 @@ public final class ActorAnimationAssetPanel {
             }
         }
         ImGui.endDisabled();
-        ImGui.beginDisabled(exporting || projectAssets.isEmpty() && (templates.isEmpty() || scope==1));
+        var missingLink=templates.stream().filter(t->t.linked()
+                && GlobalAnimationPackStore.getInstance().resolveTemplate(t).isEmpty()).findFirst();
+        if (missingLink.isPresent()) ImGui.textWrapped(label("motion_link_missing")+" · "+missingLink.get().name());
+        ImGui.beginDisabled(exporting || missingLink.isPresent()
+                || projectAssets.isEmpty() && (templates.isEmpty() || scope==1));
         try {
             if (ImGui.button(label("publish_check"),-1,btnH)) {
                 try {
@@ -1791,6 +1795,12 @@ public final class ActorAnimationAssetPanel {
         var terms=pack.terms();
         ImGui.textWrapped(terms.license().isBlank()?label("pack_unspecified"):label("pack_license")+" · "+terms.license());
         var store=GlobalAnimationPackStore.getInstance();
+        for (var template:pack.templates()) {
+            if (template.linked() && store.resolveTemplate(template).isEmpty()) {
+                var ref=com.director.actor.animation.pack.MotionLink.decode(template.code());
+                ImGui.textWrapped(label("motion_link_missing")+" · "+ref.packId()+" / "+ref.assetId());
+            }
+        }
         var report=store.dependencies(pack);
         for (var item:report.findings()) {
             String status=switch (item.status()) {
