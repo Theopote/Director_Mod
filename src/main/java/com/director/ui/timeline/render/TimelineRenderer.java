@@ -611,11 +611,14 @@ public class TimelineRenderer {
     }
 
     private static String intervalLabel(EntityClip target) {
-        if (target instanceof EntityStateClip || target instanceof com.director.timeline.model.entity.ActorPoseClip)
+        if (target instanceof EntityStateClip
+                || target instanceof com.director.timeline.model.entity.ActorPoseClip
+                || target instanceof com.director.timeline.model.entity.EntityDialogueClip)
             return target.getName();
         if (target instanceof ActorActionClip action)
             return com.director.i18n.ActorPropertyAdapterI18n.actionSemanticLabel(action.getActionType());
-        var look = (EntityLookAtClip) target;
+        if (!(target instanceof EntityLookAtClip look))
+            return target != null ? target.getName() : "";
         String mode = switch (look.getMode()) {
             case CAMERA -> "mode_camera";
             case WORLD_POINT -> "mode_world_point";
