@@ -6,10 +6,11 @@ import java.util.function.Function;
 
 /** Entries retain their source for discovery. Preferences follow the recipe across packs and renames. */
 final class TemplateCatalog {
-    record Entry(PerformanceTemplate template,String source,String keywords,String metadata,String packId,PersonalTemplates.Item personal,String key,int count,
+    record Entry(PerformanceTemplate template,PerformanceTemplate publication,String source,String keywords,String metadata,String packId,PersonalTemplates.Item personal,String key,int count,
                  float duration,StoryLibrary.Theme theme,String summary) {}
     private record Identity(String pack,String version,PerformanceTemplate template) {}
     private final Function<String,String> tr;
+    private final GlobalAnimationPackStore store;
     private final List<Entry> rows=new ArrayList<>();
     private final Map<String,StoryLibrary.Story> stories=new HashMap<>();
     private final Set<Identity> seen=new HashSet<>();
@@ -21,6 +22,13 @@ final class TemplateCatalog {
 
     TemplateCatalog(Function<String,String> tr,List<GlobalAnimationPackStore.Slot> slots,
                     List<AnimationPackManifest> session,List<PersonalTemplates.Item> personal) {
+        this(tr,slots,session,personal,GlobalAnimationPackStore.getInstance());
+    }
+
+    TemplateCatalog(Function<String,String> tr,List<GlobalAnimationPackStore.Slot> slots,
+                    List<AnimationPackManifest> session,List<PersonalTemplates.Item> personal,
+                    GlobalAnimationPackStore store) {
+        this.store=store;
         this.tr=tr;
         var featured=new StoryLibrary(tr).stories();
         for (var story:featured) stories.put(story.code(),story);
@@ -78,8 +86,10 @@ final class TemplateCatalog {
         add(t,source,metadata,packId,null);
     }
     private void add(PerformanceTemplate t,String source,String metadata,String packId,PersonalTemplates.Item personal) {
+        // Loading and personal copies use snapshots. Re-publishing must preserve the original links.
+        var publication=t;
         if (t.linked()) {
-            t=GlobalAnimationPackStore.getInstance().resolveTemplate(t).orElse(null);
+            t=store.resolveTemplate(t).orElse(null);
             if (t==null) return;
         }
         var story=stories.get(t.code());
@@ -135,7 +145,7 @@ final class TemplateCatalog {
         };
         String kind=tr.apply("template_"+lower(t.kind().name()));
         String key=t.preferenceKey();
-        rows.add(new Entry(t,source,lower(String.join(" ",t.name(),kind,details,source,theme,summary,key)),
+        rows.add(new Entry(t,publication,source,lower(String.join(" ",t.name(),kind,details,source,theme,summary,key)),
                 metadata,packId,personal,key,count,duration,story==null?null:story.theme(),summary));
     }
 

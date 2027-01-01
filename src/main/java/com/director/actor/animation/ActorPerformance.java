@@ -4,7 +4,7 @@ import com.director.actor.animation.asset.*;
 import com.director.actor.rig.skeleton.*;
 import java.util.*;
 
-/** Bake a short performance to ordinary rotation keys, leaving path motion untouched. */
+/** Bake a short performance to ordinary animation tracks, leaving path motion untouched. */
 public enum ActorPerformance {
     GREETING("nod","wave"),
     BRIEFING("point","explain","nod"),
@@ -231,17 +231,36 @@ public enum ActorPerformance {
         if (rig!=HumanoidRig.DEFINITION && rig!=ArticulatedPlayerRig.DEFINITION)
             throw new IllegalArgumentException("表演需要标准人形或关节玩家骨骼");
         var bones=new LinkedHashSet<String>();
+        var moves=new LinkedHashSet<String>();
+        var sizes=new LinkedHashSet<String>();
+        var markers=new ArrayList<AnimationMarker>();
         for (var step:recipe.sequence()) {
-            if (step.embedded()!=null) bones.addAll(step.embedded().channels().keySet());
+            if (step.embedded()!=null) {
+                if (step.embedded().sourceLink()!=null) throw new IllegalArgumentException("动作引用尚未解析");
+                bones.addAll(step.embedded().channels().keySet());
+                var extra=step.embedded().extras();
+                if (extra!=null) {
+                    moves.addAll(extra.translations().keySet());
+                    sizes.addAll(extra.scales().keySet());
+                }
+            }
             else if (!step.waiting()) bones.addAll(step.action().controlledBones());
         }
+        for (var ids:List.of(bones,moves,sizes)) for (String bone:ids)
+            if (rig.findBoneIndex(bone)<0) throw new IllegalArgumentException("当前骨骼缺少 "+bone+"，请选择关节玩家");
         var rest=new RigPose(rig);
         var asset=new AnimationAsset(id,name,rig,1,AnimationLoopMode.ONCE);
         asset.setRecipe(recipe);
         asset.setCategory("Performance");
         asset.setPurpose(AnimationData.Purpose.PERFORMANCE);
         write(asset,bones,rest,rest,0,recipe.amplitude(),recipe.mirror());
+        SequenceExtras.write(asset,moves,false,null,0,1,recipe.mirror());
+        SequenceExtras.write(asset,sizes,true,null,0,1,recipe.mirror());
         float duration=recipe.schedule((step,time)->{
+            float amplitude=step==null || step.waiting()?1:Math.min(1.5f,recipe.amplitude()*step.amplitude())
+                    *(recipe.seed()==0 ? 1f : .82f+.18f*random.nextFloat());
+            SequenceExtras.write(asset,moves,false,step,time,amplitude,recipe.mirror());
+            SequenceExtras.write(asset,sizes,true,step,time,amplitude,recipe.mirror());
             if (step==null) {
                 write(asset,bones,rest,rest,time,recipe.amplitude(),recipe.mirror());
                 return;
@@ -251,9 +270,8 @@ public enum ActorPerformance {
                 write(asset,bones,rest,rest,time+step.hold(),1,recipe.mirror());
                 return;
             }
-            float amplitude=Math.min(1.5f,recipe.amplitude()*step.amplitude())
-                    *(recipe.seed()==0 ? 1f : .82f+.18f*random.nextFloat());
             if (step.embedded()!=null) {
+                if (step.embedded().extras()!=null) step.embedded().extras().appendProps(markers,recipe,step,time);
                 step.embedded().append(asset,bones,time,step,amplitude,recipe.mirror());
                 return;
             }
@@ -270,42 +288,42 @@ public enum ActorPerformance {
         // fall between source keys, including inside an embedded animation.
         if (recipe.clock()!=null) {
             for (var entry:List.copyOf(asset.boneTracks().entrySet())) {
-                var original=entry.getValue().rotation();
+                var original=entry.getValue();
                 var result=new BoneTrack();
-                var keys=original.keyframes();
-                for (var key:keys)
-                    result.rotation().put(recipe.mapped(key.time()),key.value(),key.interpolation(),key.ease());
-                for (var change:recipe.clock()) {
-                    float at=change.at();
-                    if (keys.isEmpty() || at<=keys.getFirst().time() || at>=keys.getLast().time()
-                            || original.findAt(at).isPresent()) continue;
-                    var previous=keys.getFirst();
-                    for (var key:keys) {
-                        if (key.time()>=at) break;
-                        previous=key;
-                    }
-                    result.rotation().put(recipe.mapped(at),original.sample(at,previous.value()),
-                            previous.interpolation(),previous.ease());
-                }
+                retime(recipe,original.rotation(),result.rotation());
+                retime(recipe,original.translation(),result.translation());
+                retime(recipe,original.scale(),result.scale());
                 asset.attachBoneTrack(entry.getKey(),result);
             }
         }
         asset.setDuration(recipe.mapped(duration));
+        if (!markers.isEmpty()) asset.setMarkers(markers);
         return asset;
+    }
+
+    private static <T> void retime(Recipe recipe,KeyframeTrack<T> original,KeyframeTrack<T> result) {
+        var keys=original.keyframes();
+        for (var key:keys)
+            result.put(recipe.mapped(key.time()),key.value(),key.interpolation(),key.ease());
+        for (var change:recipe.clock()) {
+            float at=change.at();
+            if (keys.isEmpty() || at<=keys.getFirst().time() || at>=keys.getLast().time()
+                    || original.findAt(at).isPresent()) continue;
+            var previous=keys.getFirst();
+            for (var key:keys) {
+                if (key.time()>=at) break;
+                previous=key;
+            }
+            result.put(recipe.mapped(at),original.sample(at,previous.value()),
+                    previous.interpolation(),previous.ease());
+        }
     }
 
     private static void write(AnimationAsset asset,Set<String> bones,RigPose rest,RigPose pose,float time,float amplitude,boolean mirror) {
         for (String bone:bones) {
             var rotation=rest.localTransform(bone).rotation().slerp(pose.localTransform(bone).rotation(),amplitude).normalize();
-            String target=bone;
+            String target=SequenceMotion.target(bone,mirror);
             if (mirror) {
-                target=switch (bone) {
-                    case HumanoidRig.RIGHT_ARM -> HumanoidRig.LEFT_ARM;
-                    case HumanoidRig.LEFT_ARM -> HumanoidRig.RIGHT_ARM;
-                    case HumanoidRig.RIGHT_LEG -> HumanoidRig.LEFT_LEG;
-                    case HumanoidRig.LEFT_LEG -> HumanoidRig.RIGHT_LEG;
-                    default -> bone;
-                };
                 rotation.y=-rotation.y;
                 rotation.z=-rotation.z;
             }

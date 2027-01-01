@@ -249,7 +249,13 @@ public final class ActorAnimationAssetPanel {
                 label(trial?"solo_full":"solo_local"),duration/previewSpeed,previewSpeed));
         var key=new PreviewKey(rig.id(),recipe,previewSpeed);
         if (!key.equals(performanceKey)) {
-            var demo=recipe.bake("preview:performance",assetName,rig);
+            AnimationAsset demo;
+            try { demo=recipe.bake("preview:performance",assetName,rig); }
+            catch (IllegalArgumentException invalid) {
+                SoloRehearsal.stop();
+                ImGui.textWrapped(invalid.getMessage());
+                return;
+            }
             rehearsalAsset=demo;
             performancePreview=new ActorPackPreview(List.of(demo));
             performanceKey=key;

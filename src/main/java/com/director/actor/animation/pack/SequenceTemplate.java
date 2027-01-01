@@ -18,7 +18,7 @@ public record SequenceTemplate(ActorPerformance.Recipe recipe,float speed) {
             if (step.destination()!=null && !step.destination().relative())
                 throw new IllegalArgumentException("World destination");
             if (step.embedded()!=null)
-                for (var channel:step.embedded().channels().values()) keys+=channel.size();
+                keys+=step.embedded().keyCount();
         }
         if (keys*recipe.repeats()>4096) throw new IllegalArgumentException("Too many embedded keys");
     }

@@ -13,6 +13,8 @@ public final class ActorEventSources {
     /** A traversed interval. Loop starts include the left boundary. */
     public record PlaybackWindow(float from, float to, boolean loopStart) {}
 
+    private record TimedAction(float time,EntityActionEvent action) {}
+
     public record Occurrence(String id, float time, EntityActionEvent action) {}
 
     public static List<EntityAnimationClip> animations(ActorTrack track) {
@@ -50,18 +52,40 @@ public final class ActorEventSources {
             return List.of();
         var result = new ArrayList<Occurrence>();
         for (var animation : animations(track)) {
-            if (animation.isMuted() || !animation.hasEvents() || animation.getEndTime() < from
-                    || animation.getStartTime() > to) continue;
+            if (animation.isMuted() || animation.getEndTime() < from || animation.getStartTime() > to) continue;
+            var asset=animation.hasAnimation()?com.director.actor.animation.asset.AnimationAssetLibrary
+                    .getInstance().find(animation.getAnimationId()).orElse(null):null;
+            boolean sequenceProps=asset!=null && asset.duration()>0 && !asset.markers().isEmpty()
+                    && asset.recipe()!=null && asset.recipe().sequence().stream().anyMatch(step->
+                    step.embedded()!=null && step.embedded().extras()!=null && !step.embedded().extras().props().isEmpty());
+            if (!animation.hasEvents() && !sequenceProps) continue;
             var clock = AnimationEventClock.projection(track, animation, from, to);
             var selectionAtTime = new HashMap<Float, Boolean>();
+            Set<TimedAction> explicit=sequenceProps && animation.hasEvents()?new HashSet<>():null;
             int index = 0;
             for (var marker : animation.getEvents()) {
                 if (types.test(marker.getAction().type())) for (float at : clock.times(marker)) {
-                    if (selectionAtTime.computeIfAbsent(at, time -> selected(track, animation, time)))
+                    if (selectionAtTime.computeIfAbsent(at, time -> selected(track, animation, time))) {
                         result.add(new Occurrence(
                                 animation.getId() + ":" + index + ":" + at, at, marker.getAction()));
+                        if (explicit!=null) explicit.add(new TimedAction(at,marker.getAction()));
+                    }
                 }
                 index++;
+            }
+            if (sequenceProps) {
+                int markerIndex=0;
+                for (var marker:asset.markers()) {
+                    var action=marker.action();
+                    int ordinal=markerIndex++;
+                    if (action==null || !com.director.actor.prop.PropEventParameters.supports(action.type())
+                            || !types.test(action.type())) continue;
+                    for (float at:clock.times(marker.time()/asset.duration())) {
+                        if (explicit!=null && explicit.contains(new TimedAction(at,action))) continue;
+                        if (selectionAtTime.computeIfAbsent(at,time->selected(track,animation,time)))
+                            result.add(new Occurrence(animation.getId()+":prop:"+ordinal+":"+at,at,action));
+                    }
+                }
             }
             if (clock.isTruncated() && WARNED.get().add(animation))
                 org.slf4j.LoggerFactory.getLogger(ActorEventSources.class).warn(

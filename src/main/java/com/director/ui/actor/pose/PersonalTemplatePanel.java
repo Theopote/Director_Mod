@@ -57,7 +57,7 @@ final class PersonalTemplatePanel {
                 if (ImGui.menuItem(tr("personal_edit"))) open(Mode.EDIT,template.name(),template.code(),item);
                 if (ImGui.menuItem(tr("personal_delete"))) open(Mode.DELETE,template.name(),template.code(),item);
             }
-            PerformancePackPanel.exportButton(template.name(),template.code());
+            PerformancePackPanel.exportButton(row.publication().name(),row.publication().code());
         } finally { ImGui.endPopup(); }
     }
 

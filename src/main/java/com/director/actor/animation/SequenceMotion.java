@@ -7,11 +7,19 @@ import org.joml.Quaternionf;
 import java.util.*;
 
 /** A flat snapshot, or an unresolved publication step carrying only its timing and source. */
-public record SequenceMotion(String name,float duration,Map<String,List<Key>> channels,MotionLink sourceLink) {
+public record SequenceMotion(String name,float duration,Map<String,List<Key>> channels,MotionLink sourceLink,SequenceExtras extras) {
+    public SequenceMotion(String name,float duration,Map<String,List<Key>> channels,MotionLink sourceLink) {
+        this(name,duration,channels,sourceLink,null);
+    }
     public SequenceMotion(String name,float duration,Map<String,List<Key>> channels) {
         this(name,duration,channels,null);
     }
-    private static final Set<String> SUPPORTED=Set.of("head","body","left_arm","right_arm");
+    static String target(String bone,boolean mirror) {
+        if (!mirror) return bone;
+        if (bone.startsWith("left_")) return "right_"+bone.substring(5);
+        if (bone.startsWith("right_")) return "left_"+bone.substring(6);
+        return bone;
+    }
     public record Key(float time,float x,float y,float z,float w,InterpolationMode mode,BezierEase ease) {
         public Key {
             float length=x*x+y*y+z*z+w*w;
@@ -22,9 +30,12 @@ public record SequenceMotion(String name,float duration,Map<String,List<Key>> ch
     }
 
     public SequenceMotion {
+        int extraCount=extras==null?0:extras.count(duration);
         if (name==null || name.isBlank() || name.length()>256 || !(duration>0 && duration<=300)
-                || channels.isEmpty()!=(sourceLink!=null) || !SUPPORTED.containsAll(channels.keySet()))
-            throw new IllegalArgumentException("仅支持 300 秒以内的人形上身旋转动作");
+                || (sourceLink!=null && (extras!=null || !channels.isEmpty()))
+                || (sourceLink==null && channels.isEmpty() && extraCount==0)
+                || channels.keySet().stream().anyMatch(id->ArticulatedPlayerRig.DEFINITION.findBoneIndex(id)<0))
+            throw new IllegalArgumentException("仅支持 300 秒以内的非空人形动作");
         var copy=new LinkedHashMap<String,List<Key>>();
         for (var entry:channels.entrySet()) {
             var keys=entry.getValue();
@@ -42,13 +53,11 @@ public record SequenceMotion(String name,float duration,Map<String,List<Key>> ch
     public static SequenceMotion capture(AnimationAsset asset) {
         if (asset.rig()!=HumanoidRig.DEFINITION && asset.rig()!=ArticulatedPlayerRig.DEFINITION)
             throw new IllegalArgumentException("请选择标准人形或关节玩家动作");
-        if (!asset.markers().isEmpty()) throw new IllegalArgumentException("暂不支持带事件标记的动作");
+
         var channels=new LinkedHashMap<String,List<Key>>();
         for (var entry:asset.boneTracks().entrySet()) {
             var track=entry.getValue();
-            if (track.isEmpty()) continue;
-            if (!track.translation().isEmpty() || !track.scale().isEmpty())
-                throw new IllegalArgumentException("暂不支持位移或缩放通道");
+            if (track.rotation().isEmpty()) continue;
             var keys=new ArrayList<Key>();
             for (var frame:track.rotation().keyframes()) {
                 var q=frame.value();
@@ -56,7 +65,11 @@ public record SequenceMotion(String name,float duration,Map<String,List<Key>> ch
             }
             channels.put(entry.getKey(),keys);
         }
-        return new SequenceMotion(asset.name(),asset.duration(),channels);
+        return new SequenceMotion(asset.name(),asset.duration(),channels,null,SequenceExtras.capture(asset));
+    }
+
+    public int keyCount() {
+        return channels.values().stream().mapToInt(List::size).sum()+(extras==null?0:extras.count(duration));
     }
 
     void append(AnimationAsset target,Set<String> bones,float start,ActorPerformance.Step step,
@@ -64,11 +77,7 @@ public record SequenceMotion(String name,float duration,Map<String,List<Key>> ch
         if (sourceLink!=null) throw new IllegalArgumentException("Unresolved motion reference");
         float end=start+step.duration();
         for (String bone:bones) {
-            String dest=mirror?switch (bone) {
-                case "left_arm" -> "right_arm";
-                case "right_arm" -> "left_arm";
-                default -> bone;
-            }:bone;
+            String dest=target(bone,mirror);
             var track=target.getOrCreateBoneTrack(dest).rotation();
             var keys=channels.get(bone);
             var q=new Quaternionf();

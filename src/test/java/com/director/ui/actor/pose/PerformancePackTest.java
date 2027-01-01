@@ -160,10 +160,24 @@ class PerformancePackTest {
         var published=AnimationPackIO.exportPack(file,"show","Show","A","1","","",List.of(),List.of(),List.of(both,b));
         assertEquals(List.of("pack1","pack2"),published.terms().dependencies());
         assertEquals(published,AnimationPackIO.inspectPack(file).manifest());
+        var catalog=new TemplateCatalog(k->k,store.slots(),List.of(published),List.of(),store);
+        var rows=catalog.filter("",null,0,null,"show");
+        assertEquals(2,rows.size());
+        assertEquals(List.of(both,b),rows.stream().map(TemplateCatalog.Entry::publication).toList());
+        for (var row:rows) {
+            assertFalse(row.template().linked());
+            assertTrue(row.publication().linked());
+            assertEquals(row.template(),store.resolveTemplate(row.publication()).orElseThrow());
+        }
+        var draftFile=root.resolve("steps.dirdraft");
+        PublicationDraft.from(AnimationPackIO.inspectPack(file)).save(draftFile);
+        assertEquals(List.of(both,b),PublicationDraft.read(draftFile).templates());
         var original=EnsembleTemplate.decode(store.resolveTemplate(b).orElseThrow().code());
         assertEquals(.7f,original.roles().get(1).delay(),.0001f);
         store.setActive(store.active("pack1"),false);
         assertTrue(store.resolveTemplate(b).isEmpty());
+        assertTrue(new TemplateCatalog(k->k,store.slots(),List.of(published),List.of(),store)
+                .filter("",null,0,null,"show").isEmpty());
         var fixed=store.linkStep(b,0,0,"pack2","same:id");
         var result=EnsembleTemplate.decode(store.resolveTemplate(fixed).orElseThrow().code());
         assertEquals(1.2f,result.roles().get(1).delay(),.0001f);

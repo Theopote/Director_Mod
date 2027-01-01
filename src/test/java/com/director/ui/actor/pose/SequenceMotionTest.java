@@ -4,7 +4,10 @@ import com.director.actor.animation.ActorPerformance;
 import com.director.actor.animation.ActorPerformance.Step;
 import com.director.actor.animation.SequenceMotion;
 import com.director.actor.animation.asset.*;
-import com.director.actor.animation.pack.AnimationPackIO;
+import com.director.actor.animation.pack.*;
+import com.director.timeline.model.entity.*;
+import com.director.timeline.playback.entity.ActorEventSources;
+import com.director.timeline.playback.entity.EntityActionEvent;
 import com.director.actor.rig.skeleton.*;
 import org.joml.Quaternionf;
 import org.joml.Vector3f;
@@ -47,15 +50,89 @@ class SequenceMotionTest {
         assertEquals(ease,rebuilt.findBoneTrack("left_arm").orElseThrow().rotation().keyframes().get(1).ease());
     }
 
-    @Test void rejectsUnsupportedChannelsInsteadOfDroppingThem() {
+    @Test void fullBodyLinksPreserveSparseChannelsAndTimedProps(@TempDir Path root) throws Exception {
+        var rig=ArticulatedPlayerRig.DEFINITION;
+        var original=new AnimationAsset("test:full","Full",rig,2,AnimationLoopMode.ONCE);
+        var rootTrack=original.getOrCreateBoneTrack("root").translation();
+        rootTrack.put(0,new Vector3f(),InterpolationMode.LINEAR);
+        rootTrack.put(2,new Vector3f(2,0,0),InterpolationMode.LINEAR);
+        original.getOrCreateBoneTrack("right_shin").scale().put(0,new Vector3f(2,1,1),InterpolationMode.LINEAR);
+        original.getOrCreateBoneTrack("right_forearm").rotation().put(0,new Quaternionf().rotateY(.6f),InterpolationMode.LINEAR);
+        original.addMarker(AnimationMarker.event(.5f,"Axe",new EntityActionEvent(EntityActionClip.ActionType.ATTACH_PROP,
+                java.util.Map.of("slot","MAIN_HAND","propId","iron_axe","offsetX",.25f))));
+        AnimationPackIO.exportPack(root.resolve("body.dirpack"),"body","Body","A","1","","",List.of(),List.of(original));
+        var store=GlobalAnimationPackStore.forDirectory(root);
+        store.syncInto(new AnimationAssetLibrary());
+        var base=new ActorPerformance.Recipe(ActorPerformance.GREETING,1,2,true,0,.25f,.25f,
+                List.of(new Step("wave",2,1,.25f,.2f)));
+        var template=new PerformanceTemplate("Test",new SequenceTemplate(base,1).encode());
+        var linked=store.linkStep(template,0,0,"body",original.id());
+        var sequence=SequenceTemplate.decode(store.resolveTemplate(linked).orElseThrow().code());
+        var recipe=sequence.recipe().withClock(List.of(new ActorPerformance.RateChange(.75f,2)));
+        assertThrows(IllegalArgumentException.class,()->recipe.bake("test:no","No",HumanoidRig.DEFINITION));
+        var motion=recipe.bake("test:full_composed","Full",rig);
+        var sampled=motion.sample(.75f);
+        assertEquals(-1f,sampled.localTransform("root").translation().x,.0001f);
+        assertEquals(2f,sampled.localTransform("left_shin").scale().x,.0001f);
+        assertEquals(RigPose.SCALE,sampled.authoredChannels(rig.requireBoneIndex("left_shin")));
+        assertEquals(RigPose.TRANSLATION,sampled.authoredChannels(rig.requireBoneIndex("root")));
+        assertTrue(sampled.localTransform("left_forearm").rotation().y<0);
+        assertEquals(2,motion.markers().size());
+        assertEquals(.5f,motion.markers().getFirst().time(),.0001f);
+        assertEquals(recipe.mapped(2.25f),motion.markers().getLast().time(),.0001f);
+        var action=motion.markers().getFirst().action();
+        assertEquals("OFF_HAND",action.params().get("slot"));
+        assertEquals(-.25,action.params().get("offsetX"));
+        var restored=AnimationAssetPersistence.fromJsonObject(AnimationAssetPersistence.toJsonObject(motion));
+        assertEquals(recipe,restored.recipe());
+        var library=AnimationAssetLibrary.getInstance();
+        assertTrue(library.addIfAbsent(restored));
+        try {
+            var track=new ActorTrack("Full");
+            var clip=new EntityAnimationClip("Full",1,1+restored.duration()/2);
+            clip.setAnimationId(restored.id());
+            clip.setSpeed(2);
+            clip.setLoop(false);
+            track.addClip(clip);
+            var events=ActorEventSources.collect(track,0,10,type->true,true);
+            assertEquals(2,events.size());
+            assertEquals(1.25f,events.getFirst().time(),.0001f);
+            assertEquals("OFF_HAND",events.getFirst().action().params().get("slot"));
+            clip.addEvent(new AnimationEvent(.5f/restored.duration(),events.getFirst().action(),AnimationEvent.Timing.ANIMATION));
+            assertEquals(2,ActorEventSources.collect(track,0,10,type->true,true).size());
+            clip.setMuted(true);
+            assertTrue(ActorEventSources.collect(track,0,10,type->true,true).isEmpty());
+        } finally { library.remove(restored.id()); }
+    }
+
+    @Test void vectorOnlyAndPropOnlyStepsKeepTheirOwnChannelsAndReturnToRest() {
+        var translated=source();
+        translated.getOrCreateBoneTrack("root").translation().put(0,new Vector3f(2,0,0),InterpolationMode.STEP);
+        var prop=source();
+        prop.addMarker(AnimationMarker.event(0,"Drop",new EntityActionEvent(EntityActionClip.ActionType.DETACH_PROP,
+                java.util.Map.of("slot","MAIN_HAND"))));
+        var recipe=new ActorPerformance.Recipe(ActorPerformance.GREETING,.5f,1,false,0,0,0,List.of(
+                new Step(SequenceMotion.capture(translated)),new Step(SequenceMotion.capture(prop))));
+        var sequence=new SequenceTemplate(recipe,1);
+        assertEquals(sequence,SequenceTemplate.decode(sequence.encode()));
+        var result=recipe.bake("test:mixed","Mixed",HumanoidRig.DEFINITION);
+        assertEquals(1,result.sample(1).localTransform("root").translation().x,.0001f);
+        assertEquals(0,result.sample(3).localTransform("root").translation().x,.0001f);
+        assertEquals(recipe.cueTime(1,0),result.markers().getFirst().time());
+        assertTrue(result.findBoneTrack("root").orElseThrow().rotation().isEmpty());
+        prop.addMarker(new AnimationMarker(1,"unsupported"));
+        assertThrows(IllegalArgumentException.class,()->SequenceMotion.capture(prop));
+    }
+
+    @Test void acceptsLegAndMixedChannelsButRejectsEmptyMotion() {
         var asset=source();
         assertThrows(IllegalArgumentException.class,()->SequenceMotion.capture(asset));
         asset.getOrCreateBoneTrack("left_leg").rotation().put(0,new Quaternionf(),InterpolationMode.LINEAR);
-        assertThrows(IllegalArgumentException.class,()->SequenceMotion.capture(asset));
+        assertTrue(SequenceMotion.capture(asset).channels().containsKey("left_leg"));
         var mixed=source();
         mixed.getOrCreateBoneTrack("head").rotation().put(0,new Quaternionf(),InterpolationMode.LINEAR);
         mixed.getOrCreateBoneTrack("head").translation().put(0,new Vector3f(),InterpolationMode.LINEAR);
-        assertThrows(IllegalArgumentException.class,()->SequenceMotion.capture(mixed));
+        assertTrue(SequenceMotion.capture(mixed).extras().translations().containsKey("head"));
         assertThrows(IllegalArgumentException.class,()->new Step("embedded"));
     }
 
