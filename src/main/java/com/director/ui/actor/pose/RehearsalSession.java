@@ -16,10 +16,16 @@ abstract class RehearsalSession {
     final float playhead;
     final long revision,context;
     private final LongSupplier clock;
+    private final boolean eagerCopy;
     private long epoch;
     private float position;
     boolean paused;
-    private record HeldPose(long revision,float time,RigPose pose) {}
+    // A session has a fixed cast. Reuse one slot per asset while the slider moves.
+    private static final class HeldPose {
+        long revision;
+        float time;
+        RigPose pose;
+    }
     private final IdentityHashMap<AnimationAsset,HeldPose> held=new IdentityHashMap<>();
 
     final RigPose sampleMotion(AnimationAsset asset,float elapsed,float speed) {
@@ -30,19 +36,29 @@ abstract class RehearsalSession {
         }
         float time=asset.normalizeScaledTime(elapsed,speed,AnimationLoopMode.ONCE);
         var entry=held.get(asset);
-        if (entry==null || entry.revision()!=asset.revision() || entry.time()!=time) {
-            entry=new HeldPose(asset.revision(),time,asset.sample(time,AnimationLoopMode.ONCE));
+        if (entry==null) {
+            entry=new HeldPose();
             held.put(asset,entry);
+        }
+        if (entry.pose==null || entry.revision!=asset.revision() || entry.time!=time) {
+            entry.pose=asset.sample(time,AnimationLoopMode.ONCE);
+            entry.revision=asset.revision();
+            entry.time=time;
             if (metrics.isEnabled()) metrics.rehearsalSamples.incrementAndGet();
         } else if (metrics.isEnabled()) {
             metrics.rehearsalHits.incrementAndGet();
         }
         // Avoid cloning three buffers for every actor at each intermediate slider position.
-        return entry.pose().copyOnWrite();
+        return eagerCopy ? entry.pose.copy() : entry.pose.copyOnWrite();
     }
 
     RehearsalSession(TimelineModel model,LongSupplier clock) {
+        this(model,clock,false);
+    }
+
+    RehearsalSession(TimelineModel model,LongSupplier clock,boolean eagerCopy) {
         ActorMotionDrop.requireEditable(model);
+        this.eagerCopy=eagerCopy;
         this.model=model;
         this.clock=clock;
         playhead=model.getCurrentTime();
@@ -67,7 +83,7 @@ abstract class RehearsalSession {
     void seek(float value,boolean pause) {
         if (!Float.isFinite(value)) return;
         float next=Math.clamp(value,0,duration());
-        if (!pause || position!=next) held.clear();
+        if (!pause) held.clear();
         position=next;
         epoch=clock.getAsLong();
         paused=pause;

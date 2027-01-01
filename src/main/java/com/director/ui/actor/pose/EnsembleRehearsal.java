@@ -61,7 +61,11 @@ final class EnsembleRehearsal extends RehearsalSession {
     private final float origin,length;
 
     EnsembleRehearsal(TimelineModel model,Cast cast,LongSupplier clock) {
-        super(model,clock);
+        this(model,cast,clock,false);
+    }
+
+    EnsembleRehearsal(TimelineModel model,Cast cast,LongSupplier clock,boolean eagerCopy) {
+        super(model,clock,eagerCopy);
         this.cast=cast;
         var formation=cast instanceof Crowd crowd ? crowd.formation() : null;
         float start=cast instanceof Custom custom && custom.edit()!=null ? custom.edit().source().start()

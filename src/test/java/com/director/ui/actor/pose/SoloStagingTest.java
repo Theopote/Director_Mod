@@ -1099,6 +1099,22 @@ class SoloStagingTest {
         assertNotSame(edited,session.sample(model).pose(first).authoredPose().localTransform("right_arm"));
     }
 
+    @Test void seekingAndReturningKeepsOlderFramesIndependent() {
+        var session=new SoloRehearsal(model,first.getActorTrackPayload().getActorId(),
+                motion,1,PLAYHEAD,null,false,()->0);
+        session.seek(.25f,true);
+        var saved=session.sample(model).pose(first).authoredPose();
+        var initial=saved.localTransform("right_arm");
+        for (float at:new float[]{.6f,.1f,.9f,.25f}) {
+            session.seek(at,true);
+            var next=session.sample(model).pose(first).authoredPose();
+            assertEquals(motion.sample(at).localTransform("right_arm").rotation(),
+                    next.localTransform("right_arm").rotation());
+            next.setLocalTransform("right_arm",com.director.actor.rig.skeleton.BoneTransform.identity());
+            assertSame(initial,saved.localTransform("right_arm"));
+        }
+    }
+
     @Test void rehearsalTransportIsIndependentAndExcludedFromExport() {
         var clock=new java.util.concurrent.atomic.AtomicLong();
         var session=new SoloRehearsal(model,first.getActorTrackPayload().getActorId(),
