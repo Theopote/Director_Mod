@@ -512,6 +512,7 @@ public class TimelineModelPersistence {
         public float lightFadeIn;
         public float lightFadeOut;
         public com.director.atmosphere.ParticleEmitterConfig particleEmitter;
+        public com.director.dialogue.DialogueConfig dialogue;
         public String label;
         public float startTime;
         public float endTime;
@@ -989,6 +990,9 @@ public class TimelineModelPersistence {
                 }
                 if (clip instanceof com.director.atmosphere.ParticleEmitterClip emitter) {
                     clipDTO.particleEmitter = emitter.getConfig();
+                }
+                if (clip instanceof com.director.dialogue.DialogueClip dialogue) {
+                    clipDTO.dialogue = dialogue.getConfig();
                 }
                 clipDTO.label = clip.getLabel();
                 clipDTO.startTime = clip.getStartTime();
@@ -1634,6 +1638,8 @@ public class TimelineModelPersistence {
                         ? new com.director.core.voxel.VoxelClip(clipDTO.label, clipDTO.startTime, clipDTO.endTime, clipDTO.voxel)
                         : restoredTrack.getType() == TrackType.PARTICLE
                         ? new com.director.atmosphere.ParticleEmitterClip(clipDTO.label, clipDTO.startTime, clipDTO.endTime, clipDTO.particleEmitter)
+                        : restoredTrack.getType() == TrackType.DIALOGUE
+                        ? new com.director.dialogue.DialogueClip(clipDTO.label, clipDTO.startTime, clipDTO.endTime, clipDTO.dialogue)
                         : restoredTrack.getType()==TrackType.LIGHT
                         ? new com.director.lighting.LightTimelineClip(clipDTO.label,clipDTO.startTime,clipDTO.endTime,lightId)
                         : (restoredTrack.getType() == TrackType.AUDIO)

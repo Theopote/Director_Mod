@@ -109,6 +109,7 @@ public final class PropertyAdapterBootstrap {
             registerAdapter(com.director.lighting.LightTimelineClip.class,new com.director.ui.properties.adapters.LightTimelineClipPropertyAdapter());
         registerAdapter(com.director.atmosphere.ParticleEmitterClip.class, new com.director.ui.properties.adapters.ParticleEmitterClipPropertyAdapter());
         registerAdapter(com.director.atmosphere.ParticleClipKeyframe.class, new com.director.ui.properties.adapters.ParticleClipKeyframePropertyAdapter());
+        registerAdapter(com.director.dialogue.DialogueClip.class, new com.director.ui.properties.adapters.DialogueClipPropertyAdapter());
             registerAdapter(com.director.lighting.LightKeyframe.class,new com.director.ui.properties.adapters.LightKeyframePropertyAdapter());
             registeredCount++;
             

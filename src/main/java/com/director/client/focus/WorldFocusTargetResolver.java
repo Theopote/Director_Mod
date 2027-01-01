@@ -73,6 +73,9 @@ public final class WorldFocusTargetResolver {
         if (clip instanceof com.director.atmosphere.ParticleEmitterClip || track.getType() == TrackType.PARTICLE) {
             return true;
         }
+        if (clip instanceof com.director.dialogue.DialogueClip || track.getType() == TrackType.DIALOGUE) {
+            return true;
+        }
         if (clip instanceof EntityTimelineClip || track.getType() == TrackType.ACTOR) {
             return true;
         }
@@ -98,6 +101,25 @@ public final class WorldFocusTargetResolver {
         }
         if (clip instanceof LightTimelineClip lightClip) {
             return resolveLight(model, lightClip, sampleTime);
+        }
+        if (clip instanceof com.director.dialogue.DialogueClip dialogueClip) {
+            Vec3d anchor = com.director.dialogue.DialogueBubbleRenderer.resolveAnchorPosition(dialogueClip.getConfig());
+            if (anchor == null) {
+                var cfg = dialogueClip.getConfig();
+                anchor = new Vec3d(cfg.x(), cfg.y(), cfg.z());
+            }
+            Box box = new Box(anchor.x - 1.2, anchor.y - 1.2, anchor.z - 1.2,
+                    anchor.x + 1.2, anchor.y + 1.2, anchor.z + 1.2);
+            return Resolution.ok(new WorldFocusTarget(
+                    WorldFocusTarget.ObjectType.LIGHT,
+                    dialogueClip.getClipId(),
+                    dialogueClip.getLabel(),
+                    null,
+                    anchor,
+                    box,
+                    null,
+                    sampleTime
+            ));
         }
         if (clip instanceof com.director.atmosphere.ParticleEmitterClip emitterClip) {
             var cfg = emitterClip.getConfig();

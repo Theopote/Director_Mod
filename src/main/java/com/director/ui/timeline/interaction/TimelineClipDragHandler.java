@@ -774,6 +774,7 @@ public final class TimelineClipDragHandler {
         TrackType tt = track.getType();
         if ((clip instanceof com.director.core.voxel.VoxelClip) != (track.getType() == TrackType.VOXEL)) return false;
         if ((clip instanceof com.director.atmosphere.ParticleEmitterClip) != (tt == TrackType.PARTICLE)) return false;
+        if ((clip instanceof com.director.dialogue.DialogueClip) != (tt == TrackType.DIALOGUE)) return false;
         if(clip instanceof com.director.lighting.LightTimelineClip) return tt==TrackType.LIGHT;
         if(tt==TrackType.LIGHT) return false;
         if (clip instanceof com.director.timeline.model.entity.EntityTimelineClip entity) {
