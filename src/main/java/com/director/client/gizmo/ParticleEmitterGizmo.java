@@ -64,6 +64,15 @@ public final class ParticleEmitterGizmo extends TransformApplier {
         if (item instanceof ParticleEmitterClip clip && model.findTrackForClip(clip) != null) {
             return clip;
         }
+        if (item instanceof com.director.atmosphere.ParticleClipKeyframe key) {
+            for (var track : model.getTracks()) {
+                for (var clip : track.getClips()) {
+                    if (clip instanceof ParticleEmitterClip emitter && emitter.getClipKeyframes().contains(key)) {
+                        return emitter;
+                    }
+                }
+            }
+        }
         return null;
     }
 

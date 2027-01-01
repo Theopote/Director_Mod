@@ -283,4 +283,52 @@ class AtmosphereBeamAndParticleTest {
         assertEquals(com.director.ui.tools.SceneObjectPickController.PickKind.PARTICLE_EMITTER, winner.kind());
         assertSame(restored, winner.particleEmitterClip());
     }
+
+    @Test
+    void particleIntensityKeyframesInterpolationFadeAndJsonRoundTrip() {
+        TimelineViewportState vpOut = new TimelineViewportState();
+        TimelineModel modelOut = new TimelineModel(vpOut, false);
+        TimelineTrack track = new TimelineTrack("粒子特效", TrackType.PARTICLE);
+        ParticleEmitterConfig cfg = ParticleEmitterConfig.defaults(ParticleEmitterPreset.FOUNTAIN, 10, 64, 10, 55);
+        ParticleEmitterClip clip = new ParticleEmitterClip("渐隐喷泉", 0.0f, 10.0f, cfg);
+
+        // Bounds clamping: 0.05x .. 2.00x
+        ParticleClipKeyframe k0 = new ParticleClipKeyframe(1.0f, TimelineInterpolation.LINEAR, 3.5f);
+        assertEquals(2.00f, k0.getIntensity(), 1e-5f);
+        ParticleClipKeyframe k1 = new ParticleClipKeyframe(5.0f, TimelineInterpolation.LINEAR, 0.0f);
+        assertEquals(0.05f, k1.getIntensity(), 1e-5f);
+
+        clip.addKeyframe(k0);
+        clip.addKeyframe(k1);
+        track.addClip(clip);
+        modelOut.addTrack(track);
+
+        // Sampling before first, midpoint, and after last keyframe
+        assertEquals(2.00f, clip.sampleIntensity(0.2f), 1e-4f);
+        assertEquals(1.025f, clip.sampleIntensity(3.0f), 1e-4f);
+        assertEquals(0.05f, clip.sampleIntensity(8.0f), 1e-4f);
+
+        // Fade verification: 0.05x emits fewer & softer particles than 2.00x
+        List<AmbientParticleField.Particle> strong = ParticleEmitterField.sample(clip.sampleConfig(1.0f), 1.0, 10.0);
+        List<AmbientParticleField.Particle> faded = ParticleEmitterField.sample(clip.sampleConfig(5.0f), 5.0, 10.0);
+        assertTrue(strong.size() > faded.size(), "2.00x intensity should emit more particles than 0.05x");
+        double avgStrongAlpha = strong.stream().mapToDouble(AmbientParticleField.Particle::alpha).average().orElse(0);
+        double avgFadedAlpha = faded.stream().mapToDouble(AmbientParticleField.Particle::alpha).average().orElse(0);
+        assertTrue(avgFadedAlpha < avgStrongAlpha * 0.35, "0.05x intensity should smoothly fade particle alpha");
+
+        // JSON persistence round-trip
+        String json = TimelineModelPersistence.toCompactJson(TimelineModelPersistence.toDTO(modelOut, vpOut));
+        TimelineViewportState vpIn = new TimelineViewportState();
+        TimelineModel modelIn = new TimelineModel(vpIn, false);
+        TimelineModelPersistence.fromDTO(TimelineModelPersistence.fromJson(json), modelIn, vpIn);
+
+        ParticleEmitterClip restored = (ParticleEmitterClip) modelIn.getTracks().stream()
+                .filter(t -> t.getType() == TrackType.PARTICLE)
+                .findFirst().orElseThrow()
+                .getClips().getFirst();
+        assertEquals(2, restored.getClipKeyframes().size());
+        assertEquals(2.00f, restored.sampleIntensity(1.0f), 1e-4f);
+        assertEquals(1.025f, restored.sampleIntensity(3.0f), 1e-4f);
+        assertEquals(0.05f, restored.sampleIntensity(5.0f), 1e-4f);
+    }
 }

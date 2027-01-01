@@ -1,16 +1,20 @@
 package com.director.ui.properties.adapters;
 
+import com.director.atmosphere.ParticleClipKeyframe;
 import com.director.atmosphere.ParticleEmitterClip;
 import com.director.atmosphere.ParticleEmitterConfig;
 import com.director.atmosphere.ParticleEmitterPreset;
 import com.director.core.DirectorServices;
 import com.director.export.video.VideoExportManager;
+import com.director.timeline.model.TimelineInterpolation;
 import com.director.timeline.model.TimelineModel;
+import com.director.timeline.model.TimelineTrack;
 import com.director.ui.properties.Card;
 import com.director.ui.properties.IPropertyAdapter;
 import com.director.ui.properties.PropertyRow;
 import com.director.ui.theme.Icons;
 import com.director.ui.theme.UITheme;
+import com.director.ui.timeline.commands.AddClipKeyframeCommand;
 import com.director.ui.timeline.commands.StateChangeCommand;
 import com.director.ui.timeline.commands.TimelineCommandBridge;
 import imgui.ImGui;
@@ -175,13 +179,74 @@ public final class ParticleEmitterClipPropertyAdapter implements IPropertyAdapte
 
                 PropertyRow.field("粒子强度");
                 ImGui.setNextItemWidth(-1);
-                if (ImGui.sliderFloat("##emitter_intensity", intensityBuf, 0.1f, 2.0f, "%.2fx")) {
-                    beginDragIfNeeded(cfg, "调整粒子强度");
-                    clip.setConfig(cfg.withIntensity(intensityBuf[0]));
-                    cfg = clip.getConfig();
-                    modified = true;
+                float curTime = model != null ? model.getCurrentTime() : clip.getStartTime();
+                boolean hasKeyframes = !clip.getClipKeyframes().isEmpty();
+                if (!ImGui.isAnyItemActive() && hasKeyframes) {
+                    intensityBuf[0] = clip.sampleIntensity(curTime);
+                }
+                if (ImGui.sliderFloat("##emitter_intensity", intensityBuf,
+                        ParticleClipKeyframe.MIN_INTENSITY, ParticleClipKeyframe.MAX_INTENSITY, "%.2fx")) {
+                    if (hasKeyframes && clip.containsTime(curTime)) {
+                        var existing = clip.findKeyframeAt(curTime, 0.02f);
+                        if (existing instanceof ParticleClipKeyframe pk) {
+                            pk.setIntensity(intensityBuf[0]);
+                            modified = true;
+                        } else {
+                            beginDragIfNeeded(cfg, "调整粒子强度");
+                            clip.setConfig(cfg.withIntensity(intensityBuf[0]));
+                            cfg = clip.getConfig();
+                            modified = true;
+                        }
+                    } else {
+                        beginDragIfNeeded(cfg, "调整粒子强度");
+                        clip.setConfig(cfg.withIntensity(intensityBuf[0]));
+                        cfg = clip.getConfig();
+                        modified = true;
+                    }
                 }
                 commitDragOnDeactivate(model, clip);
+
+                // 强度关键帧快捷操作（0.05x .. 2.00x，支持渐显/渐隐动画）
+                boolean inRange = clip.containsTime(curTime);
+                var existingAtPlayhead = inRange ? clip.findKeyframeAt(curTime, 0.02f) : null;
+                boolean hasKeyHere = existingAtPlayhead instanceof ParticleClipKeyframe;
+                float kfBtnW = hasKeyHere ? (ImGui.getContentRegionAvailX() - 6f) * 0.5f : ImGui.getContentRegionAvailX();
+                if (!inRange) ImGui.beginDisabled(true);
+                String kfLabel = hasKeyHere ? "更新当前关键帧##emitter_kf" : "在播放头打强度关键帧##emitter_kf";
+                if (ImGui.button(kfLabel, kfBtnW, 0)) {
+                    TimelineTrack parentTrack = clip.getParentTrack();
+                    if (model != null && parentTrack != null) {
+                        float val = Math.clamp(intensityBuf[0],
+                                ParticleClipKeyframe.MIN_INTENSITY, ParticleClipKeyframe.MAX_INTENSITY);
+                        TimelineInterpolation interp = existingAtPlayhead != null
+                                ? existingAtPlayhead.getInterpolation()
+                                : TimelineInterpolation.SMOOTH;
+                        ParticleClipKeyframe nextKf = new ParticleClipKeyframe(curTime, interp, val);
+                        TimelineCommandBridge.execute(new AddClipKeyframeCommand(model, parentTrack, clip, nextKf));
+                        modified = true;
+                    }
+                }
+                if (hasKeyHere) {
+                    ImGui.sameLine(0, 6f);
+                    if (ImGui.button("删除此处关键帧##emitter_kf_del", kfBtnW, 0)) {
+                        ParticleClipKeyframe toRemove = (ParticleClipKeyframe) existingAtPlayhead;
+                        if (model != null) {
+                            TimelineCommandBridge.execute(new StateChangeCommand(
+                                    model,
+                                    "删除粒子强度关键帧",
+                                    () -> clip.addKeyframe(toRemove),
+                                    () -> clip.removeKeyframe(toRemove.getId())));
+                        } else {
+                            clip.removeKeyframe(toRemove.getId());
+                        }
+                        modified = true;
+                    }
+                }
+                if (!inRange) ImGui.endDisabled();
+                if (hasKeyframes) {
+                    ImGui.textDisabled(String.format("已设 %d 个强度关键帧（当前 %.2fx，点击轨道菱形可单独编辑）",
+                            clip.getClipKeyframes().size(), clip.sampleIntensity(curTime)));
+                }
 
                 if (cfg.preset() == ParticleEmitterPreset.FIREWORK) {
                     PropertyRow.field("升空高度");

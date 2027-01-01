@@ -25,7 +25,7 @@ public record ParticleEmitterConfig(
         yaw = Float.isFinite(yaw) ? yaw : 0.0f;
         pitch = Float.isFinite(pitch) ? Math.clamp(pitch, -90.0f, 90.0f) : -90.0f;
         scale = Float.isFinite(scale) ? Math.clamp(scale, 0.25f, 4.0f) : 1.0f;
-        intensity = Float.isFinite(intensity) ? Math.clamp(intensity, 0.1f, 2.0f) : 1.0f;
+        intensity = Float.isFinite(intensity) ? Math.clamp(intensity, ParticleClipKeyframe.MIN_INTENSITY, ParticleClipKeyframe.MAX_INTENSITY) : 1.0f;
         launchHeight = Float.isFinite(launchHeight) ? Math.clamp(launchHeight, 0.0f, 40.0f) : preset.defaultLaunchHeight();
         primaryColorRgb = primaryColorRgb < 0 ? preset.defaultPrimaryRgb() : (primaryColorRgb & 0xFFFFFF);
         secondaryColorRgb = secondaryColorRgb < 0 ? preset.defaultSecondaryRgb() : (secondaryColorRgb & 0xFFFFFF);

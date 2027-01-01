@@ -35,13 +35,30 @@ public final class ParticleEmitterField {
             return List.of();
         }
 
-        return switch (cfg.preset()) {
+        List<AmbientParticleField.Particle> raw = switch (cfg.preset()) {
             case FIREWORK -> sampleFirework(cfg, localTimeSeconds, clipDurationSeconds);
             case FOUNTAIN -> sampleFountain(cfg, localTimeSeconds, clipDurationSeconds);
             case EXPLOSION_DUST -> sampleExplosionDust(cfg, localTimeSeconds, clipDurationSeconds);
             case SPARK_BURST -> sampleSparkBurst(cfg, localTimeSeconds, clipDurationSeconds);
             case SMOKE_PLUME -> sampleSmokePlume(cfg, localTimeSeconds, clipDurationSeconds);
         };
+
+        // 当关键帧将强度拉低至 < 0.35x 时，额外施加平滑透明度淡出，让 2.00x -> 0.05x 呈现自然的逐渐消失效果
+        float intensity = cfg.intensity();
+        if (intensity >= 0.35f || raw.isEmpty()) {
+            return raw;
+        }
+        float u = Math.clamp((intensity - ParticleClipKeyframe.MIN_INTENSITY) / (0.35f - ParticleClipKeyframe.MIN_INTENSITY), 0.0f, 1.0f);
+        float alphaMul = 0.08f + 0.92f * (u * u * (3.0f - 2.0f * u));
+        List<AmbientParticleField.Particle> faded = new ArrayList<>(raw.size());
+        for (AmbientParticleField.Particle p : raw) {
+            faded.add(new AmbientParticleField.Particle(
+                    p.x(), p.y(), p.z(), p.size(),
+                    p.r(), p.g(), p.b(), p.alpha() * alphaMul,
+                    p.rotationRad(), p.shape(), p.aspectRatio(),
+                    p.pitchRad(), p.yawRad(), p.glowing(), p.glowScale()));
+        }
+        return faded;
     }
 
     // ==================== 1. 定点烟花 ====================

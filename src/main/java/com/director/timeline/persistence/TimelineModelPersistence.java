@@ -700,6 +700,7 @@ public class TimelineModelPersistence {
         public com.director.core.voxel.VoxelGraphic.Pose voxelPose;
         public com.director.core.voxel.VoxelChannels voxelChannels;
         public com.director.lighting.PointLight lightValue;
+        public Float particleIntensity;
     }
 
     /**
@@ -1007,6 +1008,9 @@ public class TimelineModelPersistence {
                         ckfdto.voxelChannels = voxel.channels();
                     }
                     if(ckf instanceof com.director.lighting.LightKeyframe light) ckfdto.lightValue=light.value();
+                    if (ckf instanceof com.director.atmosphere.ParticleClipKeyframe pk) {
+                        ckfdto.particleIntensity = pk.getIntensity();
+                    }
                     clipDTO.clipKeyframes.add(ckfdto);
                 }
 
@@ -1781,6 +1785,9 @@ public class TimelineModelPersistence {
                         } else if (restoredTrack.getType()==TrackType.LIGHT) {
                             if(ckfdto.lightValue==null || !ckfdto.lightValue.id().equals(lightId)) continue;
                             ckf=new com.director.lighting.LightKeyframe(ckfdto.time,ckfdto.lightValue);ckf.setInterpolation(interp);
+                        } else if (restoredTrack.getType() == TrackType.PARTICLE || ckfdto.particleIntensity != null) {
+                            float intensity = ckfdto.particleIntensity != null ? ckfdto.particleIntensity : 1.0f;
+                            ckf = new com.director.atmosphere.ParticleClipKeyframe(ckfdto.time, interp, intensity);
                         } else if (restoredTrack.getType() == TrackType.AUDIO || ckfdto.audioVolume != null) {
                             float volume = ckfdto.audioVolume != null ? ckfdto.audioVolume : 1.0f;
                             ckf = new AudioClipKeyframe(ckfdto.time, interp, volume);

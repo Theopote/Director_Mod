@@ -45,4 +45,62 @@ public class ParticleEmitterClip extends TimelineClip {
             this.config = config;
         }
     }
+
+    /**
+     * 在给定全局时间采样粒子强度（0.05x .. 2.00x）。
+     * 若片段无关键帧则返回静态 {@code config.intensity()}；
+     * 若有关键帧则按前关键帧的 {@link com.director.timeline.model.TimelineInterpolation} 平滑插值。
+     */
+    public float sampleIntensity(float globalTime) {
+        var keys = getClipKeyframes();
+        if (keys == null || keys.isEmpty()) {
+            return config.intensity();
+        }
+        ParticleClipKeyframe prev = null;
+        ParticleClipKeyframe next = null;
+        for (var k : keys) {
+            if (!(k instanceof ParticleClipKeyframe pk)) continue;
+            if (pk.getTime() <= globalTime) {
+                if (prev == null || pk.getTime() >= prev.getTime()) {
+                    prev = pk;
+                }
+            } else {
+                if (next == null || pk.getTime() < next.getTime()) {
+                    next = pk;
+                }
+            }
+        }
+        if (prev == null && next == null) {
+            return config.intensity();
+        }
+        if (prev == null) {
+            return next.getIntensity();
+        }
+        if (next == null) {
+            return prev.getIntensity();
+        }
+        float span = next.getTime() - prev.getTime();
+        if (span <= 1e-6f) {
+            return next.getIntensity();
+        }
+        float t = Math.clamp((globalTime - prev.getTime()) / span, 0f, 1f);
+        var interp = prev.getInterpolation();
+        float eased = interp == null ? t : switch (interp) {
+            case STEP -> 0f;
+            case SMOOTH -> t * t * (3f - 2f * t);
+            case LINEAR -> t;
+        };
+        float val = prev.getIntensity() + (next.getIntensity() - prev.getIntensity()) * eased;
+        return Math.clamp(val, ParticleClipKeyframe.MIN_INTENSITY, ParticleClipKeyframe.MAX_INTENSITY);
+    }
+
+    /**
+     * 返回应用了关键帧插值强度后的当前时刻有效配置。
+     */
+    public ParticleEmitterConfig sampleConfig(float globalTime) {
+        float sampled = sampleIntensity(globalTime);
+        return Math.abs(sampled - config.intensity()) < 1e-5f
+                ? config
+                : config.withIntensity(sampled);
+    }
 }

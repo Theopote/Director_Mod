@@ -57,7 +57,7 @@ public final class ParticleEmitterRenderer {
                 if (currentTime < start || currentTime > end) continue;
 
                 List<AmbientParticleField.Particle> particles = ParticleEmitterField.sample(
-                        emitter.getConfig(),
+                        emitter.sampleConfig((float) currentTime),
                         currentTime - start,
                         end - start);
                 if (!particles.isEmpty()) {
