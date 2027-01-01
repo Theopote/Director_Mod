@@ -638,6 +638,9 @@ public class TimelineContextMenuFactory {
         } else if (track != null && track.getType() == TrackType.VOXEL) {
             addVoxelCreationMenu(builder, track, safeTime);
             builder.separator();
+        } else if (track != null && track.getType() == TrackType.PARTICLE) {
+            addParticleEmitterSubmenu(builder, track, safeTime);
+            builder.separator();
         }
 
         TimelineContextMenuBuilder.SubMenuBuilder addTrackSubmenu = builder.submenu(tr(DirectorLang.Timeline.ContextMenu.NEW_TRACK_SUBMENU));
@@ -654,6 +657,47 @@ public class TimelineContextMenuFactory {
                         new TimelineMarker(tr(DirectorLang.Timeline.DefaultNames.MARKER_AT, formatTime(safeTime)), safeTime)));
 
         return builder.build();  // ⭐⭐ 修复：使用 build() 而不是 open()，由 openContextMenuForHit 统一打开
+    }
+
+    private void addParticleEmitterSubmenu(TimelineContextMenuBuilder builder, TimelineTrack track, float startTime) {
+        String menuTitle = "添加粒子发生器";
+        if (track.isLocked()) {
+            builder.submenu(menuTitle)
+                    .disabledItem(tr(DirectorLang.Timeline.ContextMenu.TRACK_LOCKED))
+                    .end();
+            return;
+        }
+        float safeStart = Float.isFinite(startTime) ? Math.max(0f, startTime) : Math.max(0f, model.getCurrentTime());
+        var sub = builder.submenu(menuTitle);
+        for (com.director.atmosphere.ParticleEmitterPreset preset : com.director.atmosphere.ParticleEmitterPreset.values()) {
+            sub.item(preset.displayName(), () -> insertNewParticleEmitterClip(track, safeStart, preset));
+        }
+        sub.end();
+    }
+
+    private void insertNewParticleEmitterClip(
+            TimelineTrack track,
+            float startTime,
+            com.director.atmosphere.ParticleEmitterPreset preset) {
+        if (track == null || track.isLocked() || model == null || model.isPlaying()) return;
+        net.minecraft.util.math.Vec3d pos = com.director.ui.properties.adapters.ParticleEmitterClipPropertyAdapter.resolveCrosshairOrFrontPos();
+        int seed = java.util.concurrent.ThreadLocalRandom.current().nextInt(1, 999_999);
+        var cfg = com.director.atmosphere.ParticleEmitterConfig.defaults(preset, pos.x, pos.y, pos.z, seed);
+        float endTime = startTime + preset.defaultDuration();
+        var clip = new com.director.atmosphere.ParticleEmitterClip(preset.displayName(), startTime, endTime, cfg);
+        var cmd = new com.director.ui.timeline.commands.InsertClipCommand(model, track, clip, null, null);
+        var res = commandHistory != null
+                ? commandHistory.executeCommand(cmd)
+                : (track.addClip(clip)
+                        ? com.director.ui.timeline.commands.TimelineCommand.Result.APPLIED
+                        : com.director.ui.timeline.commands.TimelineCommand.Result.REJECTED);
+        if (res == com.director.ui.timeline.commands.TimelineCommand.Result.APPLIED) {
+            if (model.getDuration() < endTime) {
+                model.setDuration(endTime);
+            }
+            model.selectItem(clip, false);
+            DirectorServices.get().uiSelection().setSelection(com.director.ui.selection.SelectionType.CLIP, clip);
+        }
     }
 
     private void addLightClipSubmenu(TimelineContextMenuBuilder builder, TimelineTrack track, float startTime) {

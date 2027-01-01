@@ -21,11 +21,21 @@ public final class TrackI18n {
     }
 
     public static String name(TrackType type) {
-        return DirectorI18n.translate(nameKey(type));
+        String key = nameKey(type);
+        String translated = DirectorI18n.translate(key);
+        if (type == TrackType.PARTICLE && key.equals(translated)) {
+            return "粒子特效";
+        }
+        return translated;
     }
 
     public static String description(TrackType type) {
-        return DirectorI18n.translate(descKey(type));
+        String key = descKey(type);
+        String translated = DirectorI18n.translate(key);
+        if (type == TrackType.PARTICLE && key.equals(translated)) {
+            return "在指定时间点与世界坐标触发烟花、喷泉、爆炸尘等确定性粒子效果";
+        }
+        return translated;
     }
 
     public static String iconAndName(TrackType type) {

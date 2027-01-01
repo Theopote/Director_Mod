@@ -190,4 +190,81 @@ class AtmosphereBeamAndParticleTest {
         assertEquals(14.0f, restoredK1.getAmbientBoxSizeY(), 1e-3f);
         assertEquals(28.0f, restoredK1.getAmbientBoxSizeZ(), 1e-3f);
     }
+
+    @Test
+    void particleEmitterFieldDeterminismAndAllFivePresets() {
+        for (ParticleEmitterPreset preset : ParticleEmitterPreset.values()) {
+            ParticleEmitterConfig cfg = ParticleEmitterConfig.defaults(preset, 40.0, 70.0, -20.0, 2027);
+            double dur = preset.defaultDuration();
+
+            // Out-of-range local time returns empty
+            assertTrue(ParticleEmitterField.sample(cfg, -0.1, dur).isEmpty());
+            assertTrue(ParticleEmitterField.sample(cfg, dur + 0.1, dur).isEmpty());
+
+            double sampleT = preset == ParticleEmitterPreset.FIREWORK ? 1.2 : 0.8;
+            List<AmbientParticleField.Particle> p1 = ParticleEmitterField.sample(cfg, sampleT, dur);
+            assertFalse(p1.isEmpty(), "Expected particles for emitter preset " + preset);
+
+            // Jump to another time and rewind -> bit-identical
+            ParticleEmitterField.sample(cfg, dur * 0.75, dur);
+            List<AmbientParticleField.Particle> p2 = ParticleEmitterField.sample(cfg, sampleT, dur);
+            assertEquals(p1, p2, "Particle emitter must be 100% deterministic across seeks");
+        }
+
+        // Firework: launch stage vs burst stage
+        ParticleEmitterConfig fw = ParticleEmitterConfig.defaults(ParticleEmitterPreset.FIREWORK, 0, 64, 0, 77);
+        List<AmbientParticleField.Particle> launch = ParticleEmitterField.sample(fw, 0.25, 3.5);
+        List<AmbientParticleField.Particle> burst = ParticleEmitterField.sample(fw, 1.15, 3.5);
+        assertFalse(launch.isEmpty());
+        assertTrue(burst.size() > launch.size() * 3, "Firework burst should emit far more particles than launch trail");
+
+        // Explosion dust: mixes 3D debris flakes and soft dust clouds
+        ParticleEmitterConfig exp = ParticleEmitterConfig.defaults(ParticleEmitterPreset.EXPLOSION_DUST, 0, 64, 0, 99);
+        List<AmbientParticleField.Particle> expP = ParticleEmitterField.sample(exp, 0.45, 3.0);
+        assertTrue(expP.stream().anyMatch(p -> p.shape() == AmbientParticlePreset.Shape.ASH_AND_EMBER));
+        assertTrue(expP.stream().anyMatch(p -> p.shape() == AmbientParticlePreset.Shape.SOFT_MOTE));
+    }
+
+    @Test
+    void particleEmitterClipTrackConstraintsCopyAndJsonRoundTrip() {
+        TimelineViewportState vpOut = new TimelineViewportState();
+        TimelineModel modelOut = new TimelineModel(vpOut, false);
+
+        ParticleEmitterConfig cfg = new ParticleEmitterConfig(
+                ParticleEmitterPreset.FIREWORK,
+                120.5, 82.0, -45.25,
+                35.0f, -60.0f,
+                1.6f, 1.4f, 14.0f,
+                0x33E6FF, 0xFF55AA, 424242);
+        ParticleEmitterClip clip = new ParticleEmitterClip("庆典烟花", 2.5f, 6.0f, cfg);
+
+        TimelineTrack particleTrack = new TimelineTrack("粒子特效", TrackType.PARTICLE);
+        TimelineTrack containerTrack = new TimelineTrack("容器轨道", TrackType.CONTAINER);
+        assertFalse(containerTrack.canAddClip(clip), "ParticleEmitterClip must be rejected by non-PARTICLE track");
+        assertTrue(particleTrack.addClip(clip));
+        modelOut.addTrack(particleTrack);
+
+        // Copy preserves full config
+        com.director.timeline.model.TimelineClip copied = com.director.timeline.model.TimelineClipCopies.copy(clip);
+        assertInstanceOf(ParticleEmitterClip.class, copied);
+        assertEquals(cfg, ((ParticleEmitterClip) copied).getConfig());
+
+        // Full JSON round-trip via TimelineModelPersistence
+        String json = TimelineModelPersistence.toCompactJson(TimelineModelPersistence.toDTO(modelOut, vpOut));
+        TimelineViewportState vpIn = new TimelineViewportState();
+        TimelineModel modelIn = new TimelineModel(vpIn, false);
+        TimelineModelPersistence.fromDTO(TimelineModelPersistence.fromJson(json), modelIn, vpIn);
+
+        TimelineTrack restoredTrack = modelIn.getTracks().stream()
+                .filter(t -> t.getType() == TrackType.PARTICLE)
+                .findFirst()
+                .orElseThrow();
+        assertEquals(1, restoredTrack.getClips().size());
+        assertInstanceOf(ParticleEmitterClip.class, restoredTrack.getClips().getFirst());
+        ParticleEmitterClip restored = (ParticleEmitterClip) restoredTrack.getClips().getFirst();
+        assertEquals("庆典烟花", restored.getLabel());
+        assertEquals(2.5f, restored.getStartTime(), 1e-4f);
+        assertEquals(6.0f, restored.getEndTime(), 1e-4f);
+        assertEquals(cfg, restored.getConfig());
+    }
 }

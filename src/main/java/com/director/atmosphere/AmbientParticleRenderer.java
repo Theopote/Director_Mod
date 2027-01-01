@@ -88,6 +88,19 @@ public final class AmbientParticleRenderer {
                 followCamera,
                 AmbientParticleField.DEFAULT_MAX_PARTICLES);
         if (particles.isEmpty()) return;
+        renderParticles(context, particles, cameraPos, camRot);
+    }
+
+    static void renderParticles(
+            WorldRenderContext context,
+            List<AmbientParticleField.Particle> particles,
+            Vec3d cameraPos,
+            Quaternionf camRot) {
+        if (context == null || context.consumers() == null || context.matrices() == null
+                || particles == null || particles.isEmpty()
+                || cameraPos == null || camRot == null) {
+            return;
+        }
 
         VertexConsumer consumer = context.consumers().getBuffer(RenderLayer.getEntityTranslucent(WHITE));
         Matrix4f matrix = context.matrices().peek().getPositionMatrix();

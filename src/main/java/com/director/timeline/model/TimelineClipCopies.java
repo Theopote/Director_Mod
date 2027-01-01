@@ -48,6 +48,7 @@ public final class TimelineClipCopies {
             return copy;
         }
         if (source instanceof com.director.core.voxel.VoxelClip voxel) return voxel.duplicateShallow();
+        if (source instanceof com.director.atmosphere.ParticleEmitterClip emitter) return new com.director.atmosphere.ParticleEmitterClip(emitter);
         if(source instanceof com.director.lighting.LightTimelineClip light) return new com.director.lighting.LightTimelineClip(light);
         return new TimelineClip(source);
     }

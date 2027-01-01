@@ -163,6 +163,7 @@ public class TimelineTrack {
             return false;
         }
         if ((clip instanceof com.director.core.voxel.VoxelClip) != (type == TrackType.VOXEL)) return false;
+        if ((clip instanceof com.director.atmosphere.ParticleEmitterClip) != (type == TrackType.PARTICLE)) return false;
         if ((clip instanceof com.director.lighting.LightTimelineClip) != (type == TrackType.LIGHT)) {
             return false;
         }
@@ -221,6 +222,7 @@ public class TimelineTrack {
             return false;
         }
         if ((clip instanceof com.director.core.voxel.VoxelClip) != (type == TrackType.VOXEL)) return false;
+        if ((clip instanceof com.director.atmosphere.ParticleEmitterClip) != (type == TrackType.PARTICLE)) return false;
         if ((clip instanceof com.director.lighting.LightTimelineClip) != (type == TrackType.LIGHT)) {
             return false;
         }
@@ -264,6 +266,7 @@ public class TimelineTrack {
 
     private boolean isReplacementClipValid(TimelineClip clip, Set<UUID> boundContainers) {
         if ((clip instanceof com.director.core.voxel.VoxelClip) != (type == TrackType.VOXEL)) return false;
+        if ((clip instanceof com.director.atmosphere.ParticleEmitterClip) != (type == TrackType.PARTICLE)) return false;
         if ((clip instanceof com.director.lighting.LightTimelineClip) != (type == TrackType.LIGHT)) return false;
         if (clip instanceof com.director.timeline.model.audio.AudioTimelineClip
                 || clip.getBoundContainerId() == null) return true;

@@ -159,6 +159,10 @@ public final class DirectorRendererRegistry {
             if (isDirectorActive() || VideoExportManager.getInstance().isExporting())
                 com.director.atmosphere.AmbientParticleRenderer.render(ctx);
         }, 55);
+        registerRenderer(RendererStage.LIGHT_EMITTERS, "ParticleEmitters", ctx -> {
+            if (isDirectorActive() || VideoExportManager.getInstance().isExporting())
+                com.director.atmosphere.ParticleEmitterRenderer.render(ctx);
+        }, 56);
         registerRenderer(RendererStage.LIGHT_EMITTERS, "VoxelGraphics", ctx -> {
             if (isDirectorActive() || VideoExportManager.getInstance().isExporting())
                 com.director.client.renderer.VoxelRenderer.render(ctx);
