@@ -124,6 +124,7 @@ class ActorAnimationAssetEditingTest {
             assertTrue(history.redo());
             assertSame(motion,library.find(motion.id()).orElseThrow());
             assertEquals(2,track.getClips().size());
+            motion.addMarker(new com.director.actor.animation.asset.AnimationMarker(motion.duration()/2,"Manual"));
             var changed=com.director.actor.animation.ActorPerformance.FAREWELL.bake("local:next","New",motion.rig(),1,1);
             assertThrows(IllegalArgumentException.class,()->ActorMotionDrop.savePerformance(model,track,1,library,changed,.25f,clip));
             assertFalse(library.contains(changed.id()));
@@ -132,6 +133,8 @@ class ActorAnimationAssetEditingTest {
             assertTrue(library.contains(motion.id()));
             assertEquals(changed.id(),clip.getAnimationId());
             assertEquals(1+changed.duration(),clip.getTimelineClip().getEndTime(),.0001);
+            assertEquals("Manual",changed.markers().getFirst().name());
+            assertEquals(changed.duration()/2,changed.markers().getFirst().time(),.0001f);
             assertTrue(history.undo());
             assertFalse(library.contains(changed.id()));
             assertEquals(motion.id(),clip.getAnimationId());

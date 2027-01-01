@@ -192,7 +192,42 @@ public enum ActorPerformance {
             return time;
         }
 
-        public float duration() { return mapped(schedule(null)); }
+        public float duration() { return mapped(rawDuration()); }
+
+        public float rawDuration() { return schedule(null); }
+
+        public float unmapped(float seconds) {
+            if (clock==null) return seconds;
+            float start=0,elapsed=0,scale=1;
+            for (var change:clock) {
+                float end=elapsed+(change.at()-start)*scale;
+                if (seconds<=end) break;
+                elapsed=end;
+                start=change.at();
+                scale=change.scale();
+            }
+            return start+(seconds-elapsed)/scale;
+        }
+
+        public record EventOrigin(String motion,int occurrence,int marker,String name) {}
+
+        /** Stable across changes to amplitude, speed, mirroring and repeat count. */
+        public Map<EventOrigin,AnimationMarker> eventOrigins() {
+            var result=new LinkedHashMap<EventOrigin,AnimationMarker>();
+            var counts=new HashMap<String,Integer>();
+            schedule((step,start)->{
+                if (step==null || step.embedded()==null || step.embedded().extras()==null) return;
+                var events=new ArrayList<AnimationMarker>();
+                step.embedded().extras().appendEvents(events,this,step,start);
+                String name=step.embedded().name();
+                int occurrence=counts.merge(name,1,Integer::sum);
+                for (int i=0;i<events.size();i++) {
+                    var event=events.get(i);
+                    result.put(new EventOrigin(name,occurrence,i,event.name()),event);
+                }
+            });
+            return result;
+        }
 
         /** Seconds from clip start to a point within a first-cycle step, excluding its trailing hold. */
         public float cueTime(int index,float progress) {

@@ -52,6 +52,40 @@ class SequenceMotionTest {
         } finally { library.remove(restored.id()); }
     }
 
+    @Test void regenerationPreservesEditedRemovedAndAddedEventsAcrossClocks() {
+        var input=source();
+        var sound=new AnimationMarker.Sound("minecraft:entity.player.levelup",.6f,1);
+        input.addMarker(new AnimationMarker(.25f,"Removed",sound));
+        input.addMarker(new AnimationMarker(.5f,"Moved",sound));
+        input.addMarker(AnimationMarker.event(.75f,"Dust",new EntityActionEvent(
+                EntityActionClip.ActionType.SPAWN_PARTICLE,java.util.Map.of("count",3))));
+        var snapshot=SequenceMotion.capture(input);
+        var old=new ActorPerformance.Recipe(ActorPerformance.GREETING,1,1,false,0,0,0,
+                List.of(new Step("embedded",1,1,0,.25f,snapshot)))
+                .withClock(List.of(new ActorPerformance.RateChange(.5f,2)));
+        var asset=old.bake("project:old","Old",HumanoidRig.DEFINITION);
+        asset.setMarkers(List.of(asset.markers().getLast(),
+                new AnimationMarker(old.mapped(1),"Moved",new AnimationMarker.Sound(sound.soundId(),.3f,1)),
+                new AnimationMarker(old.mapped(1.5f),"Added",sound)));
+        var restored=AnimationAssetPersistence.fromJsonObject(AnimationAssetPersistence.toJsonObject(asset));
+        var next=new ActorPerformance.Recipe(ActorPerformance.GREETING,.6f,2,true,0,0,0,
+                List.of(new Step("embedded",2,1,0,.25f,snapshot)))
+                .withClock(List.of(new ActorPerformance.RateChange(.25f,.5f)));
+        var baked=next.bake("project:next","New",asset.rig());
+        PerformanceEventEdits.preserve(restored,baked);
+        assertEquals(List.of("Dust","Moved","Added","Removed","Moved","Dust"),
+                baked.markers().stream().map(AnimationMarker::name).toList());
+        assertEquals(next.mapped(.5f),baked.markers().get(1).time(),.0001f);
+        assertEquals(.3f,baked.markers().get(1).sound().volume(),.0001f);
+        assertEquals(next.mapped(.75f),baked.markers().get(2).time(),.0001f);
+        assertEquals(3,restored.markers().size());
+        baked.addMarker(new AnimationMarker(next.mapped(1.75f),"Last",sound));
+        var reduced=old.bake("project:short","Short",asset.rig());
+        PerformanceEventEdits.preserve(baked,reduced);
+        assertEquals(List.of("Dust","Moved","Added","Last"),reduced.markers().stream().map(AnimationMarker::name).toList());
+        assertEquals(old.mapped(1.5f),reduced.markers().getLast().time(),.0001f);
+    }
+
     private AnimationAsset source() {
         return new AnimationAsset("project:hand","Hand",HumanoidRig.DEFINITION,2,AnimationLoopMode.ONCE);
     }

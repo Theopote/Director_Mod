@@ -197,6 +197,8 @@ class SoloStagingTest {
         EnsemblePanel.insert(model,library,original,tracks,1);
         var clip=inserted();
         var asset=library.find(clip.getAnimationId()).orElseThrow();
+        asset.addMarker(AnimationMarker.event(0,"Take",new EntityActionEvent(ActionType.ATTACH_PROP,
+                Map.of("slot","MAIN_HAND","propId","iron_axe"))));
         model.selectItem(clip.getTimelineClip(),false);
         var draft=EnsembleDraft.selected(model,library);
         var edit=new EnsembleUpdate(draft,library);
@@ -208,12 +210,18 @@ class SoloStagingTest {
         assertEquals(1.1f,frame.time(),.001f);
         assertTrue(frame.layers().get(first).excluded().contains(clip));
         assertNull(frame.pose(first));
+        preview.seek(.6f,true);
+        var later=preview.sample(model);
+        assertNotNull(later.props().get(first));
+        assertTrue(ActorPropTimelineSampler.heldAt(first.getActorTrackPayload(),later.time(),false,
+                later.props().get(first)).containsKey(ActorPropSlot.MAIN_HAND));
         assertSame(asset,library.find(clip.getAnimationId()).orElseThrow());
         edit.apply(model,next,tracks);
         assertSame(clip,inserted());
         assertEquals(1.5f,clip.getStartTime());
         assertEquals(2,clip.getSpeed());
         assertEquals("New",library.find(clip.getAnimationId()).orElseThrow().name());
+        assertEquals(asset.markers(),library.find(clip.getAnimationId()).orElseThrow().markers());
         assertFalse(first.getActorTrackPayload().getClips().contains(draft.looks().get(first)));
         assertThrows(IllegalArgumentException.class,()->edit.apply(model,next,tracks));
         assertTrue(history.undo());

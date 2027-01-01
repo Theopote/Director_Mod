@@ -103,7 +103,7 @@ record ActorCrowdBatch(UUID id,EntityAnimationClip.CrowdSetup setup,ActorCrowd.G
             var clip=members.get(p.track()).clip();
             var asset=library.find(clip.getAnimationId()).orElseThrow(()->new IllegalArgumentException("群演动作缺失"));
             var expected=ActorCrowd.assignment(p.actor(),settings()).recipe().bake(asset.id(),asset.name(),p.rig());
-            if (!AnimationAssetPersistence.toJsonObject(asset).equals(AnimationAssetPersistence.toJsonObject(expected)))
+            if (!PerformanceEventEdits.matchesExceptMarkers(asset,expected))
                 throw new IllegalArgumentException(p.name()+" 的动作资产已单独编辑，请保留原片段");
         }
     }
@@ -148,6 +148,7 @@ record ActorCrowdBatch(UUID id,EntityAnimationClip.CrowdSetup setup,ActorCrowd.G
             boolean shared=ActorAnimationAssetEditing.referenceCount(model,old.id())>1;
             String key=shared?"project:crowd_"+UUID.randomUUID():old.id();
             var asset=p.recipe().bake(key,p.name()+" · "+label.apply(p.recipe().preset()),p.rig());
+            PerformanceEventEdits.preserve(old,asset);
             if (shared) {
                 changes.add(new Change(()->{
                     if (library.find(key).orElse(null)==asset) ActorAnimationAssetEditing.removeOwned(model,library,asset);

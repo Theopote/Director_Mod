@@ -256,6 +256,8 @@ public record ActorMotionDrop(TimelineModel owner,String id,Object source,float 
             commitStaged(model,track,clip,check,creation,routes,gaze,windows);
             return;
         }
+        check.run();
+        PerformanceEventEdits.preserve(original,asset);
         float oldEnd=target.getEndTime(),oldSpeed=target.getSpeed();
         String oldId=target.getAnimationId(),oldName=target.getName();
         var change=new ActorAnimationAssetCommand.Change(()->{

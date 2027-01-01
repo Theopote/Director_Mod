@@ -254,6 +254,7 @@ class ActorCrowdTest {
         var track=tracks.getFirst();
         var m=batch.members().get(track).clip();
         var original=library.find(m.getAnimationId()).orElseThrow();
+        original.addMarker(new com.director.actor.animation.asset.AnimationMarker(original.duration()*.4f,"Manual cue"));
         var external=new EntityAnimationClip("External",40,41);
         external.setAnimationId(original.id());
         external.setSource(EntityAnimationClip.AnimationSource.CUSTOM);
@@ -263,6 +264,9 @@ class ActorCrowdTest {
         batch.apply(model,library,plan,null,Enum::name);
         assertNotEquals(external.getAnimationId(),m.getAnimationId());
         assertSame(original,library.find(external.getAnimationId()).orElseThrow());
+        var regenerated=library.find(m.getAnimationId()).orElseThrow();
+        assertEquals("Manual cue",regenerated.markers().getFirst().name());
+        assertEquals(1,original.markers().size());
         assertEquals(7,library.size());
         assertTrue(history.undo());
         assertEquals(6,library.size());

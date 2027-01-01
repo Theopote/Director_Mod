@@ -99,8 +99,9 @@ record EnsembleUpdate(EnsembleDraft source,AnimationAssetLibrary library) {
         if (asset.rig()!=part.asset().rig()) throw edited();
         var expected=asset.recipe().bake(asset.id(),asset.name(),asset.rig());
         expected.setEnsembleLink(asset.ensembleLink());
-        if (!AnimationAssetPersistence.toJsonObject(asset).equals(AnimationAssetPersistence.toJsonObject(expected)))
+        if (!PerformanceEventEdits.matchesExceptMarkers(asset,expected))
             throw new IllegalArgumentException("动作资产已经单独编辑，请保留原片段");
+        PerformanceEventEdits.preserve(asset,part.asset());
         if (replace(asset,part.asset()) && ActorAnimationAssetEditing.referenceCount(model,asset.id())!=1)
             throw new IllegalArgumentException("动作资产由其他片段共用，请改为插入副本");
         var plan=new SoloStaging.Plan(motion.getStartTime(),motion.getEndTime(),motion.getSpeed(),null,0,0);

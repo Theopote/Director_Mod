@@ -89,13 +89,14 @@ public final class ActorAnimationAssetPanel {
     private static final SoloSequenceEditor sequence=new SoloSequenceEditor();
     private static int soloSection;
     private static ActorPerformance.Recipe loadedTiming;
+    private static String eventSourceId;
     private static ActorPerformance performanceChoice=ActorPerformance.GREETING;
     private static final ImString performanceSearch=new ImString(128);
     private static final float[] magnitude={1}, tempo={1};
     private static final int[] cycles={1};
     private static ActorPackPreview performancePreview;
     private static AnimationAsset rehearsalAsset;
-    private record PreviewKey(String rig,ActorPerformance.Recipe recipe,float speed) {}
+    private record PreviewKey(String rig,ActorPerformance.Recipe recipe,float speed,AnimationAsset source,long revision) {}
     private static PreviewKey performanceKey;
     private static final int[] seed={0};
     private static final float[] fadeIn={.2f},fadeOut={.2f};
@@ -113,6 +114,7 @@ public final class ActorAnimationAssetPanel {
 
     private static void loadRecipe(AnimationAsset motion,float speed) {
         loadRecipe(motion.recipe(),speed,motion.name());
+        eventSourceId=motion.id();
     }
 
     private static SoloTemplate cachedSolo;
@@ -141,6 +143,7 @@ public final class ActorAnimationAssetPanel {
     static void loadRecipe(ActorPerformance.Recipe recipe,float speed,String title) {
         performanceSearch.set("");
         soloSection=0;
+        eventSourceId=null;
         loadedTiming=recipe.clock()==null?null:recipe;
         performanceChoice=recipe.preset();
         if (recipe.customSteps()!=null) staging.clear();
@@ -199,7 +202,10 @@ public final class ActorAnimationAssetPanel {
                             new ActorPerformance.Recipe(presets.get(index),magnitude[0],cycles[0],
                                     mirror.get(),seed[0],fadeIn[0],fadeOut[0]),tempo[0]));
                     int i=choice.get();
-                    if (i>=0) performanceChoice=presets.get(i);
+                    if (i>=0 && performanceChoice!=presets.get(i)) {
+                        performanceChoice=presets.get(i);
+                        eventSourceId=null;
+                    }
                 }
                 if (!presets.contains(performanceChoice))
                     ImGui.textWrapped(label("solo_current")+" · "+performanceName(performanceChoice));
@@ -247,10 +253,22 @@ public final class ActorAnimationAssetPanel {
         float duration=range==null?recipe.duration():range.end()-range.start();
         ImGui.textDisabled(String.format(java.util.Locale.ROOT,"%s · %.2f s · %.3fx",
                 label(trial?"solo_full":"solo_local"),duration/previewSpeed,previewSpeed));
-        var key=new PreviewKey(rig.id(),recipe,previewSpeed);
+        var source=eventSourceId==null?null:library.find(eventSourceId).orElse(null);
+        if (source!=null && soloSection==2) {
+            ImGui.textWrapped(label("events_source")+" · "+source.name());
+            if (ImGui.smallButton(label("events_unlink"))) {
+                eventSourceId=null;
+                SoloRehearsal.stop();
+                return;
+            }
+        }
+        var key=new PreviewKey(rig.id(),recipe,previewSpeed,source,source==null?0:source.revision());
         if (!key.equals(performanceKey)) {
             AnimationAsset demo;
-            try { demo=recipe.bake("preview:performance",assetName,rig); }
+            try {
+                demo=recipe.bake("preview:performance",assetName,rig);
+                PerformanceEventEdits.preserve(source,demo);
+            }
             catch (IllegalArgumentException invalid) {
                 SoloRehearsal.stop();
                 ImGui.textWrapped(invalid.getMessage());
@@ -283,6 +301,7 @@ public final class ActorAnimationAssetPanel {
             SoloRehearsal.stop();
             String id=ActorAnimationAssetEditing.uniqueId(library,"project:"+preset.name().toLowerCase(java.util.Locale.ROOT));
             var motion=recipe.bake(id,assetName,rig);
+            if (!update) PerformanceEventEdits.preserve(source,motion);
             if (save) ActorAnimationAssetEditing.savePerformanceAsset(model,library,motion);
             else {
                 var track=ActorAnimationAssetEditing.resolveActorTrack(model,actorId);
@@ -290,6 +309,7 @@ public final class ActorAnimationAssetPanel {
                 else ActorMotionDrop.stage(model,track,model.getCurrentTime(),library,motion,tempo[0],null,
                         staging.timing(),staging.gaze(),staging.atStops());
             }
+            eventSourceId=motion.id();
             selectAsset(motion,library);
             remember(id);
         });
@@ -1020,6 +1040,7 @@ public final class ActorAnimationAssetPanel {
             sequence.clear();
             soloSection=0;
             loadedTiming=null;
+            eventSourceId=null;
             cachedSolo=null;
             cachedCode=null;
             staging.clear();

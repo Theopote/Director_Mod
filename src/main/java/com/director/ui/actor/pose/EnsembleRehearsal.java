@@ -135,6 +135,8 @@ final class EnsembleRehearsal extends RehearsalSession {
             for (var part:crowd.parts()) {
                 var motion=part.recipe().bake("preview:crowd_"+members.size(),part.name(),part.rig());
                 var old=crowd.batch()==null?null:crowd.batch().members().get(part.track());
+                if (old!=null) PerformanceEventEdits.preserve(
+                        crowd.library().find(old.clip().getAnimationId()).orElseThrow(),motion);
                 var look=crowd.gaze()==null?null:crowd.gaze().create(part);
                 if (look!=null && old!=null && old.look()!=null) {
                     look.setFadeIn(old.look().getFadeIn());
