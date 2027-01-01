@@ -7,7 +7,15 @@ import com.director.timeline.playback.entity.EntityActionEvent;
  * (such as prop attach/switch/throw, particle burst, or camera shake) so animation packs stay
  * self-contained when shared and applied to any actor.
  */
-public record AnimationMarker(float time, String name, Sound sound, EntityActionEvent action) {
+public record AnimationMarker(float time, String name, Sound sound, EntityActionEvent action, java.util.UUID eventId) {
+    public AnimationMarker(float time,String name,Sound sound,EntityActionEvent action) {
+        this(time,name,sound,action,null);
+    }
+
+    public AnimationMarker identified(java.util.UUID id) {
+        return new AnimationMarker(time,name,sound,action,id);
+    }
+
     public AnimationMarker(float time, String name) {
         this(time, name, null, null);
     }

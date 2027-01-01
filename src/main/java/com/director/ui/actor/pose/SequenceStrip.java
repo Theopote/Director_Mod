@@ -54,7 +54,7 @@ final class SequenceStrip {
             case WAIT, HOLD -> hold=Math.clamp(hold+delta,step.waiting()?.05f:0,10);
             case BLEND -> blend=Math.clamp(blend+delta,.05f,2);
         }
-        return new Step(step.motion(),speed,step.amplitude(),hold,blend,step.embedded());
+        return new Step(step.motion(),speed,step.amplitude(),hold,blend,step.embedded(),null,step.stepId());
     }
 
     void reset() { drag=null; }

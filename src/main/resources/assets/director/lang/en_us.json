@@ -4211,7 +4211,7 @@
   "gui.director.actor.assets.events_hint": "Rows show sound, particles, camera shake and props. Click empty space to add, drag to retime or press Esc to cancel a drag. Apply to save copies. Changes affect every clip using this asset.",
   "gui.director.actor.assets.events_source": "Event edits for rehearsal and new copies",
   "gui.director.actor.assets.events_unlink": "Use recipe events only for rehearsal and copies",
-  "gui.director.actor.assets.events_recipe": "Manual events keep their relative position within each cycle. Events from removed cycles move to the last cycle.",
+  "gui.director.actor.assets.events_recipe": "Edited events follow their source step. Copies are independent. Manual events from removed cycles move to the last cycle.",
   "gui.director.actor.assets.events_choose": "Select event",
   "gui.director.actor.assets.events_add": "New",
   "gui.director.actor.assets.events_copy": "Duplicate",

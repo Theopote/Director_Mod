@@ -133,6 +133,8 @@ public final class AnimationAsset {
     public void addMarker(AnimationMarker marker) {
         Objects.requireNonNull(marker, "marker");
         if (marker.time() > duration) throw new IllegalArgumentException("Marker lies beyond animation duration");
+        if (marker.eventId()!=null && markers.stream().anyMatch(m->marker.eventId().equals(m.eventId())))
+            throw new IllegalArgumentException("重复的动作事件标识");
         markers.add(marker);
         markers.sort(java.util.Comparator.comparingDouble(AnimationMarker::time));
         metadataChanged();
@@ -142,6 +144,9 @@ public final class AnimationAsset {
         var ordered = new ArrayList<>(List.copyOf(next));
         if (ordered.stream().anyMatch(marker -> marker.time() > duration))
             throw new IllegalArgumentException("Marker lies beyond animation duration");
+        var ids=new java.util.HashSet<java.util.UUID>();
+        for (var marker:ordered) if (marker.eventId()!=null && !ids.add(marker.eventId()))
+            throw new IllegalArgumentException("重复的动作事件标识");
         ordered.sort(java.util.Comparator.comparingDouble(AnimationMarker::time));
         markers.clear();
         markers.addAll(ordered);

@@ -4211,7 +4211,7 @@
   "gui.director.actor.assets.events_hint": "从上到下为音效、粒子、镜头震动、道具。点击空白处添加，拖动标记直接改时间，Esc 取消拖动。复制后点应用保存。修改会影响所有引用该资产的片段。",
   "gui.director.actor.assets.events_source": "试演与新副本沿用事件编辑",
   "gui.director.actor.assets.events_unlink": "试演与新副本仅用配方事件",
-  "gui.director.actor.assets.events_recipe": "重新生成时保留手动事件，按轮内进度调整时间。减少轮次时，被移除轮次的手动事件移至最后一轮。",
+  "gui.director.actor.assets.events_recipe": "修改已有事件会跟随来源步骤，复制会创建独立事件。减少轮次时，多出的手动事件移至最后一轮。",
   "gui.director.actor.assets.events_choose": "选择事件",
   "gui.director.actor.assets.events_add": "新建",
   "gui.director.actor.assets.events_copy": "复制",

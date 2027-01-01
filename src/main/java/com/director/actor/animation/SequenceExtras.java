@@ -22,7 +22,10 @@ public record SequenceExtras(Map<String,List<VectorKey>> translations,Map<String
         scales=freeze(scales,true);
         props=List.copyOf(props);
         if (props.size()>256) throw new IllegalArgumentException("动作事件过多");
+        var ids=new java.util.HashSet<java.util.UUID>();
         for (var marker:props) {
+            if (marker.eventId()!=null && !ids.add(marker.eventId()))
+                throw new IllegalArgumentException("重复的来源事件标识");
             var action=marker.resolvedAction();
             if (action==null || action.type()==null || marker.action()!=null && marker.sound()!=null)
                 throw new IllegalArgumentException("每个序列标记需要一个有效事件");

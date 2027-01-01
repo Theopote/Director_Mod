@@ -226,7 +226,7 @@ final class SoloSequenceEditor {
         if (button("wait",full)) steps.add(++current,Step.pause(1,.2f));
         besideIfFits("copy");
         if (button("copy",full)) {
-            steps.add(current+1,steps.get(current));
+            steps.add(current+1,steps.get(current).independentCopy());
             current++;
         }
         besideIfFits("delete");
@@ -251,7 +251,7 @@ final class SoloSequenceEditor {
                     if (ImGui.selectable(asset.name()+" · "+asset.id()+"###seq"+asset.id(),false)) {
                         try {
                             var snapshot=SequenceMotion.capture(asset);
-                            steps.add(current+1,new Step(snapshot));
+                            steps.add(current+1,new Step(snapshot).independentCopy());
                             current++;
                         } catch (IllegalArgumentException invalid) { issue=invalid.getMessage(); }
                     }
@@ -314,7 +314,7 @@ final class SoloSequenceEditor {
         float speed=slider("speed",old.speed(),.25f,4,"%.2fx");
         float scale=slider("scale",old.amplitude(),.1f,1.5f,"%.2fx");
         float hold=slider("hold",old.hold(),0,10,"%.2f s");
-        steps.set(current,new Step(motion,speed,scale,hold,transition,old.embedded()));
+        steps.set(current,new Step(motion,speed,scale,hold,transition,old.embedded(),null,old.stepId()));
     }
 
     private float slider(String key,float value,float min,float max,String format) {

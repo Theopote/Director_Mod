@@ -58,7 +58,9 @@ public final class StepLinks {
         if (index<0 || index>=steps.size() || steps.get(index).waiting())
             throw new IllegalArgumentException("请选择动作步骤");
         var previous=steps.get(index);
-        var next=new Step("embedded",previous.speed(),previous.amplitude(),previous.hold(),previous.transition(),motion);
+        var next=new Step("embedded",previous.speed(),previous.amplitude(),previous.hold(),previous.transition(),motion,null,previous.stepId());
+        // Allocate only on an explicit bind. Resolving an installed template must be deterministic.
+        if (previous.stepId()==null && motion.sourceLink()!=null) next=next.independentCopy();
         if (!sync && recipe.clock()!=null && next.duration()!=previous.duration())
             throw new IllegalArgumentException("独立分段变速序列需要相同时长的动作");
         steps.set(index,next);

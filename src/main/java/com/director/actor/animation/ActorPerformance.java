@@ -87,7 +87,15 @@ public enum ActorPerformance {
     }
 
     public record Step(String motion,float speed,float amplitude,float hold,float transition,
-                       SequenceMotion embedded,Destination destination) {
+                       SequenceMotion embedded,Destination destination,UUID stepId) {
+        public Step(String motion,float speed,float amplitude,float hold,float transition,
+                    SequenceMotion embedded,Destination destination) {
+            this(motion,speed,amplitude,hold,transition,embedded,destination,null);
+        }
+        public Step independentCopy() {
+            return embedded==null?this:new Step(motion,speed,amplitude,hold,transition,embedded,destination,UUID.randomUUID());
+        }
+
         public Step(String motion,float speed,float amplitude,float hold,float transition,SequenceMotion embedded) {
             this(motion,speed,amplitude,hold,transition,embedded,null);
         }
@@ -164,6 +172,9 @@ public enum ActorPerformance {
                 if (customSteps.isEmpty() || customSteps.size()>MAX_STEPS)
                     throw new IllegalArgumentException("表演步骤数量超出范围");
                 customSteps=List.copyOf(customSteps);
+                var identities=new HashSet<UUID>();
+                for (var step:customSteps) if (step.stepId()!=null && !identities.add(step.stepId()))
+                    throw new IllegalArgumentException("重复的动作步骤标识");
                 if (customSteps.stream().allMatch(Step::waiting))
                     throw new IllegalArgumentException("至少保留一个动作");
             }
@@ -209,21 +220,46 @@ public enum ActorPerformance {
             return start+(seconds-elapsed)/scale;
         }
 
-        public record EventOrigin(String motion,int occurrence,int marker,String name) {}
+        public record EventOrigin(String step,int occurrence,String marker,int duplicate) {
+            UUID id() {
+                return UUID.nameUUIDFromBytes(("director/event/"+step+"/"+occurrence+"/"+marker+"/"+duplicate)
+                        .getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            }
+        }
 
-        /** Stable across changes to amplitude, speed, mirroring and repeat count. */
+        private static String markerKey(AnimationMarker marker) {
+            if (marker.eventId()!=null) return "id:"+marker.eventId();
+            var action=marker.resolvedAction();
+            // Legacy inputs have no persistent identity. Match the source, before mirroring or retiming.
+            var signature=List.of(marker.name(),marker.time(),action.type(),new TreeMap<>(action.params()));
+            return "legacy:"+UUID.nameUUIDFromBytes(EVENT_JSON.toJson(signature)
+                    .getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        }
+        private static final com.google.gson.Gson EVENT_JSON=new com.google.gson.Gson();
+
+        /** Derive one stable ID per step instance, repetition and source marker. */
         public Map<EventOrigin,AnimationMarker> eventOrigins() {
             var result=new LinkedHashMap<EventOrigin,AnimationMarker>();
             var counts=new HashMap<String,Integer>();
             schedule((step,start)->{
                 if (step==null || step.embedded()==null || step.embedded().extras()==null) return;
+                var extras=step.embedded().extras();
+                if (extras.props().isEmpty()) return;
                 var events=new ArrayList<AnimationMarker>();
-                step.embedded().extras().appendEvents(events,this,step,start);
-                String name=step.embedded().name();
-                int occurrence=counts.merge(name,1,Integer::sum);
+                extras.appendEvents(events,this,step,start);
+                var keys=extras.props().stream().map(Recipe::markerKey).toList();
+                String key=step.stepId()!=null?"id:"+step.stepId():
+                        "legacy:"+UUID.nameUUIDFromBytes(EVENT_JSON.toJson(keys.stream().sorted().toList())
+                                .getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                int occurrence=counts.merge(key,1,Integer::sum);
+                var duplicates=new HashMap<String,Integer>();
                 for (int i=0;i<events.size();i++) {
+                    String marker=keys.get(i);
+                    var origin=new EventOrigin(key,occurrence,marker,duplicates.merge(marker,1,Integer::sum));
                     var event=events.get(i);
-                    result.put(new EventOrigin(name,occurrence,i,event.name()),event);
+                    if (step.stepId()!=null || extras.props().get(i).eventId()!=null)
+                        event=event.identified(origin.id());
+                    result.put(origin,event);
                 }
             });
             return result;
@@ -268,7 +304,6 @@ public enum ActorPerformance {
         var bones=new LinkedHashSet<String>();
         var moves=new LinkedHashSet<String>();
         var sizes=new LinkedHashSet<String>();
-        var markers=new ArrayList<AnimationMarker>();
         for (var step:recipe.sequence()) {
             if (step.embedded()!=null) {
                 if (step.embedded().sourceLink()!=null) throw new IllegalArgumentException("动作引用尚未解析");
@@ -306,7 +341,6 @@ public enum ActorPerformance {
                 return;
             }
             if (step.embedded()!=null) {
-                if (step.embedded().extras()!=null) step.embedded().extras().appendEvents(markers,recipe,step,time);
                 step.embedded().append(asset,bones,time,step,amplitude,recipe.mirror());
                 return;
             }
@@ -332,7 +366,8 @@ public enum ActorPerformance {
             }
         }
         asset.setDuration(recipe.mapped(duration));
-        if (!markers.isEmpty()) asset.setMarkers(markers);
+        var markers=recipe.eventOrigins();
+        if (!markers.isEmpty()) asset.setMarkers(List.copyOf(markers.values()));
         return asset;
     }
 

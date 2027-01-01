@@ -35,15 +35,34 @@ final class PerformanceEventEdits {
             else unmatched.remove(matches.removeFirst());
         }
         if (manual.isEmpty() && unmatched.isEmpty()) return;
+        var manualIds=new HashSet<UUID>();
+        for (var marker:manual) if (marker.eventId()!=null) manualIds.add(marker.eventId());
         var result=new ArrayList<AnimationMarker>();
-        baked.recipe().eventOrigins().forEach((origin,marker)->{
-            if (!unmatched.containsKey(origin)) result.add(marker);
+        var oldById=new HashMap<UUID,AnimationMarker>();
+        var replacements=new HashMap<UUID,AnimationMarker>();
+        var next=baked.recipe().eventOrigins();
+        for (var entry:unmatched.entrySet()) {
+            var prior=entry.getValue();
+            if (prior.eventId()!=null) oldById.put(prior.eventId(),prior);
+            if (prior.eventId()!=null && next.containsKey(entry.getKey()))
+                replacements.put(prior.eventId(),next.get(entry.getKey()));
+        }
+        next.forEach((origin,marker)->{
+            if (!unmatched.containsKey(origin) && !manualIds.contains(marker.eventId())) result.add(marker);
         });
         float unit=source.recipe().rawDuration()/source.recipe().repeats();
         float nextUnit=baked.recipe().rawDuration()/baked.recipe().repeats();
         for (var marker:manual) {
             float time=retime(marker.time(),source,baked,unit,nextUnit);
-            result.add(new AnimationMarker(time,marker.name(),marker.sound(),marker.action()));
+            var replacement=replacements.get(marker.eventId());
+            if (replacement!=null) {
+                var prior=oldById.get(marker.eventId());
+                // Parameter-only overrides follow the step. Preserve a dragged offset in recipe seconds.
+                float delta=source.recipe().unmapped(marker.time())-source.recipe().unmapped(prior.time());
+                time=delta==0 ? replacement.time() : Math.clamp(baked.recipe().mapped(
+                        baked.recipe().unmapped(replacement.time())+delta),0,baked.duration());
+            }
+            result.add(new AnimationMarker(time,marker.name(),marker.sound(),marker.action(),marker.eventId()));
         }
         baked.setMarkers(result);
     }

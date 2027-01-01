@@ -267,6 +267,7 @@ public final class AnimationAssetPersistence {
             JsonObject value = new JsonObject();
             value.addProperty("time", marker.time());
             value.addProperty("name", marker.name());
+            if (marker.eventId()!=null) value.addProperty("eventId",marker.eventId().toString());
             if (marker.sound() != null) value.add("sound", GSON.toJsonTree(marker.sound()));
             if (marker.action() != null) {
                 JsonObject act = new JsonObject();
@@ -362,7 +363,8 @@ public final class AnimationAssetPersistence {
                     action = new com.director.timeline.playback.entity.EntityActionEvent(actType, params);
                 }
                 asset.addMarker(new AnimationMarker(required(marker, "time").getAsFloat(),
-                        required(marker, "name").getAsString(), sound, action));
+                        required(marker, "name").getAsString(), sound, action,
+                        marker.has("eventId")?java.util.UUID.fromString(marker.get("eventId").getAsString()):null));
             }
         }
         return asset;

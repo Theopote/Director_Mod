@@ -142,6 +142,11 @@ class PerformancePackTest {
         assertEquals(1.25f,actual.speed());
         assertEquals(2,actual.recipe().repeats());
         var steps=actual.recipe().sequence();
+        assertNotNull(steps.getFirst().stepId());
+        assertNotEquals(steps.getFirst().stepId(),steps.getLast().stepId());
+        var rebound=store.linkStep(both,0,0,"pack2","same:id");
+        var resolved=SequenceTemplate.decode(store.resolveTemplate(rebound).orElseThrow().code());
+        assertEquals(steps.getFirst().stepId(),resolved.recipe().sequence().getFirst().stepId());
         assertEquals("A1",steps.getFirst().embedded().name());
         assertEquals("A2",steps.getLast().embedded().name());
         assertEquals(.5f,steps.getFirst().amplitude());

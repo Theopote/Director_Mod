@@ -59,6 +59,10 @@ final class AssetEventEditor {
     }
 
     private void save(AnimationAssetLibrary library,AnimationMarker marker) {
+        if (marker!=null) {
+            var id=index<0?null:source.markers().get(index).eventId();
+            marker=marker.identified(id==null?java.util.UUID.randomUUID():id);
+        }
         ActorAnimationAssetEditing.changeMarker(project,library,source,index,marker);
         revision=source.revision();
         drag=null;

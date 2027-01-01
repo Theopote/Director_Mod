@@ -86,6 +86,59 @@ class SequenceMotionTest {
         assertEquals(old.mapped(1.5f),reduced.markers().getLast().time(),.0001f);
     }
 
+    @Test void identifiedStepsSurviveReorderSourceRenameAndPackRoundTrip(@TempDir Path dir) throws Exception {
+        var original=source();
+        var sound=new AnimationMarker.Sound("minecraft:entity.player.levelup",.6f,1);
+        var first=new AnimationMarker(.25f,"A",sound).identified(java.util.UUID.randomUUID());
+        var second=new AnimationMarker(.75f,"B",sound).identified(java.util.UUID.randomUUID());
+        original.setMarkers(List.of(first,second));
+        var a=new Step(SequenceMotion.capture(original)).independentCopy();
+        var b=a.independentCopy();
+        var recipe=new ActorPerformance.Recipe(ActorPerformance.GREETING,1,1,false,0,0,0,List.of(a,b));
+        var edited=recipe.bake("project:before","Before",original.rig());
+        var markers=List.copyOf(edited.markers());
+        var changed=new AnimationMarker(second.time(),"Override",sound).identified(markers.get(1).eventId());
+        edited.setMarkers(List.of(changed,markers.get(2),markers.get(3)));
+        var file=dir.resolve("events.dirpack");
+        AnimationPackIO.exportPack(file,"events","Events","A","1","","",List.of(),List.of(edited));
+        var library=new AnimationAssetLibrary();
+        AnimationPackIO.importPack(file,library,AnimationPackIO.ConflictPolicy.RENAME);
+        var restored=library.find(edited.id()).orElseThrow();
+        assertEquals(edited.markers(),restored.markers());
+        assertEquals(recipe,restored.recipe());
+        original.setMarkers(List.of(new AnimationMarker(.1f,"Renamed",sound).identified(second.eventId()),
+                new AnimationMarker(1,"A2",sound).identified(first.eventId())));
+        var updated=new Step("embedded",1,1,0,.25f,SequenceMotion.capture(original),null,a.stepId());
+        var next=new ActorPerformance.Recipe(ActorPerformance.GREETING,1,1,false,0,0,0,List.of(b,updated));
+        var encoded=SequenceTemplate.decode(new SequenceTemplate(next,1).encode());
+        var result=encoded.recipe().bake("project:after","After",original.rig());
+        PerformanceEventEdits.preserve(restored,result);
+        assertEquals(List.of("A","B","Override"),result.markers().stream().map(AnimationMarker::name).toList());
+        assertEquals(markers.get(2).eventId(),result.markers().getFirst().eventId());
+        assertEquals(changed.eventId(),result.markers().getLast().eventId());
+        assertEquals(2+b.transition()+.1f,result.markers().getLast().time(),.0001f);
+        assertThrows(IllegalArgumentException.class,()->original.setMarkers(List.of(first,first)));
+        assertThrows(IllegalArgumentException.class,()->new ActorPerformance.Recipe(
+                ActorPerformance.GREETING,1,1,false,0,0,0,List.of(a,a)));
+    }
+
+    @Test void legacySameNamedMotionsMatchBySourceContentAndNotListOrder() {
+        var input=source();
+        var sound=new AnimationMarker.Sound("minecraft:entity.player.levelup",.6f,1);
+        input.addMarker(new AnimationMarker(.25f,"Cue",sound));
+        var a=new Step(SequenceMotion.capture(input));
+        input.setMarkers(List.of(new AnimationMarker(.75f,"Cue",sound)));
+        var b=new Step(SequenceMotion.capture(input));
+        var before=new ActorPerformance.Recipe(ActorPerformance.GREETING,1,1,false,0,0,0,List.of(a,b))
+                .bake("project:before","Before",input.rig());
+        before.setMarkers(List.of(before.markers().getLast()));
+        var after=new ActorPerformance.Recipe(ActorPerformance.GREETING,1,1,false,0,0,0,List.of(b,a))
+                .bake("project:after","After",input.rig());
+        PerformanceEventEdits.preserve(before,after);
+        assertEquals(1,after.markers().size());
+        assertEquals(.75f,after.markers().getFirst().time(),.0001f);
+    }
+
     private AnimationAsset source() {
         return new AnimationAsset("project:hand","Hand",HumanoidRig.DEFINITION,2,AnimationLoopMode.ONCE);
     }
