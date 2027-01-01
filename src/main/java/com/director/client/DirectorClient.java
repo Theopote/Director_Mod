@@ -585,6 +585,7 @@ public class DirectorClient implements ClientModInitializer {
             com.director.ui.actor.pose.ActorBoneGizmoController.getInstance().deactivate();
             com.director.ui.lighting.PointLightController.get().stop();
             com.director.ui.actor.pose.ActorAnimationAssetPanel.clearPendingModals();
+            com.director.ui.actor.pose.ActorAnimationEditingLifecycle.resetProjectScopedPanels();
             com.director.ui.tools.ToolRegistry.get().clearNonSelectionActiveTool();
         } catch (Exception e) {
             LOGGER.warn("[Director] UI selection / world tools clear on disconnect failed", e);
@@ -616,6 +617,7 @@ public class DirectorClient implements ClientModInitializer {
             com.director.client.focus.WorldFocusService.getInstance().onWorldChangedOrDeactivated();
             com.director.ui.actor.placement.ActorPlacementController.getInstance().cancelPlacement();
             com.director.ui.camera.path.CameraLookAtTargetPicker.getInstance().cancel();
+            com.director.ui.actor.pose.ActorAnimationEditingLifecycle.resetProjectScopedPanels();
         } catch (Exception e) {
             LOGGER.warn("[Director] Failed to invalidate world focus on dimension switch", e);
         }

@@ -200,7 +200,7 @@
 
 ### P1（明确影响创作的功能缺陷 / 状态污染 / 跨系统 Bug）
 1. **震动及派生采样覆盖正交投影模式**（**已于 Phase 2.13-B.1 修复**）：`ActorCameraShakeSampler`、`WholeContainerCameraShake`、`ActorAnimationEventEffects`、`CameraRuntime.lerpSamples`、`CustomPathClip` 与 `CameraTrackSampler` 原 10 参数构造路径会丢失 `projectionMode` / `orthoHalfHeight`。
-2. **群演/动作面板静态状态懒清理**（待 B.2 核查）：`ActorAnimationAssetPanel.java:1015-1045`、`CrowdStagePanel.java:17-50` 的静态字段（含 `ownerModel`）仅在标签页下次渲染时才重置，跨工程切换时若标签页关闭可能持有旧模型引用。
+2. **群演/动作面板静态状态懒清理**（**B.2 部分收口**）：`CrowdStagePanel`、`CrowdFormationPanel`、`PerformancePackPanel` 与 `SequenceRoutePreview` 已于 Phase 2.13-B.2 接入 `ActorAnimationEditingLifecycle.resetProjectScopedPanels()` 主动清理；`ActorAnimationAssetPanel.java` 自身静态字段因属受保护并行开发文件，待并行开发提交后补接。
 
 ### P2（局部功能异常 / 待测量性能风险 / 误导性 UI / 维护风险）
 3. **主线程 6 域同步自动保存（待测量性能风险，转入 B.3 先测后定）**：`AutoSaveManager.java:35-48` → `TimelineModel.java:313-348`，无实际压测数据前不贸然异步化。

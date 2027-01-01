@@ -128,15 +128,17 @@ class Phase213B1CrossSystemIntegrityTest {
     @Test
     void shaderCompatTelephotoPreservesProjectionModeAndFovUnderCombinedShakes() {
         TimelineModel model = modelWithActorShake(1.0f, 2.0f, 0.9f);
-        addContainerShake(model, 1.0f, 1.0f, 1.1f);
+        UUID boundId = addContainerShake(model, 1.0f, 1.0f, 1.1f);
 
         CameraSample base = new CameraSample(
                 new Vec3d(50, 220, 50), 135f, 35.264f, 0f, 6.5f,
                 2.0f, 2500f, true, 240f, 4.0f,
                 CameraProjectionMode.SHADER_COMPAT_TELEPHOTO, 0f);
 
-        CameraSample shaken = ActorCameraShakeSampler.sample(model, base, 1.20f);
+        CameraSample afterActor = ActorCameraShakeSampler.sample(model, base, 1.20f);
+        CameraSample shaken = WholeContainerCameraShake.apply(model, afterActor, 1.20f, boundId::equals);
         assertNotEquals(base.yaw(), shaken.yaw());
+        assertNotEquals(base.position(), shaken.position());
         assertNonPoseFieldsPreserved(base, shaken);
         assertEquals(CameraProjectionMode.SHADER_COMPAT_TELEPHOTO, shaken.projectionMode());
         assertTrue(shaken.hasValidDepthOfField());
@@ -145,24 +147,55 @@ class Phase213B1CrossSystemIntegrityTest {
     @Test
     void zeroIntensityAndOutsideWindowReturnUnchangedSampleWithoutMutatingOriginal() {
         TimelineModel zeroModel = modelWithActorShake(1.0f, 1.0f, 0.0f);
-        addContainerShake(zeroModel, 1.0f, 1.0f, 0.0f);
+        UUID zeroContainerId = addContainerShake(zeroModel, 1.0f, 1.0f, 0.0f);
         CameraSample base = new CameraSample(
                 new Vec3d(12, 80, -34), 30f, 20f, 0f, 70f,
                 0.5f, 1024f, false, 10f, 2.8f,
                 CameraProjectionMode.TRUE_ORTHO, 28.0f);
 
-        CameraSample atZero = ActorCameraShakeSampler.sample(zeroModel, base, 1.3f);
-        assertEquals(base.position(), atZero.position());
-        assertEquals(base.yaw(), atZero.yaw(), 1e-6f);
-        assertEquals(base.pitch(), atZero.pitch(), 1e-6f);
-        assertEquals(base.roll(), atZero.roll(), 1e-6f);
-        assertNonPoseFieldsPreserved(base, atZero);
+        CameraSample atZeroActor = ActorCameraShakeSampler.sample(zeroModel, base, 1.3f);
+        CameraSample atZeroCombined = WholeContainerCameraShake.apply(zeroModel, atZeroActor, 1.3f, zeroContainerId::equals);
+        assertEquals(base.position(), atZeroCombined.position());
+        assertEquals(base.yaw(), atZeroCombined.yaw(), 1e-6f);
+        assertEquals(base.pitch(), atZeroCombined.pitch(), 1e-6f);
+        assertEquals(base.roll(), atZeroCombined.roll(), 1e-6f);
+        assertNonPoseFieldsPreserved(base, atZeroCombined);
 
         TimelineModel activeModel = modelWithActorShake(5.0f, 1.0f, 1.5f);
         CameraSample beforeWindow = ActorCameraShakeSampler.sample(activeModel, base, 4.5f);
         CameraSample afterWindow = ActorCameraShakeSampler.sample(activeModel, base, 6.5f);
         assertSame(base, beforeWindow);
         assertSame(base, afterWindow);
+    }
+
+    @Test
+    void cameraRuntimeLerpSamplesPreservesSameModeOrthoAndSwitchesCrossModeSafely() {
+        CameraRuntime runtime = CameraRuntime.getInstance();
+        CameraSample orthoA = new CameraSample(
+                new Vec3d(0, 100, 0), 45f, 35f, 0f, 70f,
+                0.5f, 1000f, false, 10f, 2.8f,
+                CameraProjectionMode.TRUE_ORTHO, 20.0f);
+        CameraSample orthoB = new CameraSample(
+                new Vec3d(10, 110, 20), 45f, 35f, 0f, 70f,
+                1.5f, 2000f, false, 10f, 2.8f,
+                CameraProjectionMode.TRUE_ORTHO, 40.0f);
+
+        CameraSample midOrtho = runtime.lerpSamples(orthoA, orthoB, 0.5f);
+        assertEquals(CameraProjectionMode.TRUE_ORTHO, midOrtho.projectionMode());
+        assertEquals(30.0f, midOrtho.orthoHalfHeight(), 1e-5f);
+        assertFalse(midOrtho.hasValidDepthOfField());
+
+        CameraSample persp = new CameraSample(
+                new Vec3d(5, 70, 5), 0f, 0f, 0f, 60f,
+                0.1f, 500f, true, 12f, 2.0f,
+                CameraProjectionMode.PERSPECTIVE, 0.0f);
+        CameraSample earlyCross = runtime.lerpSamples(orthoA, persp, 0.25f);
+        assertEquals(CameraProjectionMode.TRUE_ORTHO, earlyCross.projectionMode());
+        assertEquals(20.0f, earlyCross.orthoHalfHeight(), 1e-5f);
+
+        CameraSample lateCross = runtime.lerpSamples(orthoA, persp, 0.75f);
+        assertEquals(CameraProjectionMode.PERSPECTIVE, lateCross.projectionMode());
+        assertEquals(0.0f, lateCross.orthoHalfHeight(), 1e-5f);
     }
 
     @Test

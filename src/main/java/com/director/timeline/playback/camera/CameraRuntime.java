@@ -277,7 +277,7 @@ public final class CameraRuntime {
         }
     }
 
-    private CameraSample lerpSamples(CameraSample a, CameraSample b, float t) {
+    CameraSample lerpSamples(CameraSample a, CameraSample b, float t) {
         t = Math.clamp(t, 0f, 1f);
         Vec3d pa = a.position();
         Vec3d pb = b.position();

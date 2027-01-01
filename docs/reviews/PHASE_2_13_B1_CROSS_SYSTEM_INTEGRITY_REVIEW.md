@@ -1,6 +1,6 @@
 # Director Mod — Phase 2.13-B.1 跨系统缺陷修复、采样完整性与全局审查纠偏报告
 
-> **本阶段状态**：**`IMPLEMENTATION COMPLETE / LIVE ACCEPTANCE PENDING`**（已确认跨系统缺陷修复、全量 `CameraSample` 构造路径审计、TODO 复核、音频 20 项事实核查、2.13-A 报告纠偏、专项自动化测试与全量构建已完成；**等待用户真机验收**）。
+> **本阶段状态**：**`PASS / FROZEN`**（B.1 功能真机验收 **30 / 30 全部通过**：A 8/8 · B 6/6 · C 6/6 · D 6/6 · E 4/4，未通过 0，未测试 0）。注：本轮全量测试记录仍保留 `ActorAnimationAssetEditingTest.performanceAndProjectAssetUndoTogether()` 的 **1 项失败**真实证据，不将专项真机验收通过等同于全仓库自动化测试全部通过；该失败项已转入 Phase 2.13-B.2 优先根因排查与闭环。
 > **工作区保护说明**：本次构建与工作区包含用户并行开发中的 **8 个未提交文件**（`ActorAnimationAssetPanel.java`、`EnsemblePanel.java`、`EnsembleRehearsal.java`、`RehearsalSession.java`、`SoloRehearsal.java`、`en_us.json`、`zh_cn.json`、`SoloStagingTest.java`），本阶段严格做到**零修改、零回退、零暂存、零提交**。
 
 ---

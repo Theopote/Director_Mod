@@ -17,4 +17,16 @@ public final class ActorAnimationEditingLifecycle {
         var gizmo=ActorBoneGizmoController.getInstance();
         if(gizmo.isDragging()) gizmo.cancelDraft();
     }
+
+    /**
+     * Phase 2.13-B.2 (B2-P1-02): 在工程切换、退出存档与维度切换时主动清理群演/编队/动作包与路径预览的静态状态，
+     * 不再仅依赖动画标签页下次渲染时的懒清理。
+     */
+    public static void resetProjectScopedPanels() {
+        SoloRehearsal.stop();
+        SequenceRoutePreview.clear();
+        CrowdStagePanel.reset();
+        CrowdFormationPanel.reset();
+        PerformancePackPanel.clear();
+    }
 }

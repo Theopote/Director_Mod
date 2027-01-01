@@ -140,6 +140,15 @@ final class PerformanceEventEdits {
         if (time<=0) return 0;
         if (time>=source.duration()) return duration;
         float local=before.unmapped(time);
+        // Phase 2.13-B.2 (B2-P1-01): 跨不同独立预设切换时，旧预设的重复轮次与新预设无对应关系，
+        // 按总原始时长比例映射可避免轮次边界（如 2 轮中点 → 1 轮）被误折叠到 0.0。
+        if (before.preset()!=after.preset()
+                && (before.customSteps()==null || before.customSteps().isEmpty())
+                && (after.customSteps()==null || after.customSteps().isEmpty())
+                && before.rawDuration()>0 && after.rawDuration()>0) {
+            float progress=Math.clamp(local/before.rawDuration(),0f,1f);
+            return Math.clamp(after.mapped(progress*after.rawDuration()),0f,duration);
+        }
         int cycle=Math.min(before.repeats()-1,(int)(local/unit));
         float phase=Math.clamp((local-cycle*unit)/unit,0,1);
         float mapped=after.mapped((Math.min(cycle,after.repeats()-1)+phase)*nextUnit);

@@ -950,6 +950,7 @@ public class TimelinePanel extends AbstractPanel
         com.director.ui.properties.PropertyContextService.get().clear();
         com.director.ui.actor.selection.ActorSelectionHub.clearSelection();
         com.director.ui.actor.pose.ActorAnimationEditingLifecycle.cancelTransientWork();
+        com.director.ui.actor.pose.ActorAnimationEditingLifecycle.resetProjectScopedPanels();
         com.director.ui.actor.pose.ActorAnimationAssetPanel.clearPendingModals();
         com.director.ui.actor.placement.ActorPlacementController.getInstance().cancelPlacement();
         com.director.ui.actor.placement.ActorWorldDragPlacer.getInstance().cancel();

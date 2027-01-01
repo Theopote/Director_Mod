@@ -26,7 +26,9 @@ final class CrowdTraffic {
     }
 
     private static Vec3d at(Key a,Key b,float t) {
-        return a.point.lerp(b.point,(double)(t-a.time)/(b.time-a.time));
+        float span=b.time-a.time;
+        if (!Float.isFinite(span) || span<=1e-6f) return a.point;
+        return a.point.lerp(b.point,Math.clamp((double)(t-a.time)/span,0.0,1.0));
     }
 
     // Relative displacement is linear between any two consecutive keys of either actor.
