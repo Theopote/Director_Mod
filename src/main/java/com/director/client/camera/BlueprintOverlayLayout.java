@@ -155,12 +155,16 @@ public final class BlueprintOverlayLayout {
                 titleH
         );
 
-        // 比例尺换算：严格按实际世界画面高度 worldH / (2 * orthoHalfHeight) 计算，且选择不超出最大可用宽度的标准档位
+        // 比例尺换算：严格按实际世界画面高度 worldH / (2 * orthoHalfHeight) 计算；
+        // 若连最小标准档位（1 格）都无法完整放入可用宽度，则自动隐藏比例尺，绝不截断后保留错误长度标注。
         double pixelsPerBlock = worldH / (2.0 * safeHalfH);
         int maxBarPx = Math.max(24, Math.min(inner.width() / 4, titleRect.x() - inner.x() - pad * 3));
         double targetBarPx = Math.min(w * 0.13, maxBarPx);
         int chosenBlocks = pickFittingScaleBlocks(targetBarPx, maxBarPx, pixelsPerBlock);
-        int barWidthPx = Math.max(1, Math.min(maxBarPx, (int) Math.round(chosenBlocks * pixelsPerBlock)));
+        boolean effectiveShowScaleBar = cfg.isShowScaleBar() && isTrueOrtho && chosenBlocks > 0;
+        int barWidthPx = chosenBlocks > 0
+                ? Math.max(1, (int) Math.round(chosenBlocks * pixelsPerBlock))
+                : 0;
         int barHeightPx = Math.max(6, Math.round(h * 0.009f));
         Rect scaleRect = new Rect(
                 inner.x() + pad,
@@ -168,7 +172,6 @@ public final class BlueprintOverlayLayout {
                 barWidthPx,
                 barHeightPx
         );
-        boolean effectiveShowScaleBar = cfg.isShowScaleBar() && isTrueOrtho;
 
         // 指北针（右上角内侧，紧凑比例，上方预留 "N" 标签空间防裁切）：Minecraft 中 -Z 为北，+X 为东
         int northRadius = Math.max(11, Math.round(Math.min(w, h) * 0.020f));
@@ -198,7 +201,7 @@ public final class BlueprintOverlayLayout {
         String subtitle = !cfg.getSubtitle().isBlank()
                 ? cfg.getSubtitle()
                 : (viewLabel != null && !viewLabel.isBlank() ? viewLabel : safePreset.name());
-        String scaleCaption = isTrueOrtho
+        String scaleCaption = effectiveShowScaleBar
                 ? String.format("1 blk = 1m | Bar: %d blk", chosenBlocks)
                 : "";
 
@@ -228,12 +231,13 @@ public final class BlueprintOverlayLayout {
     /**
      * 从标准建筑比例尺刻度中选出在 {@code maxBarPx} 范围内最接近 {@code targetBarPx} 的档位，
      * 确保最终绘制宽度严格匹配 {@code chosenBlocks * pixelsPerBlock} 且不溢出图纸。
+     * 若连最小标准档位（1 格）都无法完整放入 {@code maxBarPx}，返回 {@code 0} 以触发自动隐藏。
      */
     static int pickFittingScaleBlocks(double targetBarPx, int maxBarPx, double pixelsPerBlock) {
-        if (!Double.isFinite(pixelsPerBlock) || pixelsPerBlock <= 1e-6) {
-            return STANDARD_SCALE_STEPS[0];
+        if (!Double.isFinite(pixelsPerBlock) || pixelsPerBlock <= 1e-6 || maxBarPx <= 0) {
+            return 0;
         }
-        int bestFitting = -1;
+        int bestFitting = 0;
         double bestDiff = Double.POSITIVE_INFINITY;
         for (int step : STANDARD_SCALE_STEPS) {
             double px = step * pixelsPerBlock;
@@ -245,7 +249,7 @@ public final class BlueprintOverlayLayout {
                 }
             }
         }
-        return bestFitting > 0 ? bestFitting : STANDARD_SCALE_STEPS[0];
+        return bestFitting;
     }
 
     /** 从标准建筑比例尺刻度中选出最接近目标格数的档位。 */

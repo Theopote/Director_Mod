@@ -79,7 +79,7 @@ public final class BlueprintSheetCompositor {
                 g.setFont(new Font(Font.SANS_SERIF, Font.BOLD, fontSize));
                 java.awt.FontMetrics fm = g.getFontMetrics();
                 g.drawString("0", sb.x(), sb.y() - 4);
-                String midLabel = (layout.scaleBlocks() / 2) + " blk";
+                String midLabel = formatScaleMidpointLabel(layout.scaleBlocks());
                 if (layout.scaleBlocks() >= 2 && sb.width() >= fm.stringWidth(midLabel) * 2 + 12) {
                     g.drawString(midLabel, sb.x() + (sb.width() - fm.stringWidth(midLabel)) / 2, sb.y() - 4);
                 }
@@ -181,6 +181,14 @@ public final class BlueprintSheetCompositor {
                 target.setColorArgb(x, y, blended);
             }
         }
+    }
+
+    static String formatScaleMidpointLabel(int scaleBlocks) {
+        if (scaleBlocks <= 0) return "";
+        if ((scaleBlocks & 1) == 0) {
+            return (scaleBlocks / 2) + " blk";
+        }
+        return String.format(java.util.Locale.ROOT, "%.1f blk", scaleBlocks / 2.0);
     }
 
     static String ellipsize(Graphics2D g, String text, int maxWidthPx) {

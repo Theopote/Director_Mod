@@ -203,7 +203,7 @@ public final class CameraHudOverlayRenderer {
             }
             drawRectOutline(context, sbx, sby, sbr, sbb, lineColor, 1);
             if (client.textRenderer != null) {
-                context.drawText(client.textRenderer, layout.scaleBlocks() + "m", sbx, sby - 11, textColor, false);
+                context.drawText(client.textRenderer, layout.scaleBlocks() + " blk", sbx, sby - 11, textColor, false);
             }
         }
 
@@ -232,11 +232,28 @@ public final class CameraHudOverlayRenderer {
             drawRectOutline(context, tbx, tby, tbr, tbb, lineColor, 1);
             if (client.textRenderer != null) {
                 int lineH = Math.max(10, (tb.height() - 8) / 3);
-                context.drawText(client.textRenderer, layout.titleText(), tbx + 5, tby + 4, textColor, false);
-                context.drawText(client.textRenderer, layout.subtitleText(), tbx + 5, tby + 4 + lineH, lineColor, false);
-                context.drawText(client.textRenderer, layout.scaleCaption(), tbx + 5, tby + 4 + lineH * 2, accentColor, false);
+                int maxTextW = Math.max(16, tb.width() - 10);
+                context.drawText(client.textRenderer,
+                        trimWithEllipsis(client.textRenderer, layout.titleText(), maxTextW),
+                        tbx + 5, tby + 4, textColor, false);
+                context.drawText(client.textRenderer,
+                        trimWithEllipsis(client.textRenderer, layout.subtitleText(), maxTextW),
+                        tbx + 5, tby + 4 + lineH, lineColor, false);
+                if (layout.scaleCaption() != null && !layout.scaleCaption().isBlank()) {
+                    context.drawText(client.textRenderer,
+                            trimWithEllipsis(client.textRenderer, layout.scaleCaption(), maxTextW),
+                            tbx + 5, tby + 4 + lineH * 2, accentColor, false);
+                }
             }
         }
+    }
+
+    private static String trimWithEllipsis(net.minecraft.client.font.TextRenderer renderer, String text, int maxWidth) {
+        if (text == null || text.isEmpty() || maxWidth <= 0) return "";
+        if (renderer.getWidth(text) <= maxWidth) return text;
+        int ellipsisW = renderer.getWidth("...");
+        if (ellipsisW >= maxWidth) return "...";
+        return renderer.trimToWidth(text, maxWidth - ellipsisW) + "...";
     }
 
     private static void renderCameraViewportOverlay(DrawContext context, int screenW, int screenH) {

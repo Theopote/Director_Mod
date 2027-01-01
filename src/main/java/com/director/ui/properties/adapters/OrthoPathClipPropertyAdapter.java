@@ -717,13 +717,16 @@ public final class OrthoPathClipPropertyAdapter implements IPropertyAdapter<Orth
                         modified = true;
                     }
                     ImGui.sameLine();
-                    bpScaleBar.set(bp.isShowScaleBar());
+                    boolean trueOrthoMode = clip.getProjectionMode() == CameraProjectionMode.TRUE_ORTHO;
+                    bpScaleBar.set(trueOrthoMode && bp.isShowScaleBar());
+                    ImGui.beginDisabled(!trueOrthoMode);
                     if (ImGui.checkbox(tr("gui.director.camera.ortho.bp.scale_bar"), bpScaleBar)) {
                         OrthoPathClip before = clip.copy();
                         bp.setShowScaleBar(bpScaleBar.get());
                         commitSnapshot(model, clip, before, tr("gui.director.camera.ortho.undo.blueprint"));
                         modified = true;
                     }
+                    ImGui.endDisabled();
 
                     bpNorth.set(bp.isShowNorthArrow());
                     if (ImGui.checkbox(tr("gui.director.camera.ortho.bp.north_arrow"), bpNorth)) {
