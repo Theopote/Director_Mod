@@ -96,6 +96,12 @@ public final class TimelineKeyframeDragHandler {
             for (TimelineKeyframeMoves.Move move : groupPreview) {
                 if (move.key() == keyframe) return move.newTime();
             }
+            Object active = interactionManager.getActiveObject();
+            if (active instanceof AutomationKeyframeHandle handle
+                    && handle.dragActivated
+                    && (handle.keyframe == keyframe || handle.keyframe.equals(keyframe))) {
+                return handle.currentTime;
+            }
         }
         return -1f;
     }
